@@ -130,6 +130,7 @@ impl Served {
                 milestones: Arc::new(net.milestones.clone()),
                 clock: clock.clone(),
                 software_version: "0.0.0".to_owned(),
+                release: None,
             });
             if !chain_without_source {
                 return Gateway::new(context);
@@ -140,6 +141,7 @@ impl Served {
                 network: Arc::clone(&context.network),
                 milestones: Arc::clone(&context.milestones),
                 software_version: context.software_version.clone(),
+                release: context.release,
                 state: Arc::clone(&context.state),
                 pool: Arc::clone(&context.pool),
                 submitter: Arc::clone(&context.submitter),

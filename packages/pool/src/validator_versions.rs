@@ -19,6 +19,49 @@ pub struct VersionEntry {
     pub version: String,
 }
 
+/// The build metadata prefix reserved for the signed release in attestation v2.
+const RELEASE_MARKER: &str = "+hw.";
+
+fn triple(text: &str) -> bool {
+    let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    text.split('.').count() == 3 && text.split('.').all(number)
+}
+
+/// Whether the software version and release have the display syntax of `wire.md`.
+fn release_pair(software: &str, release: &str) -> bool {
+    let tag = release.strip_prefix('v').unwrap_or(release);
+    let mut parts = tag.splitn(2, '-');
+    triple(software)
+        && parts.next().is_some_and(triple)
+        && parts.next().is_none_or(|pre| {
+            pre.split('.').all(|part| {
+                !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        })
+}
+
+/// The signed version text and the exact stamp it carries for status, within the wire limit.
+/// An absent, malformed or oversized stamp leaves the software version alone.
+pub fn announcement<'a>(base: &str, tag: Option<&'a str>, max: usize) -> (String, Option<&'a str>) {
+    let prefix = base.len().saturating_add(RELEASE_MARKER.len());
+    match tag {
+        Some(tag) if tag.len() <= max.saturating_sub(prefix) && release_pair(base, tag) => {
+            (format!("{base}{RELEASE_MARKER}{tag}"), Some(tag))
+        }
+        _ => (base.to_owned(), None),
+    }
+}
+
+impl VersionEntry {
+    /// Interpret the verified, length-bounded text for display only. Preserve unknown formats.
+    pub fn announced_version(&self) -> (&str, Option<&str>) {
+        match self.version.split_once(RELEASE_MARKER) {
+            Some((version, tag)) if release_pair(version, tag) => (version, Some(tag)),
+            _ => (&self.version, None),
+        }
+    }
+}
+
 /// The announcements held, by validator.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ValidatorVersions {

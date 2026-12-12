@@ -75,6 +75,9 @@ pub async fn status(context: &ApiContext, fields: &Fields) -> Answer {
         "round": render::round_at(context, tip.height, tip.timestamp)?,
         "seats": seats,
     });
+    if let (Some(tag), Value::Object(map)) = (context.release, &mut metadata) {
+        map.insert("release".into(), json!(tag));
+    }
     // On a network that enforces finality: the finalized height of the tally at the stamped tip.
     if let (Some(finalized), Value::Object(map)) = (finalized, &mut metadata) {
         map.insert("finalized_height".into(), json!(finalized));

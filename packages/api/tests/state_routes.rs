@@ -166,7 +166,11 @@ fn network() -> Value {
 }
 
 /// `body` with the network named, posted to `path`.
-async fn call(path: &str, mut body: Value) -> (StatusCode, Value) {
+async fn call(path: &str, body: Value) -> (StatusCode, Value) {
+    call_on(app(), path, body).await
+}
+
+async fn call_on(router: Router, path: &str, mut body: Value) -> (StatusCode, Value) {
     body["network_identifier"] = network();
     let request = Request::builder()
         .method("POST")
@@ -174,7 +178,7 @@ async fn call(path: &str, mut body: Value) -> (StatusCode, Value) {
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .expect("a request");
-    let response = app().oneshot(request).await.expect("an answer");
+    let response = router.oneshot(request).await.expect("an answer");
     let (parts, body) = response.into_parts();
     let bytes = to_bytes(body, usize::MAX).await.expect("a body");
     (
@@ -660,6 +664,49 @@ async fn the_validators_are_listed_by_rank_with_keys_terms_ranking_and_attestati
         json!({ "round": 2, "software_version": "0.1.0" })
     );
     assert!(list[1].get("attestation").is_none());
+}
+
+#[tokio::test]
+async fn a_validator_reports_its_own_release_independently_of_the_serving_node() {
+    let mut served = Served::genesis(2, 0);
+    for (validator, version) in served
+        .net
+        .validators
+        .iter()
+        .zip(["0.1.0+hw.v0.1.0-testnet.7", "0.1.0"])
+    {
+        let account = validator.account.address;
+        served.attestations.insert(
+            account,
+            VersionEntry {
+                validator: *account.as_bytes(),
+                round: 1,
+                version: version.into(),
+            },
+        );
+    }
+    let mut context = Arc::new(served).context(ApiConfig::new(([127, 0, 0, 1], 0).into()));
+    Arc::get_mut(&mut context).unwrap().release = Some("v0.1.0-testnet.6");
+    let app = router(context);
+    let (_, status) = call_on(app.clone(), "/network/status", json!({})).await;
+    assert_eq!(status["metadata"]["software_version"], "0.1.0");
+    assert_eq!(status["metadata"]["release"], "v0.1.0-testnet.6");
+    let (_, options) = call_on(app.clone(), "/network/options", json!({})).await;
+    assert_eq!(options["version"]["node_version"], "0.1.0");
+    let (_, list) = call_on(app.clone(), "/validator/list", json!({})).await;
+    let tagged = json!({ "round": 1, "software_version": "0.1.0", "release": "v0.1.0-testnet.7" });
+    assert_eq!(list["validators"][0]["attestation"], tagged);
+    assert_eq!(
+        list["validators"][1]["attestation"],
+        json!({ "round": 1, "software_version": "0.1.0" })
+    );
+    let (_, one) = call_on(
+        app,
+        "/validator",
+        json!({ "validator_identifier": { "name": "validatora" } }),
+    )
+    .await;
+    assert_eq!(one["validator"]["attestation"], tagged);
 }
 
 #[tokio::test]

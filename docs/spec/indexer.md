@@ -71,7 +71,7 @@ same requests and responses: `/network/list`, `/network/status`, `/network/optio
 
 | Route | Difference on the indexer |
 |---|---|
-| `/network/status` | The tip is the indexed tip. `sync_status.target_index` is the relay's recently verified tip in this run. `metadata` gains `indexed_lag` (the relay's tip minus the indexed tip, a number). `sync_status.synced` is `true` only in the state `following` of `/indexer/status` (the follower calls itself synced and the indexed tip is not below the relay's); `stage` is `syncing` only while the indexer is catching up and `idle` otherwise (halted, wrong chain); `target_index` and `indexed_lag` are absent whenever section 2.16 omits `relay` |
+| `/network/status` | The tip is the indexed tip. `metadata.software_version` and optional `metadata.release` describe the indexer itself (section 2.16). `sync_status.target_index` is the relay's recently verified tip in this run. `metadata` gains `indexed_lag` (the relay's tip minus the indexed tip, a number). `sync_status.synced` is `true` only in the state `following` of `/indexer/status` (the follower calls itself synced and the indexed tip is not below the relay's); `stage` is `syncing` only while the indexer is catching up and `idle` otherwise (halted, wrong chain); `target_index` and `indexed_lag` are absent whenever section 2.16 omits `relay` |
 | `/network/options` | `historical_balance_lookup` is `true`; `version.middleware_version` is the indexer's own version. Where a feature of the asset release is in force at the indexed tip, `allow.errors` lists `lock_not_found` after `round_not_found`, as the relay's does |
 | `/network/configuration` | Read at the indexed tip. Where a feature of the asset release is in force there (judged from the values for the next block, as the relay judges them), the answer has the `seedbed` member of `api.md` section 4.4 |
 | `/account/balance`, `/account/all-balances` | A `block_identifier` names any block from the genesis block to the indexed tip; the balance is the sum of the account's operations in currency `x` in blocks 1 to that block (check C3 of `api.md`). A block above the indexed tip is `indexer_behind` |
@@ -752,7 +752,8 @@ Request: `network_identifier`. Response:
 | `state` | `following`, `catching_up`, `chain_mismatch` (the configured relay is of another chain) or `halted` (a block was refused by the state rules) |
 | `relay` | `{ "tip_index": number, "synced": boolean }` from the configured relay in this run, absent until a fresh response and when stale |
 | `events` | `{ "oldest_id": number, "newest_id": number }`: the retained range of the event stream, absent while empty |
-| `software_version` | Text |
+| `software_version` | The indexer's software version |
+| `release` | Optional exact build stamp of the indexer, subject to the same limits as `metadata.release` in [api.md](api.md#42-networkstatus) |
 
 Errors: none beyond the common ones.
 
@@ -1337,7 +1338,7 @@ The portal replaces its own collector with these reads. Every answer carries the
 
 | The portal needs | Read |
 |---|---|
-| Registration, keys, status, rank, vote weight, voters, announced version, terms | `/validator` and `/validator/list` of the relay (`api.md`) |
+| Registration, keys, status, rank, vote weight, voters, signed software version and optional release, terms | `/validator` and `/validator/list` of the relay (`api.md`) |
 | Name record (age, transfers, last claim) | `/name` of the relay |
 | Round history of rank, seat and weight | `/validator/rounds` |
 | Blocks produced | `/search/blocks` with `validator_identifier` |

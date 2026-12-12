@@ -150,6 +150,7 @@ impl Served {
             milestones,
             clock: Arc::new(StillClock),
             software_version: values.software_version.clone(),
+            release: None,
         });
         Served {
             gateway: Gateway::new(context),

@@ -444,7 +444,12 @@ Served by relay and indexer. Request: `network_identifier`, optional `metadata`.
 | `genesis_block_identifier` | The genesis block |
 | `sync_status` | `SyncStatus` |
 | `peers` | Optional list of `Peer`; present only when the operator has switched peer disclosure on (section 8) |
-| `metadata` | `{ "chain_id": number, "protocol_version": number, "software_version": text, "round": number, "seats": number }`, and `finalized_height` (number, on a network that enforces finality) |
+| `metadata` | `{ "chain_id": number, "protocol_version": number, "software_version": text, "round": number, "seats": number }`, optional `release` (text) and `finalized_height` (number, on a network that enforces finality) |
+
+`metadata.software_version` is the answering process's software version. Its optional
+`metadata.release` is the exact build stamp, for example `v0.1.0-testnet.7`. The field is absent
+when the stamp is missing or cannot be announced under the length and character rules in
+[wire.md](wire.md#online-attestation-version-2). The stamp has no role in peer admission.
 
 `protocol_version` is the version that applies at the tip (`wire.md`); `round` is the round of the
 tip block and `seats` the `activeValidators` in force. On a network whose milestone values set `finality.rulesFrom` the metadata
@@ -1021,7 +1026,7 @@ The `Validator` object:
 | `keys.pending_consensus` | Optional, while a consensus key update is pending: `{ "key_id", "since_height", "active_from_round" }` and `"public_key"` with `include_keys`. On a chain that counts its rounds by slot, `active_from_round` is worked out when the answer is made; while the block that carried the update is the tip, it is the earliest round in which the key can take effect, and it becomes exact once the next block is in |
 | `terms` | Optional: the current reward-sharing terms `{ "share_basis_points", "interval_days", "payout_address", "change_height" }` |
 | `ranking` | `{ "round", "rank", "within_cutoff", "seated", "vote_weight", "voters" }`, below |
-| `attestation` | Optional: `{ "round", "software_version" }` of the newest valid attestation this node holds |
+| `attestation` | Optional object with `round`, `software_version` and optional `release` from the newest valid attestation this node holds |
 
 `ranking` describes the latest round snapshot (`votes.md`): `round` is its round, `rank` the
 validator's rank among the active validators at that snapshot (absent for a validator that was not
@@ -1030,8 +1035,13 @@ active), `within_cutoff` whether the rank was from 1 through the seat count (fal
 carried weight for it. The node keeps the latest ranking as a derived table outside the state digest.
 By slot, the parent of the round opener supplies the snapshot, with genesis for round 1.
 By height, the last block of each round takes the next round's snapshot.
-`attestation.software_version` is the software version the validator announced, as reported by the
-attestation (`wire.md`); the validators portal shows it as the announced version.
+
+On both `/validator/list` and `/validator`, the version belongs to the validator's forger.
+For example, `"software_version": "0.1.0"` can appear alongside `"release": "v0.1.0-testnet.7"`.
+The validator signs both values in the [attestation](wire.md#online-attestation-version-2).
+This is a self-report. The signature does not establish which executable the validator ran.
+For display use `attestation.release` when present and `attestation.software_version` otherwise.
+An older or unstamped forger can omit the release. Never substitute the relay's own release.
 
 The required v2 field `ranking.seated` is a deprecated alias for `ranking.within_cutoff`. Older
 servers may omit `within_cutoff`. When both appear they must agree. For actual assignments use

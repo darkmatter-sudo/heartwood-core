@@ -786,7 +786,14 @@ def validator_view(w: World, h: Harness, addr: bytes, include_keys: bool) -> dic
     out["ranking"]["within_cutoff"] = out["ranking"]["seated"]
     if addr in h.attestations:
         r, version = h.attestations[addr]
-        out["attestation"] = {"round": r, "software_version": version}
+        # The harness holds the complete version text signed in the v2 object.
+        triple = r"[0-9]+\.[0-9]+\.[0-9]+"
+        label = rf"v?{triple}(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?"
+        pair = re.fullmatch(rf"({triple})\+hw\.({label})", version) if len(version) <= 32 else None
+        if pair:
+            out["attestation"] = {"round": r, "software_version": pair[1], "release": pair[2]}
+        else:
+            out["attestation"] = {"round": r, "software_version": version}
     return out
 
 

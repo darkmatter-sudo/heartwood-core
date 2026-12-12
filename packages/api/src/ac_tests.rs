@@ -337,6 +337,7 @@ where
         network: Arc::new(network),
         milestones: Arc::new(milestones),
         software_version: "0.1.0".into(),
+        release: None,
         chain: Arc::new(OneBlockChain::new()),
         state,
         pool: Arc::clone(&pool) as Arc<dyn PoolView>,
@@ -797,7 +798,7 @@ fn the_openapi_document_is_pinned() {
     let digest = heartwood_primitives::hash::sha256(text.as_bytes());
     assert_eq!(
         heartwood_primitives::hex::encode(&digest),
-        "2e2250986e9a9ea505afbce92393d19e3c7a976432556aa1a54f6b11462f9e22"
+        "78f162345b3f7be859651d3b1c6cdcc489b51b0fd0d81472b813626c7a54adcd"
     );
 }
 

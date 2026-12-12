@@ -1527,6 +1527,8 @@ pub struct ApiStart {
     pub clock: Arc<dyn heartwood_kernel::Clock>,
     /// The software version the API reports.
     pub software_version: String,
+    /// The optional release stamp of this process.
+    pub release: Option<&'static str>,
 }
 
 /// The context of the API over `start`'s node.
@@ -1546,6 +1548,7 @@ pub fn context_of(start: ApiStart) -> Arc<heartwood_api::ApiContext> {
         network: start.network,
         milestones: start.milestones,
         software_version: start.software_version,
+        release: start.release,
         chain: views.clone(),
         state: views.clone(),
         pool: views.clone(),

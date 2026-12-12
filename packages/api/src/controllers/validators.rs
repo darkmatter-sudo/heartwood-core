@@ -85,10 +85,12 @@ fn validator_object(
         Value::Object(ranking_object(ranking, record)),
     );
     if let Some(entry) = attestation {
-        object.insert(
-            "attestation".into(),
-            json!({ "round": entry.round, "software_version": entry.version }),
-        );
+        let (version, release) = entry.announced_version();
+        let mut attested = json!({ "round": entry.round, "software_version": version });
+        if let (Some(tag), Value::Object(map)) = (release, &mut attested) {
+            map.insert("release".into(), json!(tag));
+        }
+        object.insert("attestation".into(), attested);
     }
     Value::Object(object)
 }

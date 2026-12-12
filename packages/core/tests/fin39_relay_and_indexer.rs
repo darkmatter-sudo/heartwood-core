@@ -135,6 +135,7 @@ impl Relay {
             milestones: Arc::new(net.milestones.clone()),
             clock,
             software_version: "0.0.0".to_owned(),
+            release: None,
         });
         Relay {
             node,
@@ -228,6 +229,7 @@ impl Indexer {
             network: Arc::new(network(net)),
             milestones,
             software_version: "0.1.0".into(),
+            release: None,
             reader: Reader::open(&file, 2).expect("a reader"),
             wake: None,
         };

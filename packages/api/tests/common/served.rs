@@ -170,6 +170,7 @@ impl Served {
             network: Arc::new(network),
             milestones: Arc::new(self.net.milestones.clone()),
             software_version: "0.1.0".into(),
+            release: None,
             chain: Arc::clone(self) as Arc<dyn ChainView>,
             state: Arc::clone(self) as Arc<dyn StateView>,
             pool: Arc::clone(self) as Arc<dyn PoolView>,

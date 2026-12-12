@@ -104,6 +104,7 @@ fn the_configuration_lists_the_milestones_up_to_the_tip_and_names_the_next_one()
         network: Arc::clone(&chain.context.network),
         milestones: Arc::new(milestones),
         software_version: "0.1.0".into(),
+        release: None,
         reader: heartwood_indexer::reader::Reader::open(&chain.path, 2).expect("a reader"),
         wake: None,
     };
@@ -139,6 +140,7 @@ fn the_configuration_states_the_rounds_by_slot_switch_as_the_milestone_sets_it()
             network: Arc::clone(&chain.context.network),
             milestones: Arc::new(milestones),
             software_version: "0.1.0".into(),
+            release: None,
             reader: heartwood_indexer::reader::Reader::open(&chain.path, 2).expect("a reader"),
             wake: None,
         };
@@ -182,6 +184,20 @@ fn the_status_is_the_example_with_the_differences_of_the_indexer() {
         "invalid_request",
         "bad_json",
     );
+}
+
+#[test]
+fn both_status_routes_report_the_indexers_own_release_only_when_stamped() {
+    let mut chain = example_chain("status-release", false);
+    for release in [None, Some("v0.1.0-testnet.7")] {
+        chain.context.release = release;
+        let network = chain.ask("/network/status", json!({}));
+        let indexer = chain.ask("/indexer/status", json!({}));
+        for version in [&answered(&network)["metadata"], answered(&indexer)] {
+            assert_eq!(version["software_version"], "0.1.0");
+            assert_eq!(version.get("release"), release.map(Value::from).as_ref());
+        }
+    }
 }
 
 #[test]

@@ -213,6 +213,7 @@ pub fn context_over_state(
         network: Arc::new(network),
         milestones: Arc::new(milestones),
         software_version: "0.1.0".into(),
+        release: None,
         chain,
         state,
         pool: Arc::clone(&pool) as Arc<dyn PoolView>,

@@ -90,6 +90,36 @@ fn an_attestation_counts_in_its_round_and_the_next_and_in_no_other() {
 }
 
 #[test]
+fn plain_and_release_versions_are_signed_and_forwarded_as_v2_attestations() {
+    use heartwood_p2p_wire::attestation::{BODY_PREFIX_LEN, WITNESS_LEN};
+
+    let chain = chain(2);
+    let tagged = "0.1.0+hw.v0.1.0-testnet.7";
+    for version in ["0.1.0", tagged] {
+        let mut bytes = object(&chain, 1, 2, version);
+        // The v2 length still covers one version, immediately followed by the witness.
+        let end = BODY_PREFIX_LEN + version.len();
+        assert_eq!(usize::from(bytes[BODY_PREFIX_LEN - 1]), version.len());
+        assert_eq!(&bytes[BODY_PREFIX_LEN..end], version.as_bytes());
+        assert_eq!(bytes.len(), end + WITNESS_LEN);
+
+        let relay = AttestationStore::new();
+        let posted = accept_posted(&chain, &relay, &Recorded::default(), &bytes).unwrap();
+        assert_eq!(posted.version, version);
+        let forwarded = relay.objects(&chain, &chain.seated(), 10);
+        assert_eq!(forwarded.as_slice(), std::slice::from_ref(&bytes));
+        let peer = AttestationStore::new();
+        assert_eq!(verified(&chain, &peer, &forwarded).fresh, vec![posted]);
+
+        if version == tagged {
+            bytes[end - 1] = b'8';
+            assert_eq!(peer.offer(&chain, &bytes), Err(Ignored::BadSignature));
+            assert_eq!(peer.objects(&chain, &chain.seated(), 10), forwarded);
+        }
+    }
+}
+
+#[test]
 fn the_largest_round_does_not_overflow_the_window() {
     let store = AttestationStore::new();
     let chain = chain(2);

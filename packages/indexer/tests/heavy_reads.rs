@@ -31,6 +31,7 @@ fn four_connections(fixture: &Fixture) -> Arc<Context> {
         network: Arc::clone(&fixture.context.network),
         milestones: Arc::clone(&fixture.context.milestones),
         software_version: fixture.context.software_version.clone(),
+        release: fixture.context.release,
         reader: Reader::open(&fixture.path, 4).expect("a reader"),
         wake: None,
     })

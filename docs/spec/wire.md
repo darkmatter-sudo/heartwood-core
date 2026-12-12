@@ -271,6 +271,21 @@ verifier takes the validator's consensus key from its state) and the signature. 
 shape, a count, scheme, member or key length other than these, a signature length other than 3,309,
 a cut or longer object, or a version outside the limits, is `bad_attestation`.
 
+**Optional signed release.** The version text can carry two values as
+`software_version+hw.release`, for example `0.1.0+hw.v0.1.0-testnet.7`. The literal `+hw.`
+introduces the exact build stamp, including a leading `v` when present. The software version
+is three dot-separated decimal numbers. The release has the same three-number form, optionally
+prefixed with `v` and optionally followed by `-` and one or more dot-separated identifiers.
+Each identifier contains one or more ASCII letters, digits or hyphens. The entire version field
+still fits in 32 bytes. A forger with no stamp, an invalid stamp or a combination that would be
+too long signs the software version alone. It never truncates a stamp.
+
+The length and all version bytes are signed together. A reader verifies the original bytes before
+interpreting the text for display. Any other printable version within the existing bounds remains
+an opaque software version with no release. Earlier relays verify and forward either form unchanged
+and may display the combined text. Appending bytes after the witness would invalidate the object.
+The peer hello and the software version gate continue to use the plain software version.
+
 **Signer and validity.** The signature is made by the validator's consensus key that is active for
 `round` (a pending key signs only from the round in which it becomes active), by the forger when its
 relay asks over that validator's authenticated link. An attestation is valid while the verifying

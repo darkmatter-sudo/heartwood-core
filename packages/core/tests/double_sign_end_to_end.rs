@@ -163,6 +163,7 @@ impl Relay {
             milestones: Arc::new(net.milestones.clone()),
             clock: clock.clone(),
             software_version: "0.0.0".to_owned(),
+            release: None,
         });
         Relay {
             gateway: Gateway::new(context),

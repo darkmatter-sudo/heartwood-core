@@ -32,6 +32,9 @@ pub fn indexer_status(context: &Context, _fields: &Fields) -> Answer {
             ("software_version".into(), json!(context.software_version)),
             ("state".into(), json!(status.state.name())),
         ]);
+        if let Some(release) = context.release {
+            answer.insert("release".into(), json!(release));
+        }
         if let Some(tip) = status.tip {
             let timestamp = text::unix_ms(context.network.epoch_seconds, tip.timestamp);
             let block = block_identifier(tip.height, &tip.id);

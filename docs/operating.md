@@ -116,9 +116,10 @@ release; `v0.1.0-testnet.2` and later report the plain release. `-V` prints the 
 
 - `release:` the release tag the binary was built as, such as `v0.1.0-testnet.3`. The release build
   sets it (the `HEARTWOOD_RELEASE` build stamp); a binary built by hand, and every release up to
-  `v0.1.0-testnet.2`, prints `none (built without a release stamp)`. The stamp is only shown and
-  read by `heartwood update`: the version above, the one peers see in the hello and the version floor
-  judge, does not change with it.
+  `v0.1.0-testnet.2`, prints `none (built without a release stamp)`. The updater reads this stamp.
+  A stamp that fits the [attestation rules](spec/wire.md#online-attestation-version-2) also appears
+  in network status and in the forger's signed attestations. Peers still see the plain software
+  version in the hello and apply the version floor to that value.
 - `target:` the platform.
 - `features:` the features the build has. A release build lists none (`features: none`); a build
   that lists `devnet`, `difftest`, `malicious` or `test-program` is a development or test build and

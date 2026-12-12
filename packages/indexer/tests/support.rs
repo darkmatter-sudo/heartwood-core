@@ -436,6 +436,7 @@ impl Fixture {
             network: Arc::new(network),
             milestones: Arc::new(milestones),
             software_version: "0.1.0".into(),
+            release: None,
             reader: Reader::open(&path, 2).expect("a reader"),
             wake: Some(index.subscribe()),
         };
@@ -454,6 +455,7 @@ impl Fixture {
             network: Arc::clone(&self.context.network),
             milestones: Arc::clone(&self.context.milestones),
             software_version: self.context.software_version.clone(),
+            release: self.context.release,
             reader: Reader::open(&self.path, 2).expect("a reader"),
             wake: Some(self.index.subscribe()),
         }
