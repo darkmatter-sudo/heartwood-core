@@ -527,21 +527,22 @@ fn the_round_history_lists_the_rank_and_weight_at_each_snapshot() {
     assert_eq!(rounds[0]["snapshot_block_identifier"]["index"], 3);
     assert_eq!(rounds[0]["snapshot_time_seconds"], 16);
     assert_eq!(rounds[0]["snapshot_time_ms"], (EPOCH + 16) * 1000);
+    assert_eq!(rounds[0]["within_cutoff"], false);
     assert_eq!(rounds[0]["seated"], false);
     assert_eq!(rounds[0]["vote_weight"], "2000");
     assert_eq!(rounds[0]["voters"], 3);
     assert_eq!(rounds[1]["round"], 1);
+    assert_eq!(rounds[1]["within_cutoff"], true);
     assert_eq!(rounds[1]["seated"], true);
     assert_eq!(rounds[1]["snapshot_block_identifier"]["index"], 1);
-    // A chain by height answers the entry with the fields it always had: those of the
-    // specification's first example, and neither of the two a chain by slot adds.
+    // A chain by height includes both cutoff aliases and omits the two fields by slot.
     let names = |row: &Value| {
         let mut names: Vec<String> = row.as_object().unwrap().keys().cloned().collect();
         names.sort();
         names
     };
     assert_eq!(names(&rounds[0]), names(&rounds[1]));
-    assert_eq!(names(&rounds[0]).len(), 8);
+    assert_eq!(names(&rounds[0]).len(), 9);
     assert!(rounds[0].get("ranking_rank").is_none() && rounds[0].get("consensus_key_id").is_none());
     let spec = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),

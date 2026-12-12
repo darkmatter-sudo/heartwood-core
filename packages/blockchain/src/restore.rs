@@ -213,8 +213,6 @@ fn restore_state(
     // chain, before any replay could adopt the configured entry.
     let stored = db(store.database().milestone_entries())?;
     check_first(&stored, &configured)?;
-    let forms = StoreForms::of(rules.milestones())
-        .map_err(|error| StartError::Genesis(error.to_string()))?;
     if db(store.database().block_id_at(1))? != Some(pinned.genesis_hash) {
         return Err(StartError::Identity(
             "block 1 of the store is not the pinned genesis block".to_owned(),
@@ -232,6 +230,7 @@ fn restore_state(
     // which the recovery commands keep at or below the tip they leave, are compared first, as the
     // entries are.
     recovery_start::check_restart(store.database(), rules, tip)?;
+    let forms = crate::milestones::store_forms(rules.milestones(), store.database())?;
     let loaded = load_state(store.database(), tip, &forms);
     match loaded {
         Ok(mut state) => {

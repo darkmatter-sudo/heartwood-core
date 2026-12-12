@@ -84,7 +84,10 @@ impl ChainView for Chain {
         tip()
     }
     fn round(&self) -> RoundState {
-        self.inner.round()
+        match &self.source {
+            Some(Reading::Whole(view)) => view.round.clone(),
+            _ => self.inner.round(),
+        }
     }
     fn validators(&self) -> Arc<ValidatorSet> {
         self.inner.validators()
@@ -276,7 +279,7 @@ async fn the_configuration_route_lists_eight_values_only_where_enforced() {
         .filter(|name| *name != "block_identifier" && *name != "timestamp")
         .cloned()
         .collect();
-    assert_eq!(names, CONFIGURATION_MEMBERS);
+    assert_eq!(names, CONFIGURATION_MEMBERS[..10]);
     // The values a gate network writes in its first entry.
     let written = json!({
         "finality.electionCheckRounds": 1, "finality.stallAlertRounds": 1,
@@ -299,6 +302,33 @@ async fn the_configuration_route_lists_eight_values_only_where_enforced() {
     }
     for member in &CONFIGURATION_MEMBERS {
         assert_eq!(body[member], expected[member], "{member}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn rules_and_election_both_use_the_produced_opener_of_the_stamped_round() {
+    // Tip 300. Three blocks in the round give opener 298, two give 299.
+    let mut schedule = enforcing(&json!({}));
+    schedule["milestones"]
+        .as_array_mut()
+        .expect("a schedule")
+        .push(heartwood_crypto::managers::config::election_milestone(299));
+    for (produced, active) in [(3, false), (2, true), (1, true)] {
+        let view = gateway(whole(figures(6, produced, Some(6))), &schedule);
+        let (status, config) = ask(&view, "/finality/configuration").await;
+        assert_eq!(status, 200, "{config}");
+        assert_eq!(config["election_check_rounds"], if active { 3 } else { 24 });
+        assert_eq!(config["jail_election_checks"], if active { 68 } else { 8 });
+        if active {
+            assert_eq!(members(&config), CONFIGURATION_MEMBERS);
+            assert_eq!(config["inactivity_rounds"], 24);
+        } else {
+            assert!(config.get("inactivity_rounds").is_none());
+        }
+        let (status, election) = ask(&view, "/finality/election").await;
+        assert_eq!(status, 200, "{election}");
+        assert_eq!(stamp_of(&config), stamp_of(&election));
+        assert_eq!(election["checked"], active);
     }
 }
 

@@ -319,7 +319,7 @@ code of the specification without a second table here.
 
 | Code | Message | HTTP | Retriable | When |
 |---:|---|---:|---|---|
-| 1000 | `invalid_request` | 400 | no | The body is not a valid request; `details.refusal` is one of `bad_json`, `unknown_field`, `missing_field`, `bad_number`, `bad_hex`, `bad_length`, `bad_amount_text`, `amount_overflow`, `submission_too_large`, `trusted_above_target`, `proof_crosses_recovery`, `segment_over_limit`, `too_many_silent_seats` (section 4.28), or an address code of `primitives.md`; `details.field` names the field |
+| 1000 | `invalid_request` | 400 | no | The body is not a valid request; `details.refusal` is one of `bad_json`, `unknown_field`, `missing_field`, `bad_number`, `bad_hex`, `bad_length`, `bad_amount_text`, `amount_overflow`, `submission_too_large`, `trusted_above_target`, `proof_crosses_recovery`, `proof_crosses_milestone`, `segment_over_limit`, `too_many_silent_seats` (section 4.28), or an address code of `primitives.md`; `details.field` names the field |
 | 1001 | `network_mismatch` | 400 | no | `network_identifier` is not this node's |
 | 1002 | `unsupported_media_type` | 415 | no | The request is not JSON |
 | 1003 | `payload_too_large` | 413 | no | The body is over the limit |
@@ -1015,24 +1015,35 @@ The `Validator` object:
 |---|---|
 | `name`, `address` | The validator's name and account address |
 | `status` | `active`, `resigned_temporary` or `resigned_permanent` |
+| `resignation` | Optional details of an automatic temporary resignation, below |
 | `registration_height` | The height of its registration |
 | `keys.consensus`, `keys.node` | `{ "key_id", "since_height" }`, and `"public_key"` when `include_keys` is set |
 | `keys.pending_consensus` | Optional, while a consensus key update is pending: `{ "key_id", "since_height", "active_from_round" }` and `"public_key"` with `include_keys`. On a chain that counts its rounds by slot, `active_from_round` is worked out when the answer is made; while the block that carried the update is the tip, it is the earliest round in which the key can take effect, and it becomes exact once the next block is in |
 | `terms` | Optional: the current reward-sharing terms `{ "share_basis_points", "interval_days", "payout_address", "change_height" }` |
-| `ranking` | `{ "round", "rank", "seated", "vote_weight", "voters" }`, below |
+| `ranking` | `{ "round", "rank", "within_cutoff", "seated", "vote_weight", "voters" }`, below |
 | `attestation` | Optional: `{ "round", "software_version" }` of the newest valid attestation this node holds |
 
 `ranking` describes the latest round snapshot (`votes.md`): `round` is its round, `rank` the
 validator's rank among the active validators at that snapshot (absent for a validator that was not
-active), `seated` whether the rank was within the seats, `vote_weight` the validator's weight as a
-decimal string and `voters` the number of accounts that carried weight for it. The node keeps the
-ranking of the latest round snapshot as a derived table, so at the block that ends a round it is the
-table of the next round, whose snapshot that block takes; it is not part of the state digest.
+active), `within_cutoff` whether the rank was from 1 through the seat count (false without a rank),
+`vote_weight` the validator's weight as a decimal string and `voters` the number of accounts that
+carried weight for it. The node keeps the latest ranking as a derived table outside the state digest.
+By slot, the parent of the round opener supplies the snapshot, with genesis for round 1.
+By height, the last block of each round takes the next round's snapshot.
 `attestation.software_version` is the software version the validator announced, as reported by the
 attestation (`wire.md`); the validators portal shows it as the announced version.
 
-On a network that enforces finality `ranking.seated` keeps this meaning (the rank was within the seats), which is not
-whether the validator holds a seat: that is `seated` of `/finality/validator` (section 4.24).
+The required v2 field `ranking.seated` is a deprecated alias for `ranking.within_cutoff`. Older
+servers may omit `within_cutoff`. When both appear they must agree. For actual assignments use
+`/round/validators` or, on an enforced chain, `/finality/validator.seated` at the same block.
+
+An automatic resignation keeps `status: "resigned_temporary"`. While that resignation stands,
+`resignation` contains `reason: "inactivity"`, `height` (the opening block applying the status),
+`last_inactive_round` (the final round of the qualifying run) and `earliest_revoke_height`.
+This last value is the decision height plus the current revoke delay plus one, or `null` if
+unavailable or beyond the height range. A revoke still needs the usual checks. A validator can
+remain assigned while resigned, including when there is no eligible replacement. A revoke or
+permanent resignation clears the automatic details.
 
 Errors: none beyond the common ones.
 
@@ -1050,7 +1061,7 @@ Errors: none beyond the common ones.
         "consensus": { "key_id": "54ac0ee49966bc85a11d9ee2db27af5188b641448317a3ed0b851bae8b8e01d2", "since_height": 1 },
         "node": { "key_id": "8e75a64d756e57041a1b1814dc4b812da7a229b7f5708e3074d2aed9b6b78249", "since_height": 1 }
       },
-      "ranking": { "round": 2, "rank": 1, "seated": true, "vote_weight": "250000000000000000000", "voters": 2 },
+      "ranking": { "round": 2, "rank": 1, "within_cutoff": true, "seated": true, "vote_weight": "250000000000000000000", "voters": 2 },
       "attestation": { "round": 2, "software_version": "0.1.0" }
     }
   ],
@@ -1119,8 +1130,9 @@ Served by the relay. Request: `network_identifier`, optional `round` (a number).
 "rank", "name", "address", "forging_position", "blocks_produced" }`, where `forging_position` is the
 validator's index in the round's forging order (`blocks.md`) and `blocks_produced` the number of
 blocks it has produced in the round so far. The relay holds the current round only: a `round`
-other than the current one is `round_not_found`, with `details.current_round`; the indexer serves
-earlier rounds (`/validator/rounds`). `rank` is the validator's place among the seated validators
+other than the current one is `round_not_found`, with `details.current_round`. For earlier rounds
+on an enforced network the indexer serves assignments at `/finality/rounds` and active vote
+rankings at `/validator/rounds`. Here `rank` is the validator's place among the seated validators
 at the round's start, which is the order of the list.
 On a network that counts its rounds by height, at a round-ending tip the state's round is already the next
 one: `blocks_produced` then counts the blocks of that next round, so it is 0 for every validator, and a `round` that names the round that just ended
@@ -1362,6 +1374,7 @@ condition does not change by repeating the request).
 | `seated_rank` | Its place among the seated validators at the round's start (the `rank` of `/round/validators`), or `null` |
 | `ranking_rank` | Its place in the ranking of every registered validator at the round's start (`docs/finality.md` section 11, the ranking of the election check; the jailed and the resigned included), or `null` when it was not registered at the round's start |
 | `eligible` | Active and unjailed at the tip |
+| `resignation` | Optional automatic resignation details as in section 4.14 |
 | `jailed` | `null`, or `{ "until_round", "withheld_until_round", "evidence_height" }`: the jail bound `jail_end(r)`, the withheld bound `r + R` and the height of the block that recorded the evidence (`docs/finality.md` 9.3) |
 | `pending_change` | `null`, or `{ "election_height", "role" }`, `role` being `"leaving"` or `"entering"` |
 
@@ -1394,7 +1407,8 @@ round: `round`, `checked` (whether the block that opened the round ran a check),
 after the round start), `ranking` (when `checked`: the registered validators in the order of the check's ranking, one
 page of it, each `{ "address", "eligible", "seated" }`, `seated` as held before the check), `total_count` and
 `next_offset` of that list (section 1), and `change` (`null`, or `{ "election_height", "leaving", "entering" }`
-recorded by that block). When `checked` is false, `ranking`, `total_count` and `next_offset` are absent. The list is
+recorded by that block). Eligibility includes automatic resignations at this opener, before its
+transactions. Here `seated` means an actual seat after any due effect. When `checked` is false, `ranking`, `total_count` and `next_offset` are absent. The list is
 read at the stamp's tip; the route has no `max_block` (the relay holds one round), so a reader of several pages
 compares the stamps and reads again when the round changed (section 1). The relay holds the tip's round only; the
 indexer keeps earlier rounds (`indexer.md`, `/finality/rounds`). On every other network the answer is the stamp and
@@ -1406,7 +1420,11 @@ Served by the relay. Request: `network_identifier`. Response: the stamp and `rul
 set `finality.rulesFrom` to `true`), `rules_from_height` (the entry's height, or `null`), and, on a network that
 enforces finality, `threshold` (`T`), `implied_vote_reach` (`W`), `seats_per_change` (1), `election_check_rounds`,
 `stall_alert_rounds`, `stall_pause_rounds`, `jail_election_checks` and `withheld_rounds`, the values in force at the tip
-(`config.md`, `docs/finality.md` section 2). On every other network the eight values are absent. The `finality.*` keys
+(`config.md`, `docs/finality.md` section 2). When the inactivity rule is active the response also
+includes `inactivity_rounds`, the required run of complete rounds without production. By slot, the
+stamped tip's opening block determines the active parameters. Reaching a scheduled height within
+a round keeps the earlier values through the rest of that round. Networks without enforcement
+omit all these parameters. The `finality.*` keys
 are not listed in the `milestone` member of `/network/configuration` (section 4.4); this route is where they are read.
 
 ### 4.28 `/finality/proof`
@@ -1458,7 +1476,10 @@ number the tests hold the node to on the chains they build (9 at their 4 seats, 
 read another tip (a read caught between two commits), that supplies no builder, whose build waits too long for its
 turn, or whose build passes the node's work budget answers `unavailable` (code 6001, HTTP 503, retriable), which the client may repeat (a request
 from a later trusted block costs a node less). Errors beyond the common ones, all `invalid_request` with `details.refusal`: `trusted_above_target`
-as above; `proof_crosses_recovery`, a recovery record was applied above the trusted block and at or below the
+as above. A `proof_crosses_milestone` refusal names the effective opening block in `details.height`.
+The verifier needs an independently trusted point at or after that opening block to continue.
+This applies even to a target before activation if the proof would cross the boundary to finalize
+it or supply the successor. A `proof_crosses_recovery` refusal means a recovery record was applied above the trusted block and at or below the
 header at which the target becomes final (`details.round`, the round of the recovery: the verifier takes a trusted
 point after it from a trusted source, `docs/finality.md` section 15; a record that only the successor extension
 would cross gives the proof without the extension, and a record decided void refuses nothing); `segment_over_limit`, a change between the two blocks (or the target) is followed by more than 1,100 headers

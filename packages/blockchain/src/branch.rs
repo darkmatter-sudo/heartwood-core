@@ -28,7 +28,6 @@ use heartwood_finality::demotion::{HeldBlock, HeldLeaf, Noted};
 use heartwood_finality::fork_choice::{Preference, TipView, prefer_in};
 use heartwood_pool::Entry;
 use heartwood_state::State;
-use heartwood_state::persist::StoreForms;
 
 use crate::checkpoint;
 use crate::errors::{NodeError, NodeFatal, StoreError};
@@ -222,8 +221,8 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
         if tip.saturating_sub(common) > MAX_BRANCH_DEPTH {
             return Ok(Ok(SwitchOutcome::TooDeep));
         }
-        let forms = StoreForms::of(self.rules.milestones())
-            .map_err(|error| store_fatal(StoreError::Corrupt(error.to_string())))?;
+        let forms = crate::milestones::store_forms(self.rules.milestones(), database)
+            .map_err(store_fatal)?;
         let copy = copy_back_to(&self.state, common, |at, round| {
             database.undo_of(at, round, &forms)
         });

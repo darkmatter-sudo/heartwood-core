@@ -783,6 +783,7 @@ def validator_view(w: World, h: Harness, addr: bytes, include_keys: bool) -> dic
                           "vote_weight": str(e["weight"]), "voters": e["voters"]}
     else:
         out["ranking"] = {"round": snap.round, "seated": False, "vote_weight": "0", "voters": 0}
+    out["ranking"]["within_cutoff"] = out["ranking"]["seated"]
     if addr in h.attestations:
         r, version = h.attestations[addr]
         out["attestation"] = {"round": r, "software_version": version}

@@ -26,7 +26,7 @@ pub(crate) fn insert_statuses(
              VALUES (?1, ?2, ?3, ?4)",
             params![
                 int(block.height),
-                int(row.position),
+                row.position,
                 row.validator.as_slice(),
                 i64::from(row.status)
             ],
@@ -92,7 +92,17 @@ pub(crate) fn insert_rounds(
     transaction: &Transaction<'_>,
     block: &BlockRecord,
 ) -> Result<(), IndexError> {
-    if block.rounds.is_empty() {
+    // A whole roster can remain assigned without any active rank. Still mark the
+    // snapshot and end any earlier weights, so the next block cannot reopen it.
+    let mut rounds: BTreeSet<u32> = block.rounds.iter().map(|row| row.round).collect();
+    if let Some(opened) = block
+        .finality
+        .as_ref()
+        .and_then(|parts| parts.opened.as_ref())
+    {
+        rounds.insert(opened.round);
+    }
+    if rounds.is_empty() {
         return Ok(());
     }
     let mut by_validator: BTreeMap<[u8; 32], BTreeMap<[u8; 32], u128>> = BTreeMap::new();
@@ -104,7 +114,6 @@ pub(crate) fn insert_rounds(
     }
     let mut funded: BTreeMap<[u8; 32], BTreeSet<[u8; 32]>> = BTreeMap::new();
     let no_voters = BTreeMap::new();
-    let rounds: BTreeSet<u32> = block.rounds.iter().map(|row| row.round).collect();
     for round in rounds {
         transaction.execute(
             "INSERT INTO snapshot_rounds (height, round) VALUES (?1, ?2)",

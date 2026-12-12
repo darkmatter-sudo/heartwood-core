@@ -491,7 +491,8 @@ def validator_rounds(w: R.World, req: dict) -> dict:
         items.append({
             "round": number, "snapshot_block_identifier": R.block_identifier(block),
             "snapshot_time_ms": R.millis(w, block.header.timestamp), "snapshot_time_seconds": block.header.timestamp,
-            "rank": entry["rank"], "seated": entry["seated"], "vote_weight": str(entry["weight"]),
+            "rank": entry["rank"], "seated": entry["seated"], "within_cutoff": entry["seated"],
+            "vote_weight": str(entry["weight"]),
             "voters": entry["voters"]})
     out = dict(stamped(w))
     paged(items, req, "rounds", out)

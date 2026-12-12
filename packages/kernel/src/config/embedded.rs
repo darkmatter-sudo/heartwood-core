@@ -31,6 +31,7 @@
 
 use std::sync::OnceLock;
 
+use heartwood_crypto::managers::config::{ELECTION_MILESTONE_HEIGHT, election_milestone};
 use thiserror::Error;
 
 use crate::config::crypto::{self, CryptoTexts};
@@ -100,11 +101,34 @@ const SHIPPED_TESTNET_PEERS: Option<&str> = None;
 /// the data is refused.
 type Built = Option<&'static Result<EmbeddedNetwork, String>>;
 
-/// The public test network as this build carries it, read once.
+/// Append the scheduled entry to the embedded file. The normal loader then checks the
+/// complete file, including that the height follows every existing entry.
+fn with_election(text: &str, height: u32) -> Result<String, String> {
+    let mut doc: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    doc.get_mut("milestones")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or("milestones.json has no list of entries")?
+        .push(election_milestone(height));
+    let mut text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// The public test network as this build carries it, read once. An unscheduled build embeds
+/// the original bytes, including whitespace, for comparison with directory copies.
 fn shipped_testnet() -> Built {
     static BUILT: OnceLock<Option<Result<EmbeddedNetwork, String>>> = OnceLock::new();
+    static SCHEDULED: OnceLock<String> = OnceLock::new();
     BUILT
-        .get_or_init(|| SHIPPED_TESTNET.as_ref().map(|data| build("testnet", data)))
+        .get_or_init(|| {
+            SHIPPED_TESTNET.map(|mut data| {
+                if let Some(height) = ELECTION_MILESTONE_HEIGHT {
+                    let text = with_election(data.milestones, height)?;
+                    data.milestones = SCHEDULED.get_or_init(|| text);
+                }
+                build("testnet", &data)
+            })
+        })
         .as_ref()
 }
 
@@ -429,6 +453,68 @@ mod tests {
             files.milestones.at(32437).reward_secondary,
             Some(1_800_000_000_000_000_000)
         );
+    }
+
+    #[cfg(embedded_testnet)]
+    #[test]
+    fn scheduling_preserves_the_testnet_prefix_and_strict_directory_pin() {
+        let base = SHIPPED_TESTNET.unwrap();
+        let parse = |text: &str| {
+            crypto::parse(&CryptoTexts {
+                network: Some(base.network.to_owned()),
+                milestones: Some(text.to_owned()),
+                ..genesis_only()
+            })
+        };
+        let before = parse(base.milestones).unwrap().milestones;
+        let pinned: Vec<_> = before
+            .entries()
+            .iter()
+            .map(|entry| heartwood_primitives::hex::encode(&entry.fingerprint))
+            .collect();
+        assert_eq!(
+            pinned,
+            [
+                "15ad1068551715e1f6acef5c876d381bd06b658b03187945e0fa024d4832bc51",
+                "03705e6d7df9abb87afdfabe7470deaed51abb265b1e8a4106b0a520beaefc3f"
+            ]
+        );
+        let extra = with_election(base.milestones, u32::MAX).unwrap();
+        let scheduled = parse(&extra).unwrap().milestones;
+        assert!(scheduled.entries().starts_with(before.entries()));
+        let active = scheduled.all().last().unwrap();
+        assert_eq!(active.height(), u32::MAX);
+        assert_eq!(active.election_check_rounds, Some(3));
+        assert_eq!(active.jail_election_checks, Some(68));
+        assert_eq!(active.inactivity_rounds, Some(24));
+        assert_eq!(active.withheld_rounds, Some(128));
+        assert_eq!(active.protocol_version, Some(2));
+        assert!(parse(&with_election(base.milestones, 32_437).unwrap()).is_err());
+        assert!(parse(&with_election(base.milestones, 2).unwrap()).is_err());
+
+        let net = embedded("testnet").unwrap();
+        let expected =
+            ELECTION_MILESTONE_HEIGHT.map(|height| with_election(base.milestones, height).unwrap());
+        assert_eq!(
+            net.milestones,
+            expected.as_deref().unwrap_or(base.milestones)
+        );
+        let directory = CryptoTexts {
+            milestones: Some(base.milestones.to_owned()),
+            ..genesis_only()
+        };
+        let result = resolve("testnet", &directory);
+        if ELECTION_MILESTONE_HEIGHT.is_some() {
+            assert!(matches!(
+                result,
+                Err(EmbeddedError::Differs {
+                    file: "milestones.json",
+                    ..
+                })
+            ));
+        } else {
+            assert_eq!(result.unwrap().milestones, directory.milestones);
+        }
     }
 
     #[test]

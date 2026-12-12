@@ -1171,3 +1171,79 @@ async fn the_finalized_members_appear_only_where_finality_is_enforced() {
     assert_eq!((status, &body["message"]), (503, &json!("unavailable")));
     served.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn inactivity_explains_an_ineligible_validator_still_holding_a_seat() {
+    let entry = heartwood_crypto::managers::config::election_milestone(3);
+    let net = net_of(lifted::milestones_enforced_released(
+        24,
+        &format!(",{entry}"),
+    ));
+    let mut chain = Lifted::new(&net);
+    let served = Served::start(&net, "fin39-inactivity");
+    let mut online: BTreeSet<_> = chain.state.round().seated().iter().copied().collect();
+    let silent = online.pop_first().expect("a seat");
+    forge_until(&served, &mut chain, 3, &online, |_| {}).await;
+    let (_, before) = ask(&served.gateway, "/finality/configuration").await;
+    assert!(chain.state.height() >= 3);
+    assert_eq!(before["election_check_rounds"], 24);
+    assert!(before.get("inactivity_rounds").is_none());
+    forge_until(&served, &mut chain, 33 * lifted::SEATS - 1, &online, |_| {}).await;
+    let (_, after) = ask(&served.gateway, "/finality/configuration").await;
+    assert_eq!(after["election_check_rounds"], 3);
+    assert_eq!(after["jail_election_checks"], 68);
+    assert_eq!(after["inactivity_rounds"], 24);
+    let (_, election) = ask(&served.gateway, "/finality/election").await;
+    assert_eq!(election["checked"], true);
+    let record = chain
+        .state
+        .ledger()
+        .validators()
+        .get(&silent)
+        .expect("registered");
+    let cause = json!({
+        "reason": "inactivity", "height": record.resigned, "last_inactive_round": 25,
+        "earliest_revoke_height": record.resigned + 6,
+    });
+    let mut request = identified();
+    request["validator_identifier"] = json!({ "address": text(&silent) });
+    let (status, bytes) = ask_with(&served.gateway, "/finality/validator", &request).await;
+    let body: Value = serde_json::from_slice(&bytes).expect("a JSON answer");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["resignation"], cause);
+    assert_eq!(body["eligible"], false);
+    assert_eq!(body["seated"], true);
+    assert_eq!(body["jailed"], Value::Null);
+    let (status, bytes) = ask_with(&served.gateway, "/validator", &request).await;
+    let body: Value = serde_json::from_slice(&bytes).expect("a JSON answer");
+    assert_eq!(status, 200, "{body}");
+    let validator = &body["validator"];
+    assert_eq!(validator["status"], "resigned_temporary");
+    assert_eq!(validator["resignation"], cause);
+    assert_eq!(validator["ranking"]["within_cutoff"], false);
+    assert_eq!(validator["ranking"]["seated"], false);
+    let (_, list) = ask(&served.gateway, "/validator/list").await;
+    assert!(
+        list["validators"]
+            .as_array()
+            .expect("a list")
+            .contains(validator)
+    );
+    // The fixture has a five-block delay. A signed revoke clears the reason.
+    let revoke = chain.resign(&silent, ResignKind::Revoke);
+    served
+        .feed(&chain.accept(33 * lifted::SEATS, &[revoke]))
+        .await;
+    let (status, bytes) = ask_with(&served.gateway, "/finality/validator", &request).await;
+    let body: Value = serde_json::from_slice(&bytes).expect("a JSON answer");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["eligible"], true);
+    assert_eq!(body["seated"], true);
+    assert!(body.get("resignation").is_none());
+    let (status, bytes) = ask_with(&served.gateway, "/validator", &request).await;
+    let body: Value = serde_json::from_slice(&bytes).expect("a JSON answer");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["validator"]["status"], "active");
+    assert!(body["validator"].get("resignation").is_none());
+    served.stop();
+}

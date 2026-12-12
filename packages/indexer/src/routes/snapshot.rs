@@ -25,6 +25,7 @@ fn record(
     at: Tip,
     rounds: &[source::Round],
     history: source::SeatHistory,
+    delay: Option<u32>,
 ) -> Result<Value, ApiError> {
     let as_of = i64::from(at.timestamp);
     let places = source::places(connection, &validator.address, at.height)?;
@@ -34,7 +35,8 @@ fn record(
         .last()
         .and_then(|round| places.get(&round.round))
         .copied();
-    let status = match source::status_at(connection, &validator.address, at.height)? {
+    let details = source::status_details(connection, &validator.address, at.height)?;
+    let status = match details.code {
         0 => "active",
         1 => "resigned_temporary",
         _ => "resigned_permanent",
@@ -60,6 +62,16 @@ fn record(
         ("self_funded_bp".into(), json!(self_funded_bp(own, weight)?)),
         ("production".into(), production),
     ]);
+    if let Some((height, round)) = details.inactivity {
+        let earliest = delay.and_then(|d| height.checked_add(d)?.checked_add(1));
+        out.insert(
+            "resignation".into(),
+            json!({
+                "reason": "inactivity", "height": height,
+                "last_inactive_round": round, "earliest_revoke_height": earliest,
+            }),
+        );
+    }
     if let Some(place) = latest {
         out.insert("rank".into(), Value::from(place.rank));
     }
@@ -119,14 +131,20 @@ fn page_at(context: &Context, connection: &rusqlite::Connection, at: Tip, page: 
         WINDOW_DAYS,
         None,
     )?;
+    let params = super::render::params_of_indexed(context, connection, at.height)?;
     let mut list = Vec::new();
     for validator in all.get(first..last).unwrap_or(&[]) {
         let history = histories.remove(&validator.address).unwrap_or_default();
         list.push(record(
-            context, connection, validator, at, &rounds, history,
+            context,
+            connection,
+            validator,
+            at,
+            &rounds,
+            history,
+            params.revoke_delay,
         )?);
     }
-    let params = context.milestones.at(at.height);
     let mut answer = start(context, at)?;
     let seats = params.active_validators.map_or(0, u64::from);
     let seconds = params.block_time.map_or(0, u64::from);

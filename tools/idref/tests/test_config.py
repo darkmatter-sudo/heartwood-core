@@ -178,7 +178,7 @@ def enforcing(**keys):
 
 class FinalityParameters(unittest.TestCase):
     """config.md, the five parameter keys of enforced finality: integers from 1 to 2^32 - 1, the stall alert
-    below the pause, first entry only and only with finality.rulesFrom; the same files as the Rust loader's
+    below the pause, only with finality.rulesFrom; the same files as the Rust loader's
     tests (packages/crypto/src/managers/finality_tests.rs)."""
 
     def verdict(self, *entries):
@@ -194,6 +194,28 @@ class FinalityParameters(unittest.TestCase):
                                                            "finality.withheldRounds": 1})))
         self.assertEqual(C.finality_parameters(some), dict(C.FINALITY_DEFAULTS, **{
             "finality.electionCheckRounds": 1, "finality.withheldRounds": 1}))
+
+    def test_one_election_milestone_at_the_round_opener(self):
+        settings = {"finality.electionCheckRounds": 3, "finality.jailElectionChecks": 68, "finality.inactivityRounds": 24}
+        entry = dict(settings, height=7, protocolVersion=2)
+        self.assertEqual(C.fingerprint(entry).hex(), "392fb7fcfb56eee020a83ba004afead991e60b622acc1c8d1e03ee980276976f")
+        entries = C.parse_milestones(milestones(enforcing(), entry, {"height": 9, "feeBasisPoints": 8000}))
+        self.assertEqual(C.finality_parameters(entries, 6), C.FINALITY_DEFAULTS)
+        for opened in (7, 8, 9):
+            self.assertEqual(C.finality_parameters(entries, opened), dict(C.FINALITY_DEFAULTS, **settings))
+        self.assertIsNone(self.verdict(enforcing(**settings)))
+        self.assertEqual(self.verdict(lifted(), entry), "finality_parameter_without_rules")
+        self.assertEqual(self.verdict(enforcing(**{"finality.inactivityRounds": 24})), "bad_value")
+        for wrong in (dict(entry, feeBasisPoints=9000), dict(entry, **{"finality.stallAlertRounds": 4}),
+                      dict(entry, **{"finality.withheldRounds": 128}), dict(entry, **{"finality.inactivityRounds": 1})):
+            self.assertEqual(self.verdict(enforcing(), wrong), "finality_parameter_not_at_start")
+        for key in settings:
+            self.assertEqual(self.verdict(enforcing(), {k: v for k, v in entry.items() if k != key}),
+                             "finality_parameter_not_at_start")
+            for value in (0, 2 ** 32, -1, 1.5, True, "24"):
+                self.assertEqual(self.verdict(enforcing(), dict(entry, **{key: value})), "bad_value")
+        self.assertEqual(self.verdict(enforcing(), entry, dict(entry, height=10)), "finality_parameter_not_at_start")
+        self.assertEqual(self.verdict(enforcing(**settings), entry), "finality_parameter_not_at_start")
 
     def test_written_values_are_read(self):
         for written in ((1, 1, 2, 1, 1), (24, 4, 24, 8, 128), (C.U32, C.U32 - 1, C.U32, C.U32, C.U32)):

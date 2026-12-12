@@ -191,7 +191,7 @@ pub struct BlockRecord {
     pub keys: Vec<KeyRow>,
     /// The ranking of the round the block started, when it started one (or is the genesis block).
     pub rounds: Vec<RoundRow>,
-    /// The status changes of validators that the block's `VALIDATOR_RESIGN` transactions make.
+    /// Status changes at the round opening and in the block's `VALIDATOR_RESIGN` transactions.
     pub statuses: Vec<StatusRow>,
     /// What each voter gave each ranked validator at the snapshot the block started (empty when
     /// the block started no round).
@@ -523,7 +523,7 @@ impl Index {
         let round: Option<i64> = self
             .connection
             .query_row(
-                "SELECT round FROM round_snapshots WHERE height < ?1
+                "SELECT round FROM snapshot_rounds WHERE height < ?1
              ORDER BY height DESC, round DESC LIMIT 1",
                 [int(height)],
                 |row| row.get(0),

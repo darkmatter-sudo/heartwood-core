@@ -681,6 +681,69 @@ impl State {
         self.with_scratch_rules(|ledger, _| work(ledger))
     }
 
+    /// Lend the ledger with the next opener's automatic departures applied.
+    /// Like the pool pause preview, assume the configured anchors on a
+    /// recovery crossing. A mismatching anchor forbids the opener itself.
+    pub fn with_round_preview<R>(
+        &mut self,
+        rules: &RoundRules,
+        params: &Params,
+        number: u32,
+        work: impl FnOnce(&mut Ledger, Option<&RulesState>) -> Result<R, StateError>,
+    ) -> Result<R, StateError> {
+        if params.inactivity_rounds.is_none() || number <= self.round.number() {
+            return self.with_scratch_rules(work)?;
+        }
+        let records = rules.recoveries();
+        let held = |at| {
+            Ok::<_, StateError>(
+                records
+                    .iter()
+                    .find(|r| r.anchor_height() == at)
+                    .map(heartwood_crypto::managers::Recovery::anchor_id),
+            )
+        };
+        let crossing = Crossing::gather(records, self.round.number(), number, held)?;
+        // Only membership matters here. Pool requests do not need to rank
+        // every registered account or shuffle the next slot schedule.
+        let parent = Parent {
+            height: self.tip.height,
+            round: self.round.number(),
+        };
+        let finalized = self.finalized_for_rules()?;
+        let (zero, seated, _, _) = match rules_of::set_change::recover_then_effect(
+            &self.ledger,
+            self.rules.as_ref().ok_or(StateError::Invariant(
+                "inactivity requires enforced finality",
+            ))?,
+            finalized,
+            (records, &crossing),
+            (parent, number),
+            self.round.seated(),
+        ) {
+            Ok(plan) => plan,
+            Err(StateError::Refused(Refusal::RecoveryNotApplicable)) => {
+                return self.with_scratch_rules(work)?;
+            }
+            Err(error) => return Err(error),
+        };
+        let observation = rules_of::inactivity::Observation {
+            tip: &self.tip,
+            previous: &self.round,
+            number,
+            seated: &seated,
+            recovery: zero.applied(),
+            finalized,
+        };
+        self.ledger.begin_scope();
+        let result = observation
+            .apply(&mut self.ledger, params)
+            .and_then(|_| work(&mut self.ledger, self.rules.as_ref()));
+        let log = self.ledger.end_scope();
+        self.ledger.restore(&log)?;
+        result
+    }
+
     /// [`State::with_scratch`] that also reads the rules state of enforced finality (`None` on a
     /// chain that does not enforce it), which `work` cannot change.
     pub fn with_scratch_rules<R>(
@@ -1348,7 +1411,11 @@ fn run_block<H: TransactionHandlers>(
                             values,
                             (facts.round, header.height),
                             &facts.parent,
-                            (before.round.seated(), (rules.recoveries(), before.crossing)),
+                            (
+                                before.round,
+                                before.tip,
+                                (rules.recoveries(), before.crossing),
+                            ),
                             ctx.params,
                             tally,
                         )

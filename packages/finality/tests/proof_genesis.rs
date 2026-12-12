@@ -37,6 +37,7 @@ fn read(path: &str) -> String {
 
 fn params(seats: u8) -> ProofParams {
     ProofParams {
+        valid_heights: (1, u32::MAX),
         finality: if seats == 53 {
             Params::iceroot()
         } else {

@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 
-use super::config::{Entry, Values, check_transaction_rules};
+use super::config::{Entry, Values, check_transaction_rules, election_milestone};
 use super::{FinalityParameters, Hrp, Milestones};
 use crate::errors::ConfigCode;
 
@@ -265,6 +265,7 @@ fn an_absent_parameter_reads_as_its_default() {
         stall_pause_rounds: 24,
         jail_election_checks: 8,
         withheld_rounds: 128,
+        inactivity_rounds: None,
     };
     assert_eq!(FinalityParameters::DEFAULT, defaults);
     assert_eq!(FinalityParameters::default(), defaults);
@@ -687,10 +688,114 @@ fn a_file_without_the_new_keys_is_byte_identical() {
             assert_eq!(params.stall_pause_rounds, None);
             assert_eq!(params.jail_election_checks, None);
             assert_eq!(params.withheld_rounds, None);
+            assert_eq!(params.inactivity_rounds, None);
         }
         assert!(!chain.enforces_finality_rules_at(2));
         assert_eq!(chain.finality_parameters(), FinalityParameters::DEFAULT);
     }
+}
+
+#[test]
+fn election_milestone_takes_all_three_settings_together_and_preserves_others() {
+    let first = enforcing(json!({"finality.stallAlertRounds": 3, "finality.withheldRounds": 100}));
+    let mut election = election_milestone(7);
+    election["protocolVersion"] = json!(2);
+    let chain = loaded(&json!([first, election, {"height": 9, "feeBasisPoints": 8000}]));
+    let old = chain.finality_parameters();
+    assert_eq!(
+        old,
+        FinalityParameters {
+            stall_alert_rounds: 3,
+            withheld_rounds: 100,
+            ..FinalityParameters::DEFAULT
+        }
+    );
+    let active = FinalityParameters {
+        election_check_rounds: 3,
+        jail_election_checks: 68,
+        inactivity_rounds: Some(24),
+        ..old
+    };
+    assert_eq!(FinalityParameters::of(chain.at(6)), old);
+    assert_eq!(FinalityParameters::of(chain.at(7)), active);
+    assert_eq!(FinalityParameters::of(chain.at(9)), active);
+    assert_eq!(
+        heartwood_primitives::hex::encode(&chain.entries()[1].fingerprint),
+        "392fb7fcfb56eee020a83ba004afead991e60b622acc1c8d1e03ee980276976f"
+    );
+    let mut genesis = enforcing(election_milestone(1));
+    genesis["finality.stallAlertRounds"] = json!(3);
+    genesis["finality.withheldRounds"] = json!(100);
+    assert_eq!(loaded(&json!([genesis])).finality_parameters(), active);
+}
+
+#[test]
+fn election_milestone_is_single_and_isolated_on_an_enforced_chain() {
+    let first = enforcing(json!({}));
+    let election = election_milestone(7);
+    let refused = Some(ConfigCode::FinalityParameterNotAtStart);
+    for key in [
+        "finality.electionCheckRounds",
+        "finality.jailElectionChecks",
+        "finality.inactivityRounds",
+    ] {
+        let mut partial = election.clone();
+        partial.as_object_mut().unwrap().remove(key);
+        assert_eq!(verdict(&json!([first, partial])), refused);
+        for value in [
+            json!(0),
+            json!(4_294_967_296_u64),
+            json!("24"),
+            json!(true),
+            json!(-1),
+            json!(24.5),
+        ] {
+            partial[key] = value;
+            assert_eq!(
+                verdict(&json!([first, partial])),
+                Some(ConfigCode::BadValue)
+            );
+        }
+        partial[key] = json!(1);
+        assert_eq!(verdict(&json!([first, partial])), refused);
+    }
+    for (key, value) in [
+        ("finality.stallAlertRounds", 4),
+        ("finality.stallPauseRounds", 24),
+        ("finality.withheldRounds", 128),
+        ("feeBasisPoints", 9000),
+    ] {
+        let mut mixed = election.clone();
+        mixed[key] = json!(value);
+        assert_eq!(verdict(&json!([first, mixed])), refused);
+    }
+    for off in [json!({"height": 1}), lifted(json!({}))] {
+        assert_eq!(
+            verdict(&json!([off, election])),
+            Some(ConfigCode::FinalityParameterWithoutRules)
+        );
+    }
+    assert_eq!(
+        verdict(&json!([enforcing(
+            json!({"finality.inactivityRounds": 24})
+        )])),
+        Some(ConfigCode::BadValue)
+    );
+    assert_eq!(
+        verdict(&json!([first, election, election_milestone(8)])),
+        refused
+    );
+    assert_eq!(
+        verdict(&json!([enforcing(election_milestone(1)), election])),
+        refused
+    );
+    let mut conflict = election;
+    conflict["finality.recovery"] = json!({"round": 9, "setId": 2,
+        "anchor": {"height": 6, "blockId": "11".repeat(32)}, "validators": ["22".repeat(32)]});
+    assert_eq!(
+        verdict(&json!([first, conflict])),
+        Some(ConfigCode::RecoveryNotAlone)
+    );
 }
 
 // ---- the transaction rules of a file that enforces finality (J1-03) ---------------------------

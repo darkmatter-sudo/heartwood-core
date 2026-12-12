@@ -121,6 +121,11 @@ struct Kept {
 
 /// What the store holds of the chain, as far as an answer needs it.
 pub trait Records {
+    /// Historical rules for undo checks on this branch.
+    fn store_forms(&self, milestones: &Milestones) -> Result<StoreForms, String> {
+        StoreForms::of(milestones).map_err(|error| error.to_string())
+    }
+
     /// The id of the block of the chain at `height`.
     fn id_at(&self, height: u32) -> Result<Option<[u8; 32]>, String>;
     /// The undo record of the block at `height`, whose round is `round`, read with the forms
@@ -134,6 +139,10 @@ pub trait Records {
 }
 
 impl Records for Database {
+    fn store_forms(&self, milestones: &Milestones) -> Result<StoreForms, String> {
+        crate::milestones::store_forms(milestones, self).map_err(|error| error.to_string())
+    }
+
     fn id_at(&self, height: u32) -> Result<Option<[u8; 32]>, String> {
         self.block_id_at(height).map_err(|error| error.to_string())
     }
@@ -284,8 +293,9 @@ impl RoundsKept {
             self.copied_ms = Some(now_ms);
             copy_began = Some(now_ms);
         }
-        let forms = StoreForms::of(milestones)
-            .map_err(|error| RoundAfterError::Unplannable(error.to_string()))?;
+        let forms = records
+            .store_forms(milestones)
+            .map_err(RoundAfterError::Unplannable)?;
         let found = round_after_at(
             state,
             milestones,

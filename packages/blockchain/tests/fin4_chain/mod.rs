@@ -164,6 +164,7 @@ pub fn builder<'a>(net: &'a Net, store: &'a ChainStore, state: &State) -> ProofB
     let chain = &net.chain_scope.chain;
     ProofBuilder {
         read: store.database(),
+        milestones: &net.milestones,
         chain: (chain.chain_id, chain.genesis_hash),
         params: proof_params(&net.milestones).expect("an enforcing chain"),
         finalized: state.finalized_height().expect("a tally"),

@@ -377,15 +377,42 @@ pub fn status_at(
     validator: &[u8; 32],
     height: u32,
 ) -> Result<u8, IndexError> {
-    let status: Option<i64> = connection
+    Ok(status_details(connection, validator, height)?.code)
+}
+
+/// The latest status, with the opening height and last inactive round only when automatic.
+#[derive(Default)]
+pub(crate) struct Status {
+    pub code: u8,
+    pub inactivity: Option<(u32, u32)>,
+}
+
+pub(crate) fn status_details(
+    connection: &Connection,
+    validator: &[u8; 32],
+    height: u32,
+) -> Result<Status, IndexError> {
+    let latest: Option<(u8, u32, i64)> = connection
         .query_row(
-            "SELECT status FROM validator_status WHERE validator = ?1 AND height <= ?2
-             ORDER BY height DESC, position DESC LIMIT 1",
+            "SELECT status, height, position FROM validator_status
+             WHERE validator = ?1 AND height <= ?2 ORDER BY height DESC, position DESC LIMIT 1",
             params![validator.as_slice(), i64::from(height)],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    u8::try_from(status.unwrap_or(0)).map_err(|_| corrupt("a status"))
+    let Some((code, at, position)) = latest else {
+        return Ok(Status::default());
+    };
+    let inactivity = if position < 0 {
+        let round = small(position & i64::from(u32::MAX), "an inactivity round")?;
+        if code != 1 || round == 0 || at == 0 {
+            return Err(corrupt("an automatic resignation"));
+        }
+        Some((at, round))
+    } else {
+        None
+    };
+    Ok(Status { code, inactivity })
 }
 
 /// A memo that counts as a declaration, parsed or not.

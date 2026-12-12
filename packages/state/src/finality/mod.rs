@@ -12,6 +12,7 @@
 //! its undo record ([`RulesUndoPart`], the form the store writes), and a revert checks the part
 //! against the state before it changes anything.
 
+pub mod inactivity;
 pub mod penalties;
 pub mod recovery;
 pub mod set_change;
@@ -195,8 +196,7 @@ pub fn enforces(params: &Params) -> bool {
     params.rules_from == Some(true)
 }
 
-/// The cadence of the election check (`finality.electionCheckRounds`, written by the first entry
-/// only), at its default when unset.
+/// The cadence of the election check in the effective round parameters.
 pub fn election_check_rounds(params: &Params) -> u32 {
     penalties::penalty_params(params).election_check_rounds
 }

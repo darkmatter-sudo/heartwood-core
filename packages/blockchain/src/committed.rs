@@ -809,12 +809,14 @@ fn snapshot_table_by_slot(
 ) -> Option<Snapshot> {
     let number = state.round().number();
     let mut back = state.clone();
+    let mut recovery = false;
     while if number == origin_round {
         back.height() > 1
     } else {
         back.round().number() >= number
     } {
-        back.newest_undo()?;
+        let (_, undo) = back.newest_undo()?;
+        recovery = undo.tally.as_ref().is_some_and(|part| part.is_reanchor());
         back.revert_last_block().ok()?;
     }
     let opener = if number == origin_round {
@@ -824,7 +826,34 @@ fn snapshot_table_by_slot(
     };
     let params = params_at_round_start(milestones, opener);
     let table = rank_table(back.ledger(), number, params).ok()?;
-    Some((table, start_ranking(&back, number, params)))
+    let mut start = start_ranking(&back, number, params);
+    // Keep the parent vote snapshot. Only election eligibility sees
+    // automatic departures before transaction zero of the opener.
+    if number != origin_round
+        && params.inactivity_rounds.is_some()
+        && let Some(start) = &mut start
+    {
+        let tip = *back.tip();
+        let previous = back.round().clone();
+        let observation = heartwood_state::finality::inactivity::Observation {
+            tip: &tip,
+            previous: &previous,
+            number,
+            seated: state.round().seated(),
+            recovery,
+            finalized: back.finalized_height()?,
+        };
+        let inactive = back
+            .with_scratch(|ledger| observation.apply(ledger, params))
+            .ok()?
+            .ok()?;
+        for (entry, eligible) in start.ranked.iter().zip(Arc::make_mut(&mut start.eligible)) {
+            if inactive.iter().any(|(a, _)| *a == entry.account) {
+                *eligible = false;
+            }
+        }
+    }
+    Some((table, start))
 }
 
 /// The round-start ranking of round `number` on `back`, the state after the parent of the round's

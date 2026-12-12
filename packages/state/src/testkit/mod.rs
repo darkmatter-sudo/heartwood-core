@@ -403,6 +403,7 @@ pub(crate) fn random_parts(rng: &mut Rng, size: usize) -> Parts {
                     _ => ValidatorStatus::Active,
                 },
                 resigned: u32::try_from(rng.below(300)).unwrap_or(0),
+                activity: Default::default(),
                 terms: rng.chance(40).then(|| ShareTerms {
                     share_bp: u16::try_from(rng.below(10_001)).unwrap_or(0),
                     interval_days: if rng.chance(50) { 1 } else { 7 },

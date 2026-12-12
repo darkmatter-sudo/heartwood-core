@@ -102,6 +102,28 @@ pub struct Production {
     pub last_block: Option<[u8; 32]>,
 }
 
+/// Bounded observation of one validator's assignments. Untracked records
+/// retain their original digest and store encoding.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Activity {
+    /// Before activation, outside a seat, or voluntarily resigned.
+    #[default]
+    Untracked,
+    /// Consecutive silent assignments before the current round.
+    Tracking(u32),
+    /// A completed run awaiting its covering block's finality.
+    Pending {
+        /// Last round in the run.
+        through: u32,
+        /// First block at or beyond its last slot.
+        height: u32,
+    },
+    /// Last silent round behind an automatic temporary resignation.
+    Inactive(u32),
+    /// The genesis or revoke round carries no obligation for the new interval.
+    Resumed,
+}
+
 /// A registered validator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatorRecord {
@@ -113,7 +135,9 @@ pub struct ValidatorRecord {
     pub keys: ValidatorKeys,
     /// The status.
     pub status: ValidatorStatus,
-    /// The height of the block that carried the latest `VALIDATOR_RESIGN` of any kind; 0 if none.
+    /// Assignment history and reason for automatic temporary status.
+    pub activity: Activity,
+    /// Latest resignation or revoke height, including automatic resignation.
     pub resigned: u32,
     /// The reward-sharing terms, if declared.
     pub terms: Option<ShareTerms>,
@@ -124,6 +148,57 @@ pub struct ValidatorRecord {
 }
 
 impl ValidatorRecord {
+    /// The final silent round of a current automatic temporary resignation.
+    pub fn inactivity_round(&self) -> Option<u32> {
+        match self.activity {
+            Activity::Inactive(round) => Some(round),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn check_activity(&self) -> Result<(), StateError> {
+        use heartwood_crypto::managers::config::INACTIVITY_ROUNDS;
+        let active = self.status == ValidatorStatus::Active;
+        let valid = match self.activity {
+            Activity::Untracked => true,
+            Activity::Tracking(n) => active && n < INACTIVITY_ROUNDS,
+            Activity::Pending { through, height } => {
+                active && through > INACTIVITY_ROUNDS && height > 1
+            }
+            Activity::Inactive(through) => {
+                self.status == ValidatorStatus::ResignedTemporarily
+                    && through > INACTIVITY_ROUNDS
+                    && self.resigned > 1
+            }
+            Activity::Resumed => active,
+        };
+        if !valid {
+            return Err(StateError::Invariant("invalid validator inactivity record"));
+        }
+        Ok(())
+    }
+
+    /// Status encoding shared by the digest, validator row and undo images.
+    pub(crate) fn write_status(&self, writer: &mut heartwood_crypto::utils::bytes::Writer) {
+        match self.activity {
+            Activity::Untracked => writer.u8(self.status.code()),
+            Activity::Tracking(n) => {
+                writer.u8(128);
+                writer.u32_le(n);
+            }
+            Activity::Pending { through, height } => {
+                writer.u8(129);
+                writer.u32_le(through);
+                writer.u32_le(height);
+            }
+            Activity::Inactive(round) => {
+                writer.u8(130);
+                writer.u32_le(round);
+            }
+            Activity::Resumed => writer.u8(131),
+        }
+    }
+
     /// The record a `VALIDATOR_REGISTER` at `height` creates: active, both keys registered at
     /// `height`, no pending key, no terms, no production, never resigned.
     pub fn registered_at(
@@ -149,6 +224,7 @@ impl ValidatorRecord {
             },
             status: ValidatorStatus::Active,
             resigned: 0,
+            activity: Default::default(),
             terms: None,
             registered: height,
             production: Production::default(),
@@ -278,6 +354,7 @@ impl ValidatorSet {
     /// of one record differ (consensus, node and pending), and the terms are in range.
     pub fn check(&self, active_validators: u8) -> Result<(), StateError> {
         for (account, record) in &self.records {
+            record.check_activity()?;
             if &record.account != account {
                 return Err(StateError::Invariant(
                     "a validator record is filed under another account",

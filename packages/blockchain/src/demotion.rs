@@ -40,7 +40,6 @@ use heartwood_finality::demotion::{
 };
 use heartwood_finality::evidence::SignedHeader;
 use heartwood_finality::fork_choice::TipView;
-use heartwood_state::persist::StoreForms;
 
 use crate::branch::{chain_block, stored_bytes};
 use crate::errors::{NodeFatal, StoreError};
@@ -319,8 +318,8 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
         if database.block_id_at(parent).map_err(store)? != Some(header.previous_block) {
             return Ok(false);
         }
-        let forms = StoreForms::of(milestones)
-            .map_err(|error| NodeFatal::Store(StoreError::Corrupt(error.to_string())))?;
+        let forms =
+            crate::milestones::store_forms(milestones, database).map_err(NodeFatal::Store)?;
         let copy = copy_back_to(&self.state, parent, |at, round| {
             database.undo_of(at, round, &forms)
         });

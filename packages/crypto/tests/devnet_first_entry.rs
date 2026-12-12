@@ -223,3 +223,28 @@ fn surcharges_set_at_height_1_are_added_to_the_fee_table_and_a_name_it_holds_is_
         2_400_000
     );
 }
+
+#[test]
+fn enforced_devnet_can_schedule_one_election_milestone() {
+    use heartwood_crypto::managers::config::{ELECTION_MILESTONE_HEIGHT, election_milestone};
+    let mut settings = vec![
+        setting("1:finality.fieldsFrom=true"),
+        setting("1:finality.rulesFrom=true"),
+    ];
+    let preset = by_slot(&settings).unwrap();
+    let file = Milestones::load(&preset, Hrp::Tice).unwrap();
+    assert_eq!(
+        file.entries().get(1).map(|e| e.height),
+        ELECTION_MILESTONE_HEIGHT
+    );
+    settings.extend([
+        setting("7:finality.electionCheckRounds=3"),
+        setting("7:finality.jailElectionChecks=68"),
+        setting("7:finality.inactivityRounds=24"),
+    ]);
+    let lab = by_slot(&settings).unwrap();
+    let loaded = Milestones::load(&lab, Hrp::Tice).unwrap();
+    assert_eq!(loaded.entries().len(), 2);
+    assert_eq!(value(&lab)["milestones"][1], election_milestone(7));
+    assert_eq!(loaded.entries()[0], file.entries()[0]);
+}

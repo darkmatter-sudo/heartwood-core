@@ -77,11 +77,11 @@ follows. A node joining from nothing relies on a release checkpoint (section 14)
 | round | `N` slots (53 slots, 424 s, on the public networks) | `round_slots = N` |
 | `T` | 36 | `floor(2N/3) + 1`; exported as `threshold(seats)` |
 | `W` (reach) | `3N - 1` heights (158 at 53 seats) | a header at height `h` implies no vote for a height below `h - W` (saturating at 0): three rounds of heights including `h`; the value is a consensus constant of the release, read from the number of seats `N` (`activeValidators`), and a release that changes `N` or `W` carries the rule that each stored record is checked under the values in force at its block; see the measured lag below |
-| election check | every 24 rounds | `election_check_rounds`; a gate network with short runs sets 1 |
+| election check | every 24 rounds until the election milestone, then every 3 | `election_check_rounds`; a gate network with short runs sets 1 |
 | seats per change | 1 | `seats_per_change` |
 | stall alert | 4 rounds without new finality | `stall_alert_rounds` |
 | pause | 24 rounds without new finality | `stall_pause_rounds` |
-| jail `J` | 8 election checks | `jail_election_checks` |
+| jail `J` | 8 election checks until the election milestone, then 68 | `jail_election_checks` |
 | withheld `R` | 128 rounds | `withheld_rounds` |
 | safety bound | 18 Byzantine on a stable set; 17 next to a set change | `2T - N - 1`; `2T - N - m - 1` with `m = 1` |
 | liveness bound | 17 offline | `N - T` |
@@ -92,8 +92,10 @@ stall thresholds, `J` and `R`; a public network uses the values above. Five of t
 the third column are milestone keys of `config.md`: `election_check_rounds` is
 `finality.electionCheckRounds`, `stall_alert_rounds` is `finality.stallAlertRounds`, `stall_pause_rounds` is
 `finality.stallPauseRounds`, `jail_election_checks` is `finality.jailElectionChecks` and `withheld_rounds` is
-`finality.withheldRounds`; each is set in the first entry only and only with `finality.rulesFrom`, and takes the
-value above when absent.
+`finality.withheldRounds`. Withholding and both stall thresholds stay fixed from the first entry.
+The election milestone changes the cadence and jail together and enables `finality.inactivityRounds`
+at 24. Without that key there is no automatic resignation. The genesis defaults remain 24 and 8.
+These settings require enforced finality.
 
 **Measured lag with 17 validators offline.** The bound "three rounds exceed the worst lag" holds
 with every live validator on time: all 36 live validators are then needed for both quorums, the
@@ -161,8 +163,8 @@ secondary reward. A missed slot stays empty and carries no penalty.
 A milestone by height `H` takes effect at the first block with height at or after `H` that opens
 a round. For an activation in place the block before it would be the anchor (not built, section 10.1); a
 network created with the finality entries in its first entry anchors at its genesis block. The rule applies to every milestone
-by height, to the version floor and to the start-up check that refuses to run when an entry's
-effective block is known and at or below the tip. The alternatives, to key milestones by round
+by height and to the version floor. The store records and checks each entry's fingerprint
+as soon as its configured height is reached, even inside an open round. The alternatives, to key milestones by round
 number or to halt until a round start lands on `H`, were considered and not taken.
 
 Under rounds by slot the block time is the first milestone entry's `blockTime` for the life of the
@@ -171,6 +173,19 @@ never depends on which entry is in force. A block is judged in this order: its p
 then its slot (whether it opens a round follows from the slot alone), then the values of the entry in
 force for the round it opens or belongs to; an activation `H` is read after the slot. A change of
 the block time under rounds by slot would be a designed activation of its own, not a milestone edit.
+
+For the election milestone let A be the actual opening height at or above H. Through A−1 the
+previous rules apply, including to evidence in the unfinished round. A uses the new values from
+its first operation. Keep absolute round numbers. A check at A requires a multiple of three and
+no change still pending after the effect. A branch replacement can move A. An unscheduled
+preset has no such entry. The reward entry at 32,437 is independent.
+
+Upgrade all relays and forgers before H. A node without the new schedule may accept the same
+blocks but compute a different state from A, then reject a changed roster. It need not stop at H.
+Older software can refuse the scheduled configuration with `finality.inactivityRounds is not a
+known key` or a store that has reached H with `the milestone entry at height H differs from the
+one this chain applied`. Stop an incompatible signer, retain its signing records and use the
+matching release and chain configuration. Never edit an applied milestone to force a restart.
 
 ### 3.4 Inputs taken from the block format
 
@@ -792,6 +807,12 @@ newest blocks of its chain) offers nothing; any node that holds both may.
 
 ### 9.3 Penalties
 
+Use the parameters in force when evidence is **recorded**. Keep the absolute bounds of every
+earlier penalty, including for an incumbent still awaiting departure. A pending election keeps its
+original height and accounts. For example, recording in round 30 under 24/8 gives end round 240.
+Recording under 3/68 in that round gives 237. Both withhold until round 158. Pool admission and
+the time a node first saw a header have no bearing on these bounds.
+
 When an object is recorded in a block of round `r`:
 
 * The accused is **jailed**: if seated, it leaves at a set change with priority over election-driven
@@ -799,9 +820,9 @@ When an object is recorded in a block of round `r`:
 
       jail_end(r) = (floor(r / C) + 1 + J) * C         with C = election_check_rounds
 
-  that is, the validator is not eligible at the next election check after round `r` and at the
-  `J - 1` checks that follow it, `J` checks in all, and is eligible again at the check of round
-  `jail_end(r)`.
+  This covers `J` scheduled intervals starting at the next multiple of `C` after `r`.
+  A later cadence change or skipped opener can change the number of checks actually run.
+  The jail ends at the stored round even when no check runs there.
 * Its block rewards are **withheld** for blocks above the evidence height whose round is below
   `r + R`. A withheld block keeps its tier reward in its header, its donations are paid from that
   reward as from any block, and the validator's share (`reward` minus the donations) is burned
@@ -897,9 +918,35 @@ activation that no loader accepts.
 
 ## 11. The finality-gated set change
 
-* **Order at a round start.** The three steps below use the completed state of the parent block, before
+### Automatic temporary resignation
+
+After activation a continuing active seat becomes temporarily resigned at the first produced
+opener whose **parent** has finalized a run of 24 complete assigned rounds without a block by
+that account. A round is complete in this prefix exactly when its last slot is no later than the
+slot of the finalized ancestor. On a fresh slot chain this closes rounds through
+`floor((slot(F) + 1) / N)` for parent finalized height F. Neither local time nor an attestation
+counts. A stalled prefix cannot close a new round.
+
+Count from the activation round or a new seat's first assigned round, whichever is later.
+Exclude the genesis round. A successful production resets a shorter run. A key change preserves
+it. Empty rounds use the preceding roster. A seat loss, a recovery that re-anchors the tally or
+a revoke starts a fresh interval. A continuing seat counts again from the round after the revoke.
+A run reaching 24 stays latched even if the account produces again before the covering block
+finalizes. In particular, a jump in finality cannot hide that run. The opener's own votes can
+only affect a later decision.
+
+Set every qualifying active account to temporary status in ascending address order, recording
+the opener height once and the last round of the run. Preserve prior departures, penalties,
+votes, assignments and the stall rules. This step creates no transaction, fee or evidence.
+It applies even with a pending pair or no eligible entrant. Fewer than N active registrations
+can remain. All N assignments still stand until a gated effect replaces one. Return requires
+the ordinary revoke in `operations.md` section 7.5.
+
+### Order and membership
+
+* **Order at a round start.** The steps below use the completed state of the parent block, before
   the transactions of the block that opens the round. First any due recovery record (section 14.2),
-  then an effect due (see "Effect"), then an election check. A round whose slots are all empty has
+  then an effect due (see "Effect"), then automatic resignations, then an election check. A round whose slots are all empty has
   no opening block, so it has no recovery application, no effect and no check: a change that was due
   then takes effect at the next round that has an opening block, and a check runs only in a round
   whose opening block is produced and whose number is a multiple of `election_check_rounds`.
@@ -1396,7 +1443,10 @@ signature check, not here.
 changes the set sequence, so every proof across it is refused; the verifier's trusted point must be
 refreshed past it. The verifier works with one parameter set for the whole span (cadence, reach, seats),
 so a proof does not cross a milestone that changes a `finality.*` setting either; a new trusted point
-after the change starts a new span. A proof also has no size cap in the reference (only the events per
+at or above A starts a new span. Determine A from stored opening blocks and use the settings at
+the trusted point. Include every finalizing header and any successor extension in the span check.
+A target below A whose proof needs a header at or above A requires a fresh independently trusted
+point too. A peer cannot choose this point for the verifier. A proof also has no size cap in the reference (only the events per
 header are capped); the Rust verifier needs caps on the headers and the segments.
 
 **Premises of claim (2).** Claim (2) holds on three premises about the honest validators: they never sign

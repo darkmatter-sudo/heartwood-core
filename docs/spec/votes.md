@@ -1,8 +1,8 @@
 # Votes
 
 ROOT holders elect validators by voting. This file gives the vote body, the rules a vote must meet,
-the vote weight, the supply threshold and the ranking that decides the seats until finality is
-specified. Rewards by rank are in `economics.md`; the stored records are in `state.md`.
+the vote weight, the supply threshold and how ranking affects eligibility and seating.
+See `economics.md` for rewards by rank and `state.md` for stored records.
 
 Amounts are base units of ROOT (1 ROOT = 10^18 base units). A basis point is 1/10,000 of an account's
 weight.
@@ -51,7 +51,7 @@ The state rules are VO-1 to VO-4 of `operations.md`; in words:
 2. A withdrawal (`n` = 0) needs an existing vote (`no_vote_to_withdraw`).
 3. A vote identical to the account's current vote is refused (`vote_unchanged`).
 4. Every name is a registered validator, whatever its status (`unknown_validator`). A resigned
-   validator may be voted for; it is not ranked (section 5).
+   validator can receive votes and stays outside the active ranking (section 4).
 5. Registration as a validator is refused while the account has a vote (`has_active_vote`).
 6. The genesis block carries no vote, so every genesis validator starts with zero weight.
 
@@ -111,9 +111,25 @@ changes only through the finality-gated set change of `docs/finality.md` section
 descending, address ascending, the resigned and the jailed included; `docs/finality.md` section 11) restricted to
 the seated, so a resigned or jailed seated validator keeps a rank.
 
-A round holds `activeValidators` (53) consecutive heights, round 1 being heights 1 to 53. A round's
-snapshot is taken from the state after the block that ends the previous round is applied (for round 1,
-after the genesis block). At the snapshot:
+Under slot rounds the vote snapshot comes from the parent of the produced opener. A temporary
+resignation for inactivity leaves votes in place and keeps the same voting restriction as a
+voluntary temporary resignation. It excludes the account from the opener's eligibility check.
+The active vote ranking can have fewer than 53 entries while every seat remains assigned.
+Use the roster for membership and the active snapshot for the vote cutoff.
+
+**Verifying a change of seats.** A finality proof uses the election cadence at its trusted
+point. Let H be the scheduled height and A the first produced round opener at or above H.
+Use `proof_params_at` with the trusted height and A from independently validated history.
+Without A the verifier can use the old settings only through H−1. Once A is known the old
+settings cover through A−1, including any finalizing or successor headers. A proof crossing
+that boundary is refused as `proof_crosses_milestone` even when the target is below A.
+To verify blocks after the change, start from an independently trusted point at or above A.
+See [Finality, section 15](../finality.md) for the full proof rules.
+
+**Rounds by height.** Each round covers `activeValidators` (53) consecutive heights.
+Round 1 covers heights 1 through 53 and uses the state after genesis as its snapshot.
+Later rounds use the state after the last block of the previous round. The following
+rules apply to that snapshot.
 
 1. Each validator's weight is computed as in section 2.
 2. Validators whose status is not active (resigned temporarily or permanently) are not ranked.

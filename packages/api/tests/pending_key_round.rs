@@ -120,6 +120,7 @@ fn validator_as_before(served: &Served, index: usize, include_keys: bool) -> Val
         "ranking": {
             "round": ranking.round,
             "rank": entry.rank,
+            "within_cutoff": entry.seated,
             "seated": entry.seated,
             "vote_weight": entry.vote_weight.to_string(),
             "voters": entry.voters,

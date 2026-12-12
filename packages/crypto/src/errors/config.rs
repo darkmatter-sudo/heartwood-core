@@ -46,13 +46,9 @@ pub enum ConfigCode {
     /// An entry sets `finality.rulesFrom` to `true` while `finality.fieldsFrom` in force at that
     /// entry is not `true`: enforcement needs the lifted finality fields.
     RulesFromWithoutFieldsFrom,
-    /// An entry other than the first sets one of the five parameter keys of enforced finality
-    /// (`finality.electionCheckRounds`, `finality.stallAlertRounds`, `finality.stallPauseRounds`,
-    /// `finality.jailElectionChecks`, `finality.withheldRounds`): they are set by the first entry
-    /// only, one value for the chain's life.
+    /// A later entry sets a finality parameter outside the single election milestone.
     FinalityParameterNotAtStart,
-    /// The first entry sets one of the five parameter keys of enforced finality without setting
-    /// `finality.rulesFrom` to `true`.
+    /// A finality parameter is set without `finality.rulesFrom` true at genesis.
     FinalityParameterWithoutRules,
     /// An entry carries a recovery record (`finality.recovery`) while `finality.rulesFrom` in force
     /// at that entry is not `true`: a recovery needs enforced finality.
