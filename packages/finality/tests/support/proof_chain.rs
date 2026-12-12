@@ -32,6 +32,7 @@ use super::signed::{CHAIN, POLICY, key, seed};
 
 /// The parameters of the four validators' chain.
 pub const PARAMS: ProofParams = ProofParams {
+    valid_heights: (1, u32::MAX),
     finality: Params::scaled(4),
     block_time: 8,
 };

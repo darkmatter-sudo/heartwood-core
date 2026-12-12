@@ -208,8 +208,7 @@ CREATE TABLE round_snapshots (
 ) WITHOUT ROWID;
 CREATE INDEX round_snapshots_by_validator ON round_snapshots (validator, round);
 
--- The rounds whose snapshot the index holds, by snapshot block (a round has one when its snapshot
--- ranked at least one validator, which the rules require of every round).
+-- The rounds whose snapshot the index holds, including a round with no active registrations.
 CREATE TABLE snapshot_rounds (
     height INTEGER NOT NULL,
     round  INTEGER PRIMARY KEY
@@ -230,8 +229,9 @@ CREATE TABLE snapshot_voters (
 ) WITHOUT ROWID;
 CREATE INDEX snapshot_voters_by_voter ON snapshot_voters (validator, voter, height, weight);
 
--- A validator's status after a VALIDATOR_RESIGN: 0 active (a revocation), 1 resigned temporarily,
--- 2 resigned permanently. A registration makes the validator active.
+-- Status after a transaction (position >= 0) or automatic resignation (position < 0,
+-- ordered by account with the last inactive round in the low 32 bits).
+-- 0 active, 1 temporarily resigned, 2 permanently resigned. Registration starts active.
 CREATE TABLE validator_status (
     height    INTEGER NOT NULL,
     position  INTEGER NOT NULL,

@@ -732,6 +732,7 @@ impl FinalityProofSource for ApiViews {
                         return Ok(None);
                     }
                     let builder = ProofBuilder {
+                        milestones: &milestones,
                         read: &snapshot,
                         chain: (chain_id, snapshot.block_id_at(1)?.unwrap_or_default()),
                         params,
@@ -760,6 +761,7 @@ impl FinalityProofSource for ApiViews {
                     bytes,
                 }),
                 Built::CrossesRecovery(round) => ProofOutcome::CrossesRecovery { round },
+                Built::CrossesMilestone(height) => ProofOutcome::CrossesMilestone { height },
                 Built::SegmentOverLimit(height) => ProofOutcome::SegmentOverLimit { height },
                 Built::TooManySilentSeats { silent, margin } => {
                     ProofOutcome::TooManySilentSeats { silent, margin }

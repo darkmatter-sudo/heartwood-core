@@ -35,7 +35,7 @@ use heartwood_crypto::Network;
 use heartwood_crypto::blocks::decode_block;
 use heartwood_crypto::transactions::Transaction;
 use heartwood_crypto::transactions::builders::evidence_transaction;
-use heartwood_crypto::transactions::types::Operation;
+use heartwood_crypto::transactions::types::{Operation, ResignKind};
 use heartwood_finality::set_change::CheckOutcome;
 use heartwood_indexer::reader::Reader;
 use heartwood_indexer::routes::{Context, Request, respond};
@@ -810,4 +810,140 @@ fn snapshot_and_reliability_count_actual_seats_through_a_delayed_change() {
         check(height, entering, true, seconds(height) - transition);
         check(height, leaving, false, transition);
     }
+}
+
+#[test]
+fn the_follower_reverts_and_replays_an_automatic_resignation_without_a_transaction() {
+    let entry = heartwood_crypto::managers::config::election_milestone(3);
+    let schedule = lifted::milestones_enforced_released(24, &format!(",{entry}"));
+    let net = Net::with_milestones(4, lifted::OTHERS, schedule);
+    let mut chain = Lifted::new(&net);
+    let silent = chain.state.round().seated()[0];
+    let mut node = net.genesis_state();
+    let mut indexer = Indexer::new(&net, "inactive");
+    let snapshot = |indexer: &Indexer, extra: Value| {
+        let page = indexer.ask("/validator/snapshot", &extra);
+        page["validators"]
+            .as_array()
+            .expect("a page")
+            .iter()
+            .find(|v| v["address"] == silent.to_text(heartwood_crypto::Hrp::Tice))
+            .expect("registered")
+            .clone()
+    };
+    for slot in 1..33 * SEATS {
+        if chain.scheduled(slot) == silent {
+            continue;
+        }
+        let bytes = chain.accept(slot, &[]);
+        let block = net.process(&mut node, bytes.clone(), LATE).expect("valid");
+        indexer.observer.applied(&node, &bytes, &block.applied);
+        indexer.healthy();
+        if let Some(open) = block
+            .applied
+            .set_change
+            .filter(|open| !open.inactive.is_empty())
+        {
+            assert_eq!(open.inactive, [(silent, 25)]);
+            let height = node.height();
+            let row = snapshot(&indexer, json!({}));
+            assert_eq!(row["status"], "resigned_temporary");
+            assert_eq!(row["seated"], true);
+            assert_eq!(
+                row["resignation"],
+                json!({
+                    "reason": "inactivity", "height": height, "last_inactive_round": 25,
+                    "earliest_revoke_height": height + 6,
+                })
+            );
+            node.revert_last_block().expect("unfinalized opener");
+            indexer.observer.reverted(&node);
+            indexer.healthy();
+            assert_eq!(snapshot(&indexer, json!({}))["status"], "active");
+            let block = net.process(&mut node, bytes.clone(), LATE).expect("replay");
+            indexer.observer.applied(&node, &bytes, &block.applied);
+            indexer.healthy();
+            assert_eq!(snapshot(&indexer, json!({})), row);
+        }
+    }
+    let before = snapshot(&indexer, json!({}));
+    let at = node.height();
+    assert_eq!(before["status"], "resigned_temporary");
+    let heights: Vec<u32> = indexer.rows("SELECT height FROM validator_status", |row| row.get(0));
+    assert_eq!(heights.len(), 1);
+    let revoke = chain.resign(&silent, ResignKind::Revoke);
+    let bytes = chain.accept(33 * SEATS, &[revoke]);
+    let block = net
+        .process(&mut node, bytes.clone(), LATE)
+        .expect("valid revoke");
+    indexer.observer.applied(&node, &bytes, &block.applied);
+    indexer.healthy();
+    let active = snapshot(&indexer, json!({}));
+    assert_eq!(active["status"], "active");
+    assert!(active.get("resignation").is_none());
+    assert_eq!(
+        snapshot(&indexer, json!({"block_identifier": {"index": at}})),
+        before
+    );
+    for round in index_rounds(&indexer) {
+        assert_eq!(round.checked, round.round % 3 == 0);
+        assert_eq!(round.seats.len(), 4);
+    }
+}
+
+#[test]
+fn a_roster_without_active_rankings_keeps_its_snapshots_and_orders_status_changes() {
+    let entry = heartwood_crypto::managers::config::election_milestone(3);
+    let schedule = lifted::milestones_enforced_released(24, &format!(",{entry}"));
+    let net = Net::with_milestones(4, lifted::OTHERS, schedule);
+    let mut chain = Lifted::new(&net);
+    let first = chain.state.round().seated()[0];
+    let mut node = net.genesis_state();
+    let mut indexer = Indexer::new(&net, "inactive-all");
+    // All seats miss rounds 3 through 26. The first block of round 27 covers that gap.
+    let covering = 2 * SEATS + 1;
+    let mut permanent = None;
+    for slot in (1..2 * SEATS).chain(26 * SEATS..34 * SEATS) {
+        let mut txs = Vec::new();
+        if permanent.is_none()
+            && slot % SEATS == 0
+            && node.finalized_height().expect("a tally") >= covering
+        {
+            // At the same opener, a voluntary permanent resignation follows the automatic one.
+            txs.push(chain.resign(&first, ResignKind::Permanent));
+            permanent = Some(node.height() + 1);
+        }
+        let bytes = chain.accept(slot, &txs);
+        let block = net.process(&mut node, bytes.clone(), LATE).expect("valid");
+        indexer.observer.applied(&node, &bytes, &block.applied);
+        indexer.healthy();
+    }
+    let height = permanent.expect("resignations took effect");
+    let changes: Vec<(u32, i64)> = indexer.rows(
+        "SELECT height, position FROM validator_status ORDER BY position",
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    );
+    assert_eq!(changes.len(), 5);
+    assert_eq!(changes[4], (height, 0));
+    assert!(
+        changes[..4]
+            .iter()
+            .all(|&(at, position)| at == height && position < 0)
+    );
+    let page = indexer.ask("/validator/snapshot", &json!({}));
+    for row in page["validators"].as_array().expect("a page") {
+        assert_eq!(row["seated"], true);
+        assert!(row.get("rank").is_none());
+        if row["address"] == first.to_text(heartwood_crypto::Hrp::Tice) {
+            assert_eq!(row["status"], "resigned_permanent");
+            assert!(row.get("resignation").is_none());
+        } else {
+            assert_eq!(row["resignation"]["last_inactive_round"], 26);
+        }
+    }
+    let rounds: Vec<u32> = indexer
+        .rows("SELECT round FROM snapshot_rounds ORDER BY round", |row| {
+            row.get(0)
+        });
+    assert_eq!(rounds, [1, 2, 27, 28, 29, 30, 31, 32, 33, 34]);
 }

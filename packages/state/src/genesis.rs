@@ -216,6 +216,18 @@ pub fn build<H: TransactionHandlers>(
     check_conservation(ledger.supply(), 1).map_err(block_error)?;
     check_hosted_matches_balances(ledger.accounts(), ledger.supply()).map_err(block_error)?;
     let round = start_round(&mut ledger, 1, ctx.params).map_err(block_error)?;
+    // Slot zero has no forging obligation. Count empty rounds after this one
+    // even when the next produced opener skips multiple rounds.
+    if ctx.params.inactivity_rounds.is_some() {
+        for &account in round.seated() {
+            ledger
+                .modify_validator(account, |record| {
+                    record.activity = crate::validators::Activity::Resumed;
+                    Ok(())
+                })
+                .map_err(block_error)?;
+        }
+    }
     // The tally of a chain with the finality fields key is anchored here, on the first round.
     let tally = crate::tally_glue::anchor(ctx.params, &round).map_err(block_error)?;
     let tip = Tip {
@@ -750,6 +762,7 @@ mod tests {
                         },
                         status: ValidatorStatus::Active,
                         resigned: 0,
+                        activity: Default::default(),
                         terms: None,
                         registered: 1,
                         production: Production::default(),

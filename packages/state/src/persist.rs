@@ -139,6 +139,8 @@ pub struct StoreForms {
     pub finality: Option<FinalityParams>,
     /// The rules part's parameters; `None` on a chain that does not enforce finality.
     pub rules: Option<FinalityParams>,
+    /// Actual activation opener on the stored branch and its penalty parameters.
+    pub election: Option<(u32, FinalityParams)>,
     /// The height of the block at which the asset layer came into being, from the store's marker
     /// record ([`StoreForms::with_layers`]); the undo record of a block at or above it carries the
     /// layer part. `None` where the layer does not exist.
@@ -152,6 +154,10 @@ impl StoreForms {
             finality: tally_glue::chain_finality(milestones)?,
             rules: stall_params(milestones.at(1)),
             assets_from: None,
+            election: milestones
+                .at(1)
+                .inactivity_rounds
+                .and_then(|_| stall_params(milestones.at(1)).map(|params| (1, params))),
         })
     }
 
@@ -161,6 +167,7 @@ impl StoreForms {
             finality: finality.copied(),
             rules: None,
             assets_from: None,
+            election: None,
         }
     }
 
@@ -168,6 +175,28 @@ impl StoreForms {
     pub fn with_layers(mut self, marker: &[u8]) -> Result<StoreForms, PersistError> {
         self.assets_from = decode_layers(marker)?.assets_since;
         Ok(self)
+    }
+
+    fn check_activity_at(&self, record: &ValidatorRecord, height: u32) -> Result<(), PersistError> {
+        use crate::validators::Activity;
+        let observation = match record.activity {
+            Activity::Untracked => return Ok(()),
+            Activity::Pending { height, .. } => height,
+            Activity::Inactive(_) => record.resigned,
+            Activity::Tracking(_) | Activity::Resumed => height,
+        };
+        if observation > height || self.election.is_none_or(|(opener, _)| observation < opener) {
+            return Err(malformed(
+                "validator activity outside the election milestone",
+            ));
+        }
+        Ok(())
+    }
+
+    fn at_evidence(&self, height: u32, first: &FinalityParams) -> FinalityParams {
+        self.election
+            .filter(|(opener, _)| height >= *opener)
+            .map_or(*first, |(_, params)| params)
     }
 
     /// The rules part's parameters when a record at `height` holds a rules part.
@@ -630,6 +659,7 @@ pub fn decode_account(address: Address, record: &[u8]) -> Result<Account, Persis
 // ---- validators ----------------------------------------------------------------------------------
 
 fn put_validator(writer: &mut Writer, record: &ValidatorRecord) -> Result<(), PersistError> {
+    record.check_activity()?;
     put_name(writer, Some(&record.name));
     put_key(writer, &record.keys.consensus.key);
     writer.u32_le(record.keys.consensus.since);
@@ -645,7 +675,7 @@ fn put_validator(writer: &mut Writer, record: &ValidatorRecord) -> Result<(), Pe
             Ok(())
         },
     )?;
-    writer.u8(record.status.code());
+    record.write_status(writer);
     writer.u32_le(record.resigned);
     if let Some(terms) = &record.terms {
         check_terms(terms)?;
@@ -689,10 +719,24 @@ fn read_validator(
         let at_round = cursor.u32()?;
         Ok((KeyRecord { key, since }, at_round))
     })?;
-    let status = match cursor.u8()? {
-        0 => ValidatorStatus::Active,
-        1 => ValidatorStatus::ResignedTemporarily,
-        2 => ValidatorStatus::ResignedPermanently,
+    use crate::validators::Activity;
+    let (status, activity) = match cursor.u8()? {
+        0 => (ValidatorStatus::Active, Activity::Untracked),
+        1 => (ValidatorStatus::ResignedTemporarily, Activity::Untracked),
+        2 => (ValidatorStatus::ResignedPermanently, Activity::Untracked),
+        128 => (ValidatorStatus::Active, Activity::Tracking(cursor.u32()?)),
+        129 => (
+            ValidatorStatus::Active,
+            Activity::Pending {
+                through: cursor.u32()?,
+                height: cursor.u32()?,
+            },
+        ),
+        130 => (
+            ValidatorStatus::ResignedTemporarily,
+            Activity::Inactive(cursor.u32()?),
+        ),
+        131 => (ValidatorStatus::Active, Activity::Resumed),
         _ => return Err(malformed("unknown validator status")),
     };
     let resigned = cursor.u32()?;
@@ -713,7 +757,7 @@ fn read_validator(
     let forged_rewards = cursor.amount()?;
     let donations = cursor.amount()?;
     let last_block = cursor.optional(Cursor::array32)?;
-    Ok(ValidatorRecord {
+    let record = ValidatorRecord {
         account,
         name,
         keys: ValidatorKeys {
@@ -723,6 +767,7 @@ fn read_validator(
         },
         status,
         resigned,
+        activity,
         terms,
         registered,
         production: Production {
@@ -733,7 +778,9 @@ fn read_validator(
             donations,
             last_block,
         },
-    })
+    };
+    record.check_activity()?;
+    Ok(record)
 }
 
 /// The record of one validator.
@@ -933,7 +980,7 @@ pub fn rules_rows(state: &State, undo: &BlockUndo) -> (BTreeSet<Address>, BTreeS
 /// strictly ascending, each of two block ids.
 fn read_validator_tail(
     cursor: &mut Cursor<'_>,
-    params: &FinalityParams,
+    params_at: impl FnOnce(u32) -> FinalityParams,
 ) -> Result<ValidatorTail, PersistError> {
     let (form, since_round) = (cursor.u8()?, cursor.u32()?);
     if form != PART_FORM || since_round < 1 {
@@ -953,7 +1000,7 @@ fn read_validator_tail(
         last_round,
     };
     if evidence_height <= tally_glue::ANCHOR
-        || penalty(last_round, evidence_height, params).ok() != Some(record)
+        || penalty(last_round, evidence_height, &params_at(evidence_height)).ok() != Some(record)
     {
         return Err(malformed("a penalty not of its round or below the lift"));
     }
@@ -1777,7 +1824,8 @@ fn load_ledger(
         let mut cursor = Cursor::format(bytes)?;
         parts.validators.put(read_validator(&mut cursor, *account)?);
         if let Some(params) = &forms.rules {
-            let (since_round, penalty) = read_validator_tail(&mut cursor, params)?;
+            let (since_round, penalty) =
+                read_validator_tail(&mut cursor, |h| forms.at_evidence(h, params))?;
             for (record, pair) in penalty
                 .iter()
                 .flat_map(|(r, p)| p.iter().map(move |p| (r, p)))
@@ -1858,6 +1906,9 @@ pub fn import_records_with(
     let round = decode_round(&records.round)?;
     let mut ledger = Ledger::new();
     let book = load_ledger(&mut ledger, records, layers, forms)?;
+    for record in ledger.validators().iter() {
+        forms.check_activity_at(record, tip.height)?;
+    }
     let tally = match (finality, tally) {
         (Some(params), None) => Some(tally_glue::anchor_with(params, &round)?),
         (_, tally) => tally,
@@ -2120,6 +2171,16 @@ fn decode_undo(
     }
     let payout = read_log(&mut cursor)?;
     let round_start = cursor.optional(read_log)?;
+    for log in transactions.iter().chain([&payout]) {
+        for record in log.validator_images().values().flatten() {
+            forms.check_activity_at(record, height)?;
+        }
+    }
+    if let Some(log) = &round_start {
+        for record in log.validator_images().values().flatten() {
+            forms.check_activity_at(record, tip.height)?;
+        }
+    }
     let mut rules = None;
     let tally = match finality.filter(|_| tally_glue::lifted(finality, height)) {
         Some(params) => {
@@ -2143,7 +2204,7 @@ fn decode_undo(
             .map_err(|refused| malformed(refused.0))?;
             rules = match forms.rules_at(height) {
                 Some(rules) => Some(
-                    RulesUndoPart::decode(rest, height, rules)
+                    RulesUndoPart::decode_with(rest, height, |h| forms.at_evidence(h, rules))
                         .map_err(|refused| malformed(refused.0))?,
                 ),
                 None => cursor_end(rest).map(|()| None)?,

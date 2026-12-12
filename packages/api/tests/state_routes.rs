@@ -614,15 +614,15 @@ async fn the_validators_are_listed_by_rank_with_keys_terms_ranking_and_attestati
     let weight_b = weight_split(scenario.voter_balance_at_snapshot, 4_000);
     assert_eq!(
         list[0]["ranking"],
-        json!({ "round": 2, "rank": 1, "seated": true, "vote_weight": weight_a.to_string(), "voters": 1 })
+        json!({ "round": 2, "rank": 1, "within_cutoff": true, "seated": true, "vote_weight": weight_a.to_string(), "voters": 1 })
     );
     assert_eq!(
         list[1]["ranking"],
-        json!({ "round": 2, "rank": 2, "seated": true, "vote_weight": weight_b.to_string(), "voters": 1 })
+        json!({ "round": 2, "rank": 2, "within_cutoff": true, "seated": true, "vote_weight": weight_b.to_string(), "voters": 1 })
     );
     assert_eq!(
         list[2]["ranking"],
-        json!({ "round": 2, "rank": 3, "seated": true, "vote_weight": "0", "voters": 0 })
+        json!({ "round": 2, "rank": 3, "within_cutoff": true, "seated": true, "vote_weight": "0", "voters": 0 })
     );
     for (index, entry) in list.iter().enumerate() {
         assert_eq!(entry["address"], validator_address(index));

@@ -13,7 +13,7 @@ use super::search::{
 use super::{Answer, Context, text};
 
 /// `/validator/rounds`: one entry per round at whose snapshot the validator was active, newest
-/// round first. A standby validator has entries with `seated` false.
+/// round first. Both rank cutoff fields come from the same snapshot flag.
 pub fn rounds(context: &Context, fields: &Fields) -> Answer {
     let key = ValidatorKey::read(context, fields, "validator_identifier")?
         .ok_or_else(|| fields.missing("validator_identifier"))?;
@@ -58,18 +58,20 @@ pub fn rounds(context: &Context, fields: &Fields) -> Answer {
             // snapshot is the state after that block's parent: the route names the parent.
             let (height, id, time) = snapshot_block(connection, context, (height, id, time))?;
             let seconds = u32::try_from(time).map_err(|_| ApiError::internal())?;
+            let within = seated == 1;
             let mut entry = json!({
                 "round": round,
                 "snapshot_block_identifier": block_identifier(height_of(height)?, &id32(id)?),
                 "snapshot_time_ms": text::unix_ms(context.network.epoch_seconds, seconds),
                 "snapshot_time_seconds": seconds,
                 "rank": rank,
-                "seated": seated == 1,
+                "within_cutoff": within,
+                "seated": within,
                 "vote_weight": text::amount_text(u128_of(weight)?),
                 "voters": voters,
             });
-            // Rounds by slot: the rank in the ranking of all validators (the stored rank is that
-            // ranking's), and the seat's consensus key id, absent for a validator without a seat.
+            // By slot, also report the active snapshot rank and, when assigned,
+            // the consensus key id from the actual roster.
             if let (true, Value::Object(object)) = (by_slot, &mut entry) {
                 object.insert("ranking_rank".into(), json!(rank));
                 if let Some(key) = key {

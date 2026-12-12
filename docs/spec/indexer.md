@@ -404,14 +404,15 @@ Round history of a validator. Request: `validator_identifier`, `min_round`, `max
 | `snapshot_block_identifier` | The block after which the round's snapshot was taken (the last block of the previous round; the genesis block for round 1) |
 | `snapshot_time_ms`, `snapshot_time_seconds` | Its time |
 | `rank` | The validator's rank among the active validators at the snapshot |
-| `seated` | Whether the rank was within the seats |
+| `within_cutoff` | Whether the active rank was from 1 through the seat count. Older servers may omit this field. |
+| `seated` | Deprecated v2 alias for `within_cutoff`. The two must agree. |
 | `vote_weight` | Decimal string |
 | `voters` | The number of accounts that carried weight for the validator |
-| `ranking_rank` | Rounds by slot only: the validator's rank in the round-start ranking of all validators |
+| `ranking_rank` | Rounds by slot only. A copy of `rank` on this route. |
 | `consensus_key_id` | Rounds by slot only, and only for a validator with a seat: the id of the consensus key of its seat for the round, from the round's key table; absent for a validator without a seat |
 
-Newest round first. A round at whose snapshot the validator was not active has no entry. Standby
-validators have entries with `seated` `false`. Errors: `validator_not_found`, `indexer_behind`.
+Newest round first. A round at whose snapshot the validator was inactive has no entry. Waiting
+validators can be inside the rank cutoff. Errors include `validator_not_found` and `indexer_behind`.
 
 On a network that counts its rounds by slot a round's snapshot is the state after the parent of the
 block that opened it (the block's own transactions are not in it), the round's entry is saved with
@@ -420,13 +421,9 @@ the last block of the round before that had one, as they name the last block of 
 chain that counts its rounds by height (PROVISIONAL (snapshot-by-slot)).
 A round that no block opened, because every slot of it stayed empty, has no snapshot and no entry.
 
-`rank` is the validator's place in the ranking of all active validators at the snapshot, so it is the
-`ranking_rank` of the relay's `/round/validators` (`api.md` section 4.17), which that route answers next to
-the seated rank, the place among the seated validators. Until the seated set can differ from the top of the
-ranking (the finality release's set change) a seated validator has the same number in both, and an entry
-shows `ranking_rank` as the stored `rank`; the entry then keeps one stored rank, not two.
-On a network that enforces finality the entry keeps its fields with these meanings (`seated`: the rank was within
-the seats); the seat held and the seated rank of each round are served by `/finality/rounds`.
+Here `rank` and `ranking_rank` use the same active snapshot ranking. On an enforced chain use
+`/finality/rounds` for actual seats, seated ranks and the ranking of all registrations. An incumbent
+can remain assigned outside the cutoff or after resignation.
 `ranking_rank` and `consensus_key_id` are shown on a chain that counts its rounds by slot
 only, and the key id is absent, not null, for a validator without a seat. A chain that counts its rounds by
 height answers exactly the fields above.
@@ -437,7 +434,7 @@ height answers exactly the fields above.
   "timestamp": 1767225608000,
   "rounds": [
     { "round": 2, "snapshot_block_identifier": { "index": 1, "hash": "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb" }, "snapshot_time_ms": 1767225600000, "snapshot_time_seconds": 0,
-      "rank": 1, "seated": true, "vote_weight": "0", "voters": 0 }
+      "rank": 1, "within_cutoff": true, "seated": true, "vote_weight": "0", "voters": 0 }
   ],
   "total_count": 1
 }
@@ -451,7 +448,7 @@ The same entry on a network that counts its rounds by slot:
   "timestamp": 1767225608000,
   "rounds": [
     { "round": 2, "snapshot_block_identifier": { "index": 1, "hash": "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb" }, "snapshot_time_ms": 1767225600000, "snapshot_time_seconds": 0,
-      "rank": 1, "seated": true, "vote_weight": "0", "voters": 0, "ranking_rank": 1,
+      "rank": 1, "within_cutoff": true, "seated": true, "vote_weight": "0", "voters": 0, "ranking_rank": 1,
       "consensus_key_id": "3c1f6a0e9b7d4852a1c0e6f3d97b2845e0a6c1d7f39b8e24056ad1c7f3e9b802" }
   ],
   "total_count": 1
@@ -706,6 +703,7 @@ A validator record:
 |---|---|
 | `name`, `address` | The validator |
 | `status` | `active`, `resigned_temporary` or `resigned_permanent` |
+| `resignation` | While automatically resigned, the details in `api.md` section 4.14 at the requested block |
 | `registration_height` | Number |
 | `rank` | Optional: the rank at the latest snapshot; absent when not ranked |
 | `seated` | Boolean indicating membership in the round roster at the stamp (section 8) |
@@ -715,6 +713,12 @@ A validator record:
 | `declarations` | `{ "operator", "host", "country", "complete" }`: the declaration that applies; the three texts are optional, `complete` is always present; absent for a validator with no declaration |
 | `payouts` | `{ "intervals", "expected", "credited", "weight_days", "per_weight_ppb" }`, section 6.7; absent when no interval closed in the window |
 | `self_funded_bp` | Section 7 |
+
+At an opener, the index saves automatic temporary resignations in ascending account order before
+transaction position zero. Each event carries the opener height and last inactive round. It has
+no transaction, sender or fee. A later change of status supersedes it. Reverting the opener removes
+its events with its other rows. Seat history follows the effective roster through replacement,
+even when no active rank remains.
 
 ```json
 {
@@ -788,6 +792,8 @@ opened by a block, newest first: `round`, `sequence`, `checked`, `change` (as `/
 an error). The route is read at the indexed tip and takes no `block_identifier`. `seated_rank` and `ranking_rank` count
 from 1; `vote_weight` is a decimal string, as in `/round/validators`; `change` is `null` when the round's
 opening block recorded no change, else `{ "election_height", "leaving", "entering" }`.
+A change records a pending replacement. Only the `seats` array gives the actual assignment
+for that round. When reading multiple pages, restart if the stamped height or hash changes.
 
 ### 2.19 `/asset/transactions`
 

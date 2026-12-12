@@ -242,6 +242,13 @@ block_id_249 = 59c4c136b5e7d52bf207ddf51b03d7a2442cc2cbea330c9c66ee51fc2052934a
 > that enforces finality a resignation (`operations.md`, `VALIDATOR_RESIGN`) ends the validator's eligibility at
 > once; a seated validator that resigns keeps its seat and forges until a gated change replaces it; a revoke makes it
 > eligible again from the next check, with no promise of a seat.
+>
+> The same assignment rule holds for automatic temporary resignation. At a produced slot opener,
+> take the parent vote snapshot, apply recovery and any finalized seat effect, and evaluate
+> inactivity before the regular check and opener transactions (`docs/finality.md` section 11).
+> Keep the full assigned set even if there are fewer active registrations than seats. The first
+> such opener at or above the election milestone height uses the new rules. Missed slots and
+> wholly empty rounds do not open rounds.
 
 On a network by slot (`config.md`, `finality.roundsBySlot`) the round arithmetic by slot is unchanged: it is that
 of `docs/finality.md` section 3.2.

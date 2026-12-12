@@ -235,3 +235,111 @@ fn a_void_record_refuses_no_proof() {
     let extended = prove_every_final_block(&net, &store, &b, (1, &genesis_point(&net)));
     assert!(extended > 0);
 }
+
+/// The entry is inside round four. Its last slot is missed, so the first block of round
+/// five at height 16 opens the new rules. A waiting entrant wins the check in round six.
+#[test]
+fn a_proof_and_every_extension_use_the_trusted_side_of_the_election_opener() {
+    use heartwood_blockchain::finality_proof::proof_params_at;
+    use heartwood_finality::proof::RefusalCode;
+    use heartwood_finality::proof::verify::{ProofParams, Target, verify};
+
+    let (h, a) = (14, 16);
+    let entry = heartwood_crypto::managers::config::election_milestone(h);
+    let old = lifted::milestones_enforced(CADENCE);
+    let net =
+        net_enforced(CADENCE).released(milestones_enforced_released(CADENCE, &format!(",{entry}")));
+    let mut chain = Lifted::new(&net);
+    let registration = chain.register(0, "extraseat");
+    chain.accept(1, &[registration]);
+    chain.accept(2, &[chain.vote(1, "extraseat")]);
+    let mut last = 0;
+    for slot in 3..=LAST {
+        if slot != LAST_OF_ROUND_FOUR {
+            chain.accept(slot, &[]);
+        }
+        if chain.state.height() == a - 1 {
+            last = chain.state.finalized_height().unwrap();
+        }
+    }
+    let (_scratch, store, changes, state) = stored(&net, &chain.blocks, "fin4-proof-election");
+    assert_eq!(changes[0].election_height, 20);
+    let params = |trust, opener| proof_params_at(&net.milestones, trust, opener);
+    let unknown = proof_params(&net.milestones).unwrap();
+    assert_eq!(unknown.valid_heights, (1, h - 1));
+    assert!(params(h, None).is_none());
+    assert!(params(1, Some(h - 1)).is_none());
+    assert!(params(1, Some(h + lifted::SEATS)).is_none());
+    let before = params(1, Some(a)).unwrap();
+    let after = params(a, Some(a)).unwrap();
+    assert_eq!(before.valid_heights, (1, a - 1));
+    assert_eq!(after.valid_heights, (a, u32::MAX));
+    assert_eq!(before.finality.election_check_rounds, 24);
+    assert_eq!(after.finality.election_check_rounds, 3);
+
+    let b = builder(&net, &store, &state);
+    let stale = ProofBuilder {
+        milestones: &old,
+        params: proof_params(&old).unwrap(),
+        ..builder(&net, &store, &state)
+    };
+    let ask = |b: &ProofBuilder<'_>, trusted, target, successor| {
+        b.build(at(&store, trusted), at(&store, target), successor)
+            .unwrap()
+    };
+    let judge = |bytes: &[u8], trusted: &TrustedPoint, height, settings: &ProofParams| {
+        let target = Target {
+            height,
+            id: BlockId::from_bytes(at(&store, height).1),
+        };
+        verify(
+            bytes,
+            trusted,
+            &net.chain_scope.chain,
+            settings,
+            target,
+            &common::POLICY,
+            false,
+        )
+        .map_err(|e| e.code)
+    };
+    let genesis = genesis_point(&net);
+    let refused = Err(RefusalCode::CrossesMilestone);
+    let Built::Proof {
+        bytes, finalizing, ..
+    } = ask(&b, 1, last, false)
+    else {
+        panic!("missing proof before the opener")
+    };
+    assert_eq!(finalizing, a - 1);
+    assert!(judge(&bytes, &genesis, last, &before).is_ok());
+    assert_eq!(judge(&bytes, &genesis, last, &unknown), refused);
+    assert_eq!(judge(&bytes, &genesis, last, &after), refused);
+
+    // An unaware relay can supply old proofs crossing A only in an extension, only in a
+    // finalizing header, or in the target itself. Check every header even without a successor request.
+    for (target, extend) in [(last, true), (last + 1, false), (a, false)] {
+        assert_eq!(ask(&b, 1, target, extend), Built::CrossesMilestone(a));
+        let Built::Proof {
+            bytes, successor, ..
+        } = ask(&stale, 1, target, extend)
+        else {
+            panic!("no old proof")
+        };
+        assert_eq!(successor, extend);
+        assert_eq!(judge(&bytes, &genesis, target, &before), refused);
+    }
+    // The same genesis seats and keys remain at the independently checked opening block.
+    let mut point = point_after_record(&net, &store, a);
+    point.sequence = 0;
+    point.set_hash = point.table_hash();
+    let Built::Proof { bytes, .. } = ask(&b, a, 22, false) else {
+        panic!("missing election proof")
+    };
+    assert!(judge(&bytes, &point, 22, &after).is_ok());
+    assert_eq!(judge(&bytes, &point, 22, &before), refused);
+    assert_eq!(
+        judge(&bytes, &point, 22, &stale.params),
+        Err(RefusalCode::ElectionNotCheckRound)
+    );
+}

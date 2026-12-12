@@ -99,6 +99,14 @@ impl OperationRule for ValidatorResignationRule {
         let status = status_after(*body);
         let height = env.ctx.height;
         ledger.modify_validator(env.sender, |record| {
+            use heartwood_state::validators::Activity;
+            record.activity = if status == ValidatorStatus::Active
+                && env.ctx.params.inactivity_rounds.is_some()
+            {
+                Activity::Resumed
+            } else {
+                Activity::Untracked
+            };
             record.status = status;
             record.resigned = height;
             Ok(())

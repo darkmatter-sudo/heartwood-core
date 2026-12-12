@@ -42,6 +42,8 @@ pub const PROOF_MEMBERS: [&str; 9] = [
 pub const TRUSTED_ABOVE_TARGET: &str = "trusted_above_target";
 /// The `details.refusal` of a span across an applied recovery record.
 pub const PROOF_CROSSES_RECOVERY: &str = "proof_crosses_recovery";
+/// The `details.refusal` of a span across a change of finality parameters.
+pub const PROOF_CROSSES_MILESTONE: &str = "proof_crosses_milestone";
 /// The `details.refusal` of a change followed by more headers than a proof holds before it is final.
 pub const SEGMENT_OVER_LIMIT: &str = "segment_over_limit";
 /// The `details.refusal` of a count that cannot become final: more seats are silent than the margin
@@ -100,6 +102,9 @@ pub async fn proof(context: &ApiContext, fields: &Fields) -> Answer {
         ProofOutcome::Proof(built) => Some(built),
         ProofOutcome::CrossesRecovery { round } => {
             return Err(ApiError::invalid(PROOF_CROSSES_RECOVERY, None).with("round", round));
+        }
+        ProofOutcome::CrossesMilestone { height } => {
+            return Err(ApiError::invalid(PROOF_CROSSES_MILESTONE, None).with("height", height));
         }
         ProofOutcome::SegmentOverLimit { height } => {
             return Err(ApiError::invalid(SEGMENT_OVER_LIMIT, None).with("height", height));

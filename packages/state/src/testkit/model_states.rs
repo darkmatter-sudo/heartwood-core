@@ -166,6 +166,7 @@ impl Builder<'_> {
                 _ => ValidatorStatus::ResignedPermanently,
             },
             resigned: number(fields[7]),
+            activity: Default::default(),
             terms,
             registered: number(fields[9]),
             production: Production {

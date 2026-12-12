@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+use heartwood_crypto::managers::FinalityParameters;
 use heartwood_crypto::transactions::json::to_view_body_with;
 use heartwood_crypto::transactions::types::Operation;
 use heartwood_primitives::Address;
@@ -23,7 +24,7 @@ use serde_json::{Map, Value, json};
 use crate::context::ApiContext;
 use crate::controllers::finality::enforced;
 use crate::controllers::rounds::first_height;
-use crate::controllers::state_read::{ValidatorKey, at_one_tip};
+use crate::controllers::state_read::{ValidatorKey, add_resignation, at_one_tip};
 use crate::errors::ApiError;
 use crate::render;
 use crate::request::{Fields, Paging};
@@ -31,6 +32,7 @@ use crate::response::{self, Answer, Reply};
 use crate::text;
 use crate::views::{EnforcedTip, EvidenceRow, StartRanking};
 use heartwood_state::finality::{JailView, contradiction_name};
+use heartwood_state::milestone_values::params_at_tip;
 use heartwood_state::tally_glue::chain_finality;
 use heartwood_state::validators::ValidatorStatus;
 
@@ -44,8 +46,8 @@ pub const STALL_MEMBERS: [&str; 4] = [
 ];
 
 /// The members of `/finality/validator` beyond the stamp on a network that enforces finality, in
-/// the order the answer writes them.
-pub const VALIDATOR_MEMBERS: [&str; 7] = [
+/// the order the answer writes them. The last is present only during automatic resignation.
+pub const VALIDATOR_MEMBERS: [&str; 8] = [
     "enforced",
     "seated",
     "seated_rank",
@@ -53,6 +55,7 @@ pub const VALIDATOR_MEMBERS: [&str; 7] = [
     "eligible",
     "jailed",
     "pending_change",
+    "resignation",
 ];
 
 /// The members of `/finality/evidence` beyond the stamp, in the order the answer writes them;
@@ -139,8 +142,8 @@ pub const ELECTION_MEMBERS: [&str; 8] = [
 ];
 
 /// The members of `/finality/configuration` beyond the stamp on a network that enforces finality,
-/// in the order the answer writes them; a network that does not writes the first two only.
-pub const CONFIGURATION_MEMBERS: [&str; 10] = [
+/// including the optional inactivity window. Other networks write the first two only.
+pub const CONFIGURATION_MEMBERS: [&str; 11] = [
     "rules_from",
     "rules_from_height",
     "threshold",
@@ -151,6 +154,7 @@ pub const CONFIGURATION_MEMBERS: [&str; 10] = [
     "stall_pause_rounds",
     "jail_election_checks",
     "withheld_rounds",
+    "inactivity_rounds",
 ];
 
 /// The figures of the tip on a network that enforces finality, with the stamp of that tip: the
@@ -251,6 +255,8 @@ pub async fn validator(context: &ApiContext, fields: &Fields) -> Answer {
     answer.insert("eligible".into(), json!(eligible));
     answer.insert("jailed".into(), json!(jailed));
     answer.insert("pending_change".into(), json!(pending_change));
+    let params = params_at_tip(&context.milestones, &figures.round, figures.tip.height);
+    add_resignation(&mut answer, &record, params.revoke_delay);
     Ok(Reply::ok(answer))
 }
 
@@ -349,10 +355,8 @@ pub async fn election(context: &ApiContext, fields: &Fields) -> Answer {
     let set_change = figures.rules.set_change();
     let pending = set_change.pending.as_ref();
     let change = pending.filter(|change| change.election_height == opener);
-    let cadence = context
-        .milestones
-        .finality_parameters()
-        .election_check_rounds;
+    let params = params_at_tip(&context.milestones, &figures.round, figures.tip.height);
+    let cadence = FinalityParameters::of(params).election_check_rounds;
     let checked = number > 1
         && number.checked_rem(cadence) == Some(0)
         && (pending.is_none() || change.is_some());
@@ -390,10 +394,12 @@ pub async fn election(context: &ApiContext, fields: &Fields) -> Answer {
     Ok(Reply::ok(answer))
 }
 
-/// `/finality/configuration`. Nothing is read of the node but the tip of the stamp: the values are
-/// the first milestone entry's, which hold at every height.
+/// `/finality/configuration` at the stamped tip, including the values of its actual round opener.
 pub async fn configuration(context: &ApiContext, _fields: &Fields) -> Answer {
-    let (tip, _) = render::head(context);
+    let (tip, round) = render::head(context);
+    if context.chain.tip() != tip {
+        return Err(ApiError::unavailable());
+    }
     let mut answer = response::stamp_at(context, tip)?;
     let enforced = enforced(context);
     let height = (context.milestones.entries().first())
@@ -408,7 +414,8 @@ pub async fn configuration(context: &ApiContext, _fields: &Fields) -> Answer {
     let tally = chain_finality(&context.milestones)
         .map_err(|_| ApiError::internal())?
         .ok_or_else(ApiError::internal)?;
-    let values = context.milestones.finality_parameters();
+    let params = params_at_tip(&context.milestones, &round, tip.height);
+    let values = FinalityParameters::of(params);
     answer.insert("threshold".into(), json!(tally.threshold));
     answer.insert("implied_vote_reach".into(), json!(tally.reach));
     answer.insert("seats_per_change".into(), json!(tally.seats_per_change));
@@ -429,6 +436,9 @@ pub async fn configuration(context: &ApiContext, _fields: &Fields) -> Answer {
         json!(values.jail_election_checks),
     );
     answer.insert("withheld_rounds".into(), json!(values.withheld_rounds));
+    if let Some(rounds) = params.inactivity_rounds {
+        answer.insert("inactivity_rounds".into(), json!(rounds));
+    }
     Ok(Reply::ok(answer))
 }
 

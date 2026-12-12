@@ -140,6 +140,7 @@ fn ledger_with_validators(names: &[Name]) -> Ledger {
                 },
                 status: ValidatorStatus::Active,
                 resigned: 0,
+                activity: Default::default(),
                 terms: None,
                 registered: 1,
                 production: Production::default(),

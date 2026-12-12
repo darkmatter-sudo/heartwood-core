@@ -151,6 +151,11 @@ pub enum ProofOutcome {
         /// The round of the recovery.
         round: u32,
     },
+    /// A finality milestone took effect within the proof span. Refresh the trusted point.
+    CrossesMilestone {
+        /// The opening block that applied the new rules.
+        height: u32,
+    },
     /// The change at `height` is followed by more headers before it is final than a proof holds,
     /// or one block's changes pass a limit of a proof (`height` is then the target's).
     SegmentOverLimit {

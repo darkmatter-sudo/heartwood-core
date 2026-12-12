@@ -323,9 +323,15 @@ impl Ingest {
             terms,
             registrations,
             keys,
-            statuses,
+            mut statuses,
             assets: asset_rows,
         } = derive_transactions(self.chain, layer, &transactions, lookups)?;
+        if let Some(opening) = applied.and_then(|block| block.set_change.as_ref()) {
+            for (at, (account, last)) in opening.inactive.iter().enumerate() {
+                let ordinal = u8::try_from(at).map_err(|_| IngestError::Range)?;
+                statuses.push(StatusRow::inactivity(ordinal, *account.as_bytes(), *last));
+            }
+        }
         credits.extend(effects::block_credits(
             count,
             &donations,

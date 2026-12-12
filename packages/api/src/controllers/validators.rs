@@ -6,11 +6,14 @@ use std::collections::HashMap;
 
 use heartwood_pool::VersionEntry;
 use heartwood_primitives::Name;
+use heartwood_state::milestone_values::params_at_tip;
 use heartwood_state::validators::{ValidatorRecord, ValidatorStatus};
 use serde_json::{Map, Value, json};
 
 use super::pending_key::pending_round;
-use super::state_read::{ValidatorKey, at_one_tip, key_object, ranking_object, status_text};
+use super::state_read::{
+    ValidatorKey, add_resignation, at_one_tip, key_object, ranking_object, status_text,
+};
 use crate::context::ApiContext;
 use crate::errors::ApiError;
 use crate::request::Fields;
@@ -38,6 +41,7 @@ fn validator_object(
     attestation: Option<&VersionEntry>,
     pending_round: Option<u32>,
     include_keys: bool,
+    delay: Option<u32>,
 ) -> Value {
     let hrp = context.network.hrp;
     let mut keys = Map::new();
@@ -62,6 +66,7 @@ fn validator_object(
         Value::from(text::address_text(&record.account, hrp)),
     );
     object.insert("status".into(), Value::from(status_text(record.status)));
+    add_resignation(&mut object, record, delay);
     object.insert("registration_height".into(), Value::from(record.registered));
     object.insert("keys".into(), Value::Object(keys));
     if let Some(terms) = &record.terms {
@@ -86,6 +91,12 @@ fn validator_object(
         );
     }
     Value::Object(object)
+}
+
+/// The current delay, derived from the same tip as the rest of the response.
+fn revoke_delay(context: &ApiContext) -> Option<u32> {
+    let (tip, round) = crate::render::head(context);
+    params_at_tip(&context.milestones, &round, tip.height).revoke_delay
 }
 
 /// The statuses of the list `status` of a request; absent or empty is every status.
@@ -145,6 +156,7 @@ pub async fn list(context: &ApiContext, fields: &Fields) -> Answer {
             (None, None) => a.name.cmp(&b.name),
         });
         let (start, end) = paging.window(chosen.len());
+        let delay = revoke_delay(context);
         let mut page = Vec::new();
         for record in chosen.get(start..end).unwrap_or_default() {
             let attestation = context.state.attestation(record.account).await?;
@@ -156,6 +168,7 @@ pub async fn list(context: &ApiContext, fields: &Fields) -> Answer {
                 attestation.as_ref(),
                 pending,
                 include_keys,
+                delay,
             ));
         }
         let mut answer = response::stamp(context)?;
@@ -186,6 +199,7 @@ pub async fn one(context: &ApiContext, fields: &Fields) -> Answer {
                 attestation.as_ref(),
                 pending,
                 include_keys,
+                revoke_delay(context),
             ),
         );
         Ok(Reply::ok(answer))

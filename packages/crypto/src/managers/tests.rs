@@ -123,6 +123,10 @@ fn values_json(values: &Values) -> Value {
             "finality.withheldRounds",
             values.withheld_rounds.map(u64::from),
         ),
+        (
+            "finality.inactivityRounds",
+            values.inactivity_rounds.map(u64::from),
+        ),
     ];
     for (key, value) in numbers {
         if let Some(value) = value {

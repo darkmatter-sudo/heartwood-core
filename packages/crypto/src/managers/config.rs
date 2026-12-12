@@ -33,7 +33,7 @@ const U32: u64 = u32::MAX as u64;
 const U128_DIGITS: usize = 39;
 
 /// The keys of an entry, in the order the specification's table lists them for checking.
-const KEYS: [&str; 39] = [
+const KEYS: [&str; 40] = [
     "height",
     "block.headerVersions",
     "transaction.formats",
@@ -72,18 +72,38 @@ const KEYS: [&str; 39] = [
     "finality.stallPauseRounds",
     "finality.jailElectionChecks",
     "finality.withheldRounds",
+    "finality.inactivityRounds",
     recovery::KEY,
 ];
 
-/// The five parameter keys of enforced finality, in the order of the key table: set only by the
-/// first entry and only with `finality.rulesFrom` (`check_finality_parameters`).
-const FINALITY_PARAMETERS: [&str; 5] = [
+/// The parameter keys of enforced finality, in the order of the key table.
+const FINALITY_PARAMETERS: [&str; 6] = [
     "finality.electionCheckRounds",
     "finality.stallAlertRounds",
     "finality.stallPauseRounds",
     "finality.jailElectionChecks",
     "finality.withheldRounds",
+    "finality.inactivityRounds",
 ];
+
+/// Release placeholder H for the testnet and enforced development presets.
+/// `None` schedules nothing. A scheduled height must follow the last testnet entry.
+pub const ELECTION_MILESTONE_HEIGHT: Option<u32> = None;
+
+const ELECTION_ROUNDS: u32 = 3;
+const JAIL_CHECKS: u32 = 68;
+/// Complete assigned rounds without production required for temporary resignation.
+pub const INACTIVITY_ROUNDS: u32 = 24;
+
+/// The coordinated election entry. Its height is the earliest possible opening block.
+pub fn election_milestone(height: u32) -> Value {
+    serde_json::json!({
+        "height": height,
+        "finality.electionCheckRounds": ELECTION_ROUNDS,
+        "finality.jailElectionChecks": JAIL_CHECKS,
+        "finality.inactivityRounds": INACTIVITY_ROUNDS,
+    })
+}
 
 /// The names `dynamicFees.addonBytes` accepts: the ten operations of this release and the thirteen
 /// of the asset release.
@@ -244,8 +264,7 @@ pub struct Values {
     /// the genesis block's height says nothing of that block, which the rules never judge.
     pub rules_from: Option<bool>,
     /// `finality.electionCheckRounds`, 1 to 2^32 - 1: the cadence of the election check
-    /// (`docs/finality.md` section 11). Set by the first entry only, with `finality.rulesFrom`;
-    /// [`Milestones::finality_parameters`] reads it with its default.
+    /// (`docs/finality.md` section 11). Updated by the election milestone.
     pub election_check_rounds: Option<u32>,
     /// `finality.stallAlertRounds`, 1 to 2^32 - 1 and below the pause: the stall alert threshold
     /// (`docs/finality.md` section 13). First entry only, with `finality.rulesFrom`.
@@ -254,11 +273,13 @@ pub struct Values {
     /// (`docs/finality.md` section 13). First entry only, with `finality.rulesFrom`.
     pub stall_pause_rounds: Option<u32>,
     /// `finality.jailElectionChecks`, 1 to 2^32 - 1: the jail length `J` in election checks
-    /// (`docs/finality.md` section 9.3). First entry only, with `finality.rulesFrom`.
+    /// (`docs/finality.md` section 9.3). Updated by the election milestone.
     pub jail_election_checks: Option<u32>,
     /// `finality.withheldRounds`, 1 to 2^32 - 1: the withheld period `R` in rounds
     /// (`docs/finality.md` section 9.3). First entry only, with `finality.rulesFrom`.
     pub withheld_rounds: Option<u32>,
+    /// `finality.inactivityRounds` counts complete silent rounds. Absent until activated.
+    pub inactivity_rounds: Option<u32>,
     /// `drill.migration` (the migration drill's test key).
     #[cfg(feature = "migration-drill")]
     pub drill_migration: Option<bool>,
@@ -307,7 +328,8 @@ impl Values {
             stall_alert_rounds,
             stall_pause_rounds,
             jail_election_checks,
-            withheld_rounds
+            withheld_rounds,
+            inactivity_rounds
         );
         #[cfg(feature = "migration-drill")]
         replace!(drill_migration);
@@ -333,14 +355,15 @@ impl Values {
         self.fields_from == Some(true)
     }
 
-    /// The five parameter keys of enforced finality, in the order of [`FINALITY_PARAMETERS`].
-    fn finality_values(&self) -> [Option<u32>; 5] {
+    /// The parameter keys of enforced finality, in the order of [`FINALITY_PARAMETERS`].
+    fn finality_values(&self) -> [Option<u32>; 6] {
         [
             self.election_check_rounds,
             self.stall_alert_rounds,
             self.stall_pause_rounds,
             self.jail_election_checks,
             self.withheld_rounds,
+            self.inactivity_rounds,
         ]
     }
 
@@ -350,6 +373,12 @@ impl Values {
         (FINALITY_PARAMETERS.iter().zip(self.finality_values()))
             .find(|(_, value)| value.is_some())
             .map(|(key, _)| *key)
+    }
+
+    fn has_election_settings(&self) -> bool {
+        self.election_check_rounds == Some(ELECTION_ROUNDS)
+            && self.jail_election_checks == Some(JAIL_CHECKS)
+            && self.inactivity_rounds == Some(INACTIVITY_ROUNDS)
     }
 
     /// Whether the values set a key of consensus scope: any key but the two of network scope.
@@ -398,9 +427,7 @@ impl Values {
     }
 }
 
-/// The parameters of enforced finality (`config.md`, the five keys of the first entry), each the
-/// value the first entry writes or else its default. They hold one value for the chain's life: the
-/// loader refuses them in a later entry.
+/// The parameters of enforced finality under the milestone effective at the round opener.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FinalityParameters {
     /// `finality.electionCheckRounds`: the election check runs every this many rounds.
@@ -413,6 +440,8 @@ pub struct FinalityParameters {
     pub jail_election_checks: u32,
     /// `finality.withheldRounds`: the withheld period `R`, in rounds.
     pub withheld_rounds: u32,
+    /// `finality.inactivityRounds` or `None` before activation.
+    pub inactivity_rounds: Option<u32>,
 }
 
 impl FinalityParameters {
@@ -424,19 +453,20 @@ impl FinalityParameters {
         stall_pause_rounds: 24,
         jail_election_checks: 8,
         withheld_rounds: 128,
+        inactivity_rounds: None,
     };
 
-    /// The parameters `values` write, each absent one at its default. The merged values at any
-    /// height hold the first entry's, the only entry that can write them.
+    /// Read the merged values of the actual opener, each absent setting at its default.
     pub fn of(values: &Values) -> FinalityParameters {
         let defaults = FinalityParameters::DEFAULT;
-        let [election, alert, pause, jail, withheld] = values.finality_values();
+        let [election, alert, pause, jail, withheld, inactivity_rounds] = values.finality_values();
         FinalityParameters {
             election_check_rounds: election.unwrap_or(defaults.election_check_rounds),
             stall_alert_rounds: alert.unwrap_or(defaults.stall_alert_rounds),
             stall_pause_rounds: pause.unwrap_or(defaults.stall_pause_rounds),
             jail_election_checks: jail.unwrap_or(defaults.jail_election_checks),
             withheld_rounds: withheld.unwrap_or(defaults.withheld_rounds),
+            inactivity_rounds,
         }
     }
 }
@@ -893,6 +923,7 @@ fn parse_entry(
     for (key, slot) in [
         ("finality.jailElectionChecks", &mut out.jail_election_checks),
         ("finality.withheldRounds", &mut out.withheld_rounds),
+        ("finality.inactivityRounds", &mut out.inactivity_rounds),
     ] {
         if let Some(v) = get(key) {
             *slot = Some(small(v, 1, U32, key)?);
@@ -1193,24 +1224,41 @@ fn check_rules_from(entries: &[Entry]) -> Result<(), ConfigError> {
     )
 }
 
-/// The two file rules of the five parameter keys of enforced finality (`config.md`), judged after
-/// the rules of `finality.rulesFrom` and in this order: an entry other than the first that sets one
-/// of them is refused (`finality_parameter_not_at_start`), and so is a first entry that sets one of
-/// them without setting `finality.rulesFrom` to `true` (`finality_parameter_without_rules`). The
-/// refusal names the first key of the table that the entry sets. `config.md` gives this order: the
-/// rules are judged rule by rule in the order of its sentence, as the file rules of the switches are.
+/// After the switch checks, only an enforcing chain may carry the election milestone, once.
+/// Later entries must keep the three settings together, isolated from other consensus changes.
+/// Recovery is a separate event checked by `check_recovery`.
 fn check_finality_parameters(entries: &[Entry]) -> Result<(), ConfigError> {
+    let Some((first, later)) = entries.split_first() else {
+        return Ok(());
+    };
     let refused = |code: ConfigCode, key: &str, entry: &Entry| {
         error(code, format!("{key} at height {}", entry.height))
     };
-    for entry in entries.iter().skip(1) {
-        if let Some(key) = entry.values.finality_parameter() {
+    let enforced = first.values.rules_from == Some(true);
+    let mut activated = first.values.inactivity_rounds.is_some();
+    for entry in later {
+        let values = &entry.values;
+        let Some(key) = values.finality_parameter() else {
+            continue;
+        };
+        let mut other = values.clone();
+        other.election_check_rounds = None;
+        other.jail_election_checks = None;
+        other.inactivity_rounds = None;
+        if activated || !values.has_election_settings() || other.sets_consensus_key() {
             return Err(refused(ConfigCode::FinalityParameterNotAtStart, key, entry));
         }
+        if !enforced {
+            return Err(refused(
+                ConfigCode::FinalityParameterWithoutRules,
+                key,
+                entry,
+            ));
+        }
+        activated = true;
     }
-    if let Some(first) = entries.first()
-        && let Some(key) = first.values.finality_parameter()
-        && first.values.rules_from != Some(true)
+    if let Some(key) = first.values.finality_parameter()
+        && !enforced
     {
         return Err(refused(
             ConfigCode::FinalityParameterWithoutRules,
@@ -1218,10 +1266,16 @@ fn check_finality_parameters(entries: &[Entry]) -> Result<(), ConfigError> {
             first,
         ));
     }
+    if first.values.inactivity_rounds.is_some() && !first.values.has_election_settings() {
+        return Err(bad(
+            "finality.inactivityRounds",
+            "expected the complete election milestone",
+        ));
+    }
     Ok(())
 }
 
-/// The four file rules of `finality.recovery` (`config.md`), judged after the rules of the five
+/// The four file rules of `finality.recovery` (`config.md`), judged after the rules of the
 /// parameter keys and in this order, each over the whole file: an entry that carries a record while
 /// the `finality.rulesFrom` in force at that entry (its own value, else the last earlier entry's) is
 /// not `true` is refused (`recovery_without_rules`); so is the first entry when it carries one
@@ -1399,9 +1453,8 @@ impl Milestones {
             && (self.entries.first()).is_some_and(|entry| entry.values.rules_from == Some(true))
     }
 
-    /// The parameters of enforced finality: the values the first entry writes, each absent one at
-    /// its default ([`FinalityParameters::DEFAULT`]). Only the first entry can write them, so they
-    /// hold for every height; a chain that does not enforce finality reads the defaults too.
+    /// The genesis parameters. For blocks use [`FinalityParameters::of`] on the actual round's
+    /// merged values so an election milestone is effective from its produced opener.
     pub fn finality_parameters(&self) -> FinalityParameters {
         (self.entries.first()).map_or(FinalityParameters::DEFAULT, |entry| {
             FinalityParameters::of(&entry.values)

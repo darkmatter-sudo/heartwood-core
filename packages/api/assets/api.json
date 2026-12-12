@@ -1025,7 +1025,7 @@
             }
           },
           "default": {
-            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "description": "A proof_crosses_milestone refusal requires an independently trusted point at or after details.height.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1536,7 +1536,7 @@
         },
         "responses": {
           "200": {
-            "description": "The answer",
+            "description": "Active snapshot history. Each row includes the deprecated seated alias and may include the equal within_cutoff. See /finality/rounds for assignments on an enforced network.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1842,7 +1842,7 @@
         },
         "responses": {
           "200": {
-            "description": "The answer",
+            "description": "Validator records at one stamp, including resignation details for automatically resigned accounts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3052,6 +3052,9 @@
           },
           "attestation": {
             "$ref": "#/components/schemas/ValidatorAttestation"
+          },
+          "resignation": {
+            "$ref": "#/components/schemas/AutomaticResignation"
           }
         },
         "required": [
@@ -4033,6 +4036,9 @@
               "election_height",
               "role"
             ]
+          },
+          "resignation": {
+            "$ref": "#/components/schemas/AutomaticResignation"
           }
         },
         "required": [
@@ -4224,7 +4230,7 @@
       },
       "FinalityConfigurationResponse": {
         "type": "object",
-        "description": "The eight values from threshold to withheld_rounds are present on a network that enforces finality only.",
+        "description": "Finality rules at the stamped tip. An enforced network also reports inactivity_rounds once the rule is active.",
         "properties": {
           "block_identifier": {
             "$ref": "#/components/schemas/BlockIdentifier"
@@ -4282,6 +4288,11 @@
             "type": "integer",
             "minimum": 0,
             "description": "finality.withheldRounds."
+          },
+          "inactivity_rounds": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Complete silent rounds triggering automatic temporary resignation."
           }
         },
         "required": [
@@ -5645,7 +5656,9 @@
             "minimum": 1
           },
           "seated": {
-            "type": "boolean"
+            "type": "boolean",
+            "deprecated": true,
+            "description": "Deprecated alias of within_cutoff. Use /round/validators for actual assignments."
           },
           "vote_weight": {
             "type": "string",
@@ -5654,6 +5667,10 @@
           "voters": {
             "type": "integer",
             "minimum": 0
+          },
+          "within_cutoff": {
+            "type": "boolean",
+            "description": "Active snapshot rank from 1 through the seat count. False without a rank."
           }
         },
         "required": [
@@ -6170,6 +6187,40 @@
         },
         "required": [
           "network_identifier"
+        ]
+      },
+      "AutomaticResignation": {
+        "type": "object",
+        "description": "Shown during automatic temporary resignation. The assigned seat can outlast eligibility.",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "inactivity"
+            ]
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Opening block that applied the status."
+          },
+          "last_inactive_round": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Last round of the qualifying run."
+          },
+          "earliest_revoke_height": {
+            "type": "integer",
+            "minimum": 1,
+            "nullable": true,
+            "description": "Decision height plus the current delay plus one. Null if unavailable or beyond the height range."
+          }
+        },
+        "required": [
+          "reason",
+          "height",
+          "last_inactive_round",
+          "earliest_revoke_height"
         ]
       }
     }

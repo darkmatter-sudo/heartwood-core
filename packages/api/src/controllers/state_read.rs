@@ -128,8 +128,8 @@ impl ValidatorKey {
     }
 }
 
-/// `{ "round", "rank", "seated", "vote_weight", "voters" }` of `record` in `ranking`; a validator
-/// the snapshot did not rank has no `rank`, is not seated and has no weight.
+/// Active vote rank at the snapshot. Both cutoff fields are false without a rank.
+/// The assigned roster is served separately by `/round/validators`.
 pub fn ranking_object(
     ranking: &crate::views::Ranking,
     record: &ValidatorRecord,
@@ -143,10 +143,9 @@ pub fn ranking_object(
     if let Some(rank) = entry.and_then(|entry| entry.rank) {
         object.insert("rank".into(), Value::from(rank));
     }
-    object.insert(
-        "seated".into(),
-        Value::from(entry.is_some_and(|entry| entry.seated)),
-    );
+    let within = entry.is_some_and(|entry| entry.rank.is_some() && entry.seated);
+    object.insert("within_cutoff".into(), Value::from(within));
+    object.insert("seated".into(), Value::from(within));
     let weight = entry.map_or(0, |entry| entry.vote_weight);
     object.insert("vote_weight".into(), Value::from(text::amount_text(weight)));
     object.insert(
@@ -154,6 +153,25 @@ pub fn ranking_object(
         Value::from(entry.map_or(0, |entry| entry.voters)),
     );
     object
+}
+
+/// Report an automatic temporary resignation independently of the held seat and any jail.
+pub(super) fn add_resignation(
+    object: &mut Map<String, Value>,
+    record: &ValidatorRecord,
+    delay: Option<u32>,
+) {
+    if let Some(round) = record.inactivity_round() {
+        let height = record.resigned;
+        let earliest = delay.and_then(|d| height.checked_add(d)?.checked_add(1));
+        object.insert(
+            "resignation".into(),
+            json!({
+                "reason": "inactivity", "height": height,
+                "last_inactive_round": round, "earliest_revoke_height": earliest,
+            }),
+        );
+    }
 }
 
 /// The `{ "name", "status" }` of an account that is or was a validator.

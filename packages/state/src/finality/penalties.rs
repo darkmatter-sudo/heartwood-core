@@ -30,7 +30,7 @@ use crate::slot_rounds::{RoundRules, slot_of};
 use crate::undo::TxUndo;
 
 /// The parameters of the rules of enforced finality on a network under `params`: `C`, `J`, `R` and
-/// the stall thresholds of the first entry, or their defaults.
+/// the stall thresholds of the effective entry, or their defaults.
 pub fn penalty_params(params: &Params) -> FinalityParams {
     let values = FinalityParameters::of(params);
     FinalityParams {

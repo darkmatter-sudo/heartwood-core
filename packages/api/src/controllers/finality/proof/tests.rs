@@ -14,8 +14,8 @@ use heartwood_state::validators::ValidatorSet;
 use serde_json::{Value, json};
 
 use super::{
-    PROOF_CROSSES_RECOVERY, PROOF_MEMBERS, SEGMENT_OVER_LIMIT, TOO_MANY_SILENT_SEATS,
-    TRUSTED_ABOVE_TARGET,
+    PROOF_CROSSES_MILESTONE, PROOF_CROSSES_RECOVERY, PROOF_MEMBERS, SEGMENT_OVER_LIMIT,
+    TOO_MANY_SILENT_SEATS, TRUSTED_ABOVE_TARGET,
 };
 use crate::routes::{Method, ROUTES, Route};
 use crate::seam::{Gateway, PlainRequest};
@@ -461,6 +461,12 @@ async fn a_span_the_builder_cannot_prove_is_refused_with_its_height_or_round() {
             PROOF_CROSSES_RECOVERY,
             "round",
             7,
+        ),
+        (
+            ProofOutcome::CrossesMilestone { height: 118 },
+            PROOF_CROSSES_MILESTONE,
+            "height",
+            118,
         ),
         (
             ProofOutcome::SegmentOverLimit { height: 33 },

@@ -156,16 +156,29 @@ pub struct RoundRow {
     pub snapshot_height: u32,
 }
 
-/// A `VALIDATOR_RESIGN` transaction: the status its sender has after it.
+/// An opener's automatic resignation or a `VALIDATOR_RESIGN` transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatusRow {
-    /// The transaction's position.
-    pub position: u32,
+    /// A transaction position or the negative ordering key of an automatic resignation.
+    pub position: i64,
     /// The validator's account.
     pub validator: [u8; 32],
     /// The status as stored: 0 active (a revocation), 1 resigned temporarily, 2 resigned
     /// permanently.
     pub status: u8,
+}
+
+impl StatusRow {
+    /// Automatic resignations sort by account before transaction zero. The signed SQLite
+    /// position holds the sign bit, the account's ordinal and the last silent round (low
+    /// 32 bits), keeping the status codes and existing transaction positions unchanged.
+    pub fn inactivity(ordinal: u8, validator: [u8; 32], round: u32) -> Self {
+        Self {
+            position: i64::MIN | (i64::from(ordinal) << 32) | i64::from(round),
+            validator,
+            status: 1,
+        }
+    }
 }
 
 /// What one voter gives a validator at a round's snapshot: the share of its ROOT balance that its
@@ -401,7 +414,7 @@ pub fn status_of(position: u32, transaction: &Transaction<Operation>) -> Option<
     let unsigned = transaction.unsigned();
     match &unsigned.operation {
         Operation::ValidatorResign(kind) => Some(StatusRow {
-            position,
+            position: i64::from(position),
             validator: unsigned.sender,
             status: match kind {
                 ResignKind::Revoke => 0,

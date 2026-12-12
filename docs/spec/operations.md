@@ -355,10 +355,17 @@ Effects: kind 0 sets status temporary, kind 1 sets permanent, kind 2 sets active
 transaction's block is recorded in the validator's `resigned` field by every kind (`state.md`). The status changes at once; the validator keeps
 its place in the current round, and the ranking reads the new status at the next round start
 (`votes.md`). A permanently resigned validator's name stays with its account for ever, and the
-account may vote again; a temporary resignation keeps the voting restriction. From the activation of
-finality a later release changes when the seat is lost (the immediate ineligibility, the one-seat
-replacement and the revoke eligibility are written in `blocks.md` from that release on); the body, the
-statuses and the rules above are unchanged.
+account may vote again; a temporary resignation keeps the voting restriction. With enforced
+finality a resignation ends eligibility immediately. Even a permanently resigned incumbent keeps
+its assigned seat until the gated replacement takes effect (`blocks.md`).
+
+**Automatic temporary resignation.** The election milestone enables the opener transition in
+`docs/finality.md` section 11. It sets the same temporary status and records the decision height
+h in `resigned`. RS-3 still applies to submitted resignations. It does not limit this system
+transition. A revoke at h + 106 is too early and h + 107 is the earliest possible inclusion
+with the 106-block delay. Pool admission still requires the sender's attestation even after
+a replacement takes the seat. Revoke clears the inactivity cause and restores active status,
+subject to jail for election purposes. It cannot cancel a pending change.
 
 ### 7.6 `BURN` (2 / 0)
 
@@ -635,6 +642,8 @@ block's height whose round is below `r + R` (`docs/finality.md` 9.3, with `J` an
 election check sees the accused jailed (`docs/finality.md` 11). The object itself is kept by the block that carries
 it; the state keeps the pair, the two bounds and the round of the last penalty. Undoing the block restores the
 previous bounds and the previous round of the last penalty and removes the pair.
+The recording block's effective cadence and jail length determine the bounds. Keep previously
+recorded bounds across a milestone, including for pending departures.
 
 ## 8. Operations at height 1
 
