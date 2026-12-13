@@ -211,7 +211,7 @@ fn a_recent_producer_cannot_revoke_without_an_attestation() {
     let validator = Actor::new();
     world.register_validator(&validator, "vera", &key(), &key());
     world.register_validator(&Actor::new(), "wolf", &key(), &key());
-    let resign = world.tx(&validator, 2, &|b| {
+    let resign = world.tx(&validator, world.nonce(validator.address) + 1, &|b| {
         b.validator_resign(ResignKind::Temporary).unwrap()
     });
     world.confirm(&resign).unwrap();
@@ -251,7 +251,7 @@ fn a_recent_producer_cannot_revoke_without_an_attestation() {
     assert!(!world.online.is_online(&validator.bytes()));
     let dir = TempDir::new("revoke-producer");
     let mut pool = pool_in(&dir, |_| {});
-    let revoke = world.tx(&validator, 3, &|b| {
+    let revoke = world.tx(&validator, world.nonce(validator.address) + 1, &|b| {
         b.validator_resign(ResignKind::Revoke).unwrap()
     });
     assert_eq!(
