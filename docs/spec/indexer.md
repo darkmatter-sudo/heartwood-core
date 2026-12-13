@@ -86,7 +86,7 @@ and `details.served_by` set to `relay`.
 
 **Stamp.** Every answer carries `block_identifier` and `timestamp` of the block it was read at.
 Searches and measurements are read at the indexed tip unless the request has `max_block` (searches)
-or a `block_identifier` (measurements) naming an earlier block, in which case the answer is
+or a `block_identifier` (measurements and names) naming an earlier block, in which case the answer is
 computed as if that block were the tip. A request that names a block above the indexed tip is
 refused with `indexer_behind`.
 
@@ -101,7 +101,7 @@ protocol value under the plain name with the suffix `_seconds`.
 
 ### Heavy reads
 
-Every request to `/validator/snapshot`, `/validator/sharing`, `/validator/funding` or
+Every request to `/name/list`, `/validator/snapshot`, `/validator/sharing`, `/validator/funding` or
 `/validator/reliability` is a heavy read. Each search below is heavy if it names none of its key
 fields, its `offset` is at least 1,000, or it uses `operator: or`.
 
@@ -827,6 +827,32 @@ Served where `seedbed.swaps` is in force. Request: optional `offer_id` (64 hexad
 first: `offer_id`, `transaction_identifier`, `block_identifier`, `timestamp`, `maker`, `taker`, `gave`: the `Amount` the
 maker gave, `wanted`: the `Amount` the taker gave), `total_count` and `next_offset`. An offer id is used at most
 once on a chain, so a filter by `offer_id` returns at most one row. Errors: `indexer_behind`.
+
+### 2.23 `/name/list`
+
+List all registered names in ascending alphabetical order, one row per name. The request takes
+`network_identifier` and optionally `prefix`, `block_identifier`, `offset` and `limit`. A prefix is
+1 to 20 lowercase ASCII letters. Matching starts at the first letter and includes an exact match.
+Omit the prefix for the whole registry. An invalid string gives `invalid_request` with
+`details.refusal` set to `bad_name`.
+
+The default block is the indexed tip. Send the first response's `block_identifier` (both index and
+hash) with the remaining pages to keep the same view. A different hash at that height gives
+`block_identifier_conflict`. A height beyond the indexed tip gives `indexer_behind`.
+
+The response contains the stamp, `names`, `total_count` of matches before paging and `next_offset`
+when more matches remain. A page past the end has an empty array. Each row in `names` has these
+fields (see [the name registry](names.md#7-the-name-record-and-the-registry)).
+
+| Field | Meaning at the selected block |
+|---|---|
+| `name` | The registered name |
+| `holder` | The address that holds it after the last claim, or the original holder |
+| `registration_height` | Height of the first registration, unchanged by a claim or by registering as a validator with a held name |
+| `validator` | Whether the holder is a registered validator, including one that has resigned or has no seat |
+
+Use the relay's `/name` for the live record of one name, including its claim count and last claim
+height.
 
 ## 3. The received table
 

@@ -909,7 +909,11 @@ fn indexer_requests_built_from_required_schema_fields_reach_the_controller() {
     let c = chain("schema");
     let document: Value =
         serde_json::from_str(include_str!("../../api/assets/api.json")).expect("schema");
-    for (path, list) in [("/account/keys", "events"), ("/validator/rounds", "rounds")] {
+    for (path, list) in [
+        ("/account/keys", "events"),
+        ("/validator/rounds", "rounds"),
+        ("/name/list", "names"),
+    ] {
         let reference =
             document["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"]
                 ["$ref"]

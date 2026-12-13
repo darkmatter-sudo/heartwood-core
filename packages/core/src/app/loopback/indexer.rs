@@ -355,6 +355,18 @@ async fn an_indexer_follows_a_relay_from_genesis_restarts_to_the_same_state_and_
         assert_eq!(answer["chain_id"], config.crypto.network.chain_id);
         let (status, answer) = super::api_post(
             address,
+            "/api/name/list",
+            &serde_json::json!({ "network_identifier": network, "limit": 1 }),
+        )
+        .await;
+        assert_eq!(status, 200, "{answer}");
+        let names = answer["names"].as_array().unwrap();
+        assert_eq!(names.len(), 1);
+        assert!(names[0]["name"].is_string() && names[0]["holder"].is_string());
+        assert_eq!(names[0]["registration_height"], 1);
+        assert_eq!(names[0]["validator"], true);
+        let (status, answer) = super::api_post(
+            address,
             "/api/search/blocks",
             &serde_json::json!({ "network_identifier": network, "limit": 1 }),
         )

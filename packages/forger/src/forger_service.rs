@@ -283,9 +283,8 @@ pub enum SignFailure {
     /// The relay states a height above what a chain can have at this forger's own slot.
     #[error(transparent)]
     AboveClock(#[from] AboveClock),
-    /// The validator's record does not allow forging until the operator confirms it (a missing
-    /// record, or one older than the chain).
-    #[error("the signing record does not allow forging until it is confirmed: {0}")]
+    /// The restart check refused a missing, stale or inconsistent signing record.
+    #[error(transparent)]
     Restart(#[from] RestartRefusal),
     /// The slot is skipped: the previous forged height is not below the block's height, or the
     /// relay's view is below the record's.
@@ -1409,23 +1408,25 @@ impl<L: RelayLink + 'static> Inner<L> {
     /// The refusal `failure` in `slot`, its kind logged once for each slot (also when the relay's
     /// answers change between the slot's attempts), as how the attempt ends.
     fn will_not_sign(&self, slot: i64, failure: SignFailure) -> AttemptEnd {
-        let kind = std::mem::discriminant(&failure);
-        let first = {
+        self.refuse(slot, failure, None)
+    }
+
+    fn refuse(&self, slot: i64, refusal: SignFailure, advice: Option<String>) -> AttemptEnd {
+        let kind = std::mem::discriminant(&refusal);
+        {
             let mut state = self.state();
             let logged = &mut state.refusals_logged;
             if logged.0 != Some(slot) {
                 *logged = (Some(slot), Vec::new());
             }
-            let first = !logged.1.contains(&kind);
-            if first {
-                logged.1.push(kind);
+            if logged.1.contains(&kind) {
+                return AttemptEnd::Unsigned(refusal);
             }
-            first
-        };
-        if first {
-            warning!("Validator will not sign: {failure}");
+            logged.1.push(kind);
         }
-        AttemptEnd::Unsigned(failure)
+        let failure = advice.unwrap_or_else(|| refusal.to_string());
+        warning!("Validator will not sign: {failure}");
+        AttemptEnd::Unsigned(refusal)
     }
 
     /// The round of `slot` under rounds by slot (the kernel's one slot-to-round function, with the
@@ -1776,7 +1777,14 @@ impl<L: RelayLink + 'static> Inner<L> {
         let outcome = match outcome {
             Ok(outcome) => outcome,
             Err(failure) if failure.is_refusal() => {
-                return Ok(self.will_not_sign(ready.slot, failure));
+                let tip = matches!(failure,
+                    SignFailure::Restart(RestartRefusal::Missing { earlier_layout })
+                        if first_start::fresh_start(ready.inputs.own_latest, earlier_layout)
+                )
+                .then(|| {
+                    first_start::first_block_tip(&validator.address.to_text(self.scope.chain.hrp))
+                });
+                return Ok(self.refuse(ready.slot, failure, tip));
             }
             Err(failure) => return Err(Failure::Other(failure.to_string())),
         };

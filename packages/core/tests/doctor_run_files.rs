@@ -112,6 +112,29 @@ fn doctor_reads_per_validator_records_and_reports_a_named_missing_record() {
                 ..DoctorOptions::default()
             },
         );
+        let text = heartwood_cli::doctor::render::render_text(&report, false);
+        if report
+            .findings
+            .iter()
+            .any(|f| f.advice.key == "validator-missing")
+        {
+            for phrase in [
+                "requires an existing record",
+                "a synced relay shows no block",
+                "never signed on this chain",
+                "unpublished blocks",
+                "no other forger",
+                "heartwood service install --role forger",
+                "--never-signed ADDRESS",
+                "If already set, wait for the first signature",
+                "unsure, stop",
+                "Remove the flag after the first signature",
+            ] {
+                assert!(text.contains(phrase), "{phrase} missing in {text}");
+            }
+        } else {
+            assert!(!text.contains("--never-signed"), "{text}");
+        }
         report
             .findings
             .iter()

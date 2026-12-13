@@ -56,7 +56,7 @@ pub enum FirstStartRefusal {
     /// The validator has no block on the relay's chain, so there is nothing to rebuild a record
     /// from.
     #[error(
-        "the validator has no block on the relay's chain, so no record can be rebuilt from the chain (a validator that has never signed starts with --never-signed)"
+        "the validator has no block on the relay's chain, so no record can be rebuilt. Check for earlier signing records and verify the validator's signing history before restarting"
     )]
     NoBlockOnChain,
     /// The operator said the validator has never signed (`--never-signed`), and the relay shows a
@@ -101,6 +101,19 @@ pub enum FirstStartRefusal {
 /// signature does.
 pub fn fresh_start(own_latest: u32, earlier_layout: bool) -> bool {
     own_latest == 0 && !earlier_layout
+}
+
+/// A missing record and an empty chain history cannot rule out an unpublished signature.
+/// Give the operator a scoped first-start command without changing the refusal.
+pub fn first_block_tip(validator: &str) -> String {
+    format!(
+        "the validator has no signing record to confirm. The synced relay shows no block. \
+         Stop the forger. Only if this validator has never signed on this chain (including unpublished \
+         blocks) and no other forger holds its key, repeat your `heartwood service install --role forger` \
+         or `heartwood forger run` command with `--never-signed {validator}`. For systemd, reload the \
+         manager and restart the unit. Remove the flag after the first signature. If unsure, keep the \
+         forger stopped. See https://docs.iceroot.com/validators/start/#6-start-one-forger"
+    )
 }
 
 /// Tell the operator that a validator with no block and no record file starts without a record.

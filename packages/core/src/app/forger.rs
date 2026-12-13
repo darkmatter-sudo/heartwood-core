@@ -76,11 +76,11 @@ impl crate::Exit for ForgerError {
     }
 }
 
-fn config(error: impl std::fmt::Display) -> ForgerError {
+pub(super) fn config(error: impl std::fmt::Display) -> ForgerError {
     ForgerError::Config(error.to_string())
 }
 
-fn component(error: impl std::fmt::Display) -> ForgerError {
+pub(super) fn component(error: impl std::fmt::Display) -> ForgerError {
     ForgerError::Component(error.to_string())
 }
 

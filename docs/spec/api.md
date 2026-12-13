@@ -1811,7 +1811,7 @@ Routes with no Mesh counterpart: `/network/configuration`, `/network/fees`, `/ac
 `/transaction/submit`, `/validator/*`, `/round/validators`, `/finality/status`, `/finality/stall`,
 `/finality/validator`, `/finality/evidence`, `/finality/election`, `/finality/configuration`, `/finality/proof`,
 `/name`, `/asset/*` on the relay;
-`/search/blocks`, `/search/missed-slots`, `/search/votes`, `/account/received`, `/account/keys`,
+`/search/blocks`, `/search/missed-slots`, `/search/votes`, `/account/received`, `/account/keys`, `/name/list`,
 `/validator/*` measurement routes, `/validator/penalties`, `/finality/rounds`, `/indexer/status` and `GET /api/events`
 on the indexer. They
 use the same request fields (`network_identifier`), identifiers, amounts, paging and errors.

@@ -1,6 +1,5 @@
 //! `heartwood forger confirm-record`: the operator's confirmation of a validator's signing record
-//! after it was lost or is older than the chain (`FIN-PLAN` section 3.9, "Restart", and
-//! `docs/finality.md` section 12).
+//! when it falls behind the chain (see `docs/finality.md` section 12).
 //!
 //! The command reads what the chain shows from the validator's relay: the validator's latest block
 //! on the relay's chain, the tip, and the expected previously prevoted height of the relay's
@@ -24,8 +23,9 @@ use heartwood_forger::chain_read::{
     ASK_WITHIN, ChainRead, ReadError, height_ceiling, read_chain_at,
 };
 use heartwood_forger::client::{Client, ClientOptions, LinkFacts, LinkKey};
+use heartwood_forger::first_start::{first_block_tip, fresh_start};
 use heartwood_forger::options::Options;
-use heartwood_forger::restart::{self, ChainFacts};
+use heartwood_forger::restart::{self, ChainFacts, ConfirmError};
 use heartwood_forger::round_entry::entry_of_round;
 use heartwood_forger::seams::{Deadline, RelayLink};
 use heartwood_forger::signing_record_by_validator::ValidatorRecords;
@@ -33,19 +33,18 @@ use heartwood_p2p::tls::NodeIdentity;
 use heartwood_primitives::{Address, ChainIdentity};
 use tokio::runtime::Builder;
 
-use super::forger::{ForgerError, activations, check_keys_in_dir, held};
+use super::forger::{ForgerError, activations, check_keys_in_dir, component, config, held};
 use crate::VERSION;
 use crate::commands::forger::{ForgerConfirmRecord, ForgerRun, confirmation_text};
 use crate::config::ForgerConfig;
 use crate::lock::{self, ProcessLock};
 use crate::unlock::Unlocker;
 
-fn config(error: impl std::fmt::Display) -> ForgerError {
-    ForgerError::Config(error.to_string())
-}
-
-fn component<E: std::fmt::Display>(error: E) -> ForgerError {
-    ForgerError::Component(error.to_string())
+fn explain(error: ConfirmError, address: &str, facts: ChainFacts, earlier: bool) -> ForgerError {
+    if error == ConfirmError::NothingToConfirm && fresh_start(facts.own_latest, earlier) {
+        return component(first_block_tip(address));
+    }
+    component(error)
 }
 
 /// Run the confirmation with the flags `args`, with the process's environment, home directory and
@@ -99,8 +98,9 @@ pub fn run(args: &ForgerConfirmRecord) -> Result<(), ForgerError> {
     runtime.shutdown_timeout(Duration::from_secs(5));
     let facts = facts?;
     let current = records.get(&validator);
-    let confirmed =
-        restart::confirm_record(current, facts, args.height, args.prevoted).map_err(component)?;
+    let earlier = records.earlier_layout_present();
+    let confirmed = restart::confirm_record(current, facts, args.height, args.prevoted)
+        .map_err(|error| explain(error, &args.validator, facts, earlier))?;
     println!(
         "{}",
         confirmation_text(&args.validator, current, facts, &confirmed)
@@ -191,4 +191,43 @@ pub async fn read_for_next_block<L: RelayLink>(
     };
     let within = |_| Deadline::after(ASK_WITHIN);
     read_chain_at(link, validator, false, lifted, ceiling, within, None).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirmation_only_suggests_a_first_start_without_a_record_or_block() {
+        let facts = ChainFacts {
+            own_latest: 0,
+            tip: 100,
+            expected_mhp: 80,
+        };
+        let address = Address::from_bytes([1; 32]).to_text(heartwood_primitives::Hrp::Tice);
+        let missing = |facts, earlier| {
+            let error = restart::confirm_record(None, facts, None, None).unwrap_err();
+            explain(error, &address, facts, earlier).to_string()
+        };
+        let tip = missing(facts, false);
+        assert!(tip.contains("no signing record to confirm"));
+        assert!(tip.contains(&format!("--never-signed {address}")));
+        assert_eq!(tip, first_block_tip(&address));
+        let prior = ChainFacts {
+            own_latest: 80,
+            ..facts
+        };
+        for advice in [missing(facts, true), missing(prior, false)] {
+            assert!(!advice.contains("--never-signed"));
+            assert!(advice.contains("recovery procedure"));
+        }
+        let other = ConfirmError::ViewAboveTip {
+            expected_mhp: 101,
+            tip: 100,
+        };
+        assert_eq!(
+            explain(other, &address, facts, false).to_string(),
+            other.to_string()
+        );
+    }
 }

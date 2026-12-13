@@ -1874,6 +1874,57 @@
         }
       }
     },
+    "/name/list": {
+      "post": {
+        "summary": "List registered names",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Names in ascending order at the indexed tip or a specified block. Omit prefix for all names. Reuse the returned block_identifier to keep subsequent pages at the same block.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerNameListRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One page of names and the number matching the prefix.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexerNameListResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/indexer/status": {
       "post": {
         "summary": "Served by the indexer",
@@ -5517,6 +5568,96 @@
         },
         "required": [
           "network_identifier"
+        ]
+      },
+      "IndexerNameListRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "block_identifier": {
+            "$ref": "#/components/schemas/PartialBlockIdentifier"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 100
+          },
+          "prefix": {
+            "type": "string",
+            "pattern": "^[a-z]{1,20}$"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "IndexerNameListResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "description": "Block time in milliseconds since the Unix epoch."
+          },
+          "names": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z]{1,20}$"
+                },
+                "holder": {
+                  "type": "string",
+                  "description": "Holder address at the selected block."
+                },
+                "registration_height": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Original registration height, preserved through claims."
+                },
+                "validator": {
+                  "type": "boolean",
+                  "description": "The holder is a registered validator, including resigned validators."
+                }
+              },
+              "required": [
+                "name",
+                "holder",
+                "registration_height",
+                "validator"
+              ]
+            }
+          },
+          "total_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_offset": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Present only when more matches remain."
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "names",
+          "total_count"
         ]
       },
       "IndexerIndexerStatusRequest": {
