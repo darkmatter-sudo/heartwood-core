@@ -2,8 +2,11 @@
 
 mod support;
 
+use std::collections::BTreeMap;
+
 use heartwood_crypto::transactions::{MemberKey, Transaction, types::Operation};
 use heartwood_indexer::effects::RegistrationRow;
+use heartwood_primitives::Address;
 use serde_json::{Value, json};
 use support::*;
 
@@ -15,30 +18,49 @@ fn names(fixture: &Fixture, body: Value) -> Value {
     reply.body
 }
 
-fn register(actor: &Actor, nonce: u64, name: &str) -> Transaction<Operation> {
-    sign(actor, &actor.secret, nonce, 0, "name", |builder| {
-        builder.name_register(name).unwrap()
-    })
+/// Follow the account sequences as transactions are added to the fixture. A claim uses the
+/// holder's current sequence for the authorization, then advances both accounts (names.md).
+#[derive(Default)]
+struct Accounts {
+    sequences: BTreeMap<Address, u64>,
 }
 
-fn claim(from: &Actor, to: &Actor, name: &str) -> Transaction<Operation> {
-    sign(to, &to.secret, 1, 0, "", |builder| {
-        let witness = builder
-            .authorize_name_claim(
-                name,
-                from.address,
-                1,
-                100,
-                &[MemberKey {
-                    member: 0,
-                    secret: &from.secret,
-                }],
-            )
-            .unwrap();
-        builder
-            .name_claim(name, from.address, 1, 100, witness)
-            .unwrap()
-    })
+impl Accounts {
+    fn advance(&mut self, actor: &Actor) -> u64 {
+        let sequence = self.sequences.entry(actor.address).or_default();
+        *sequence += 1;
+        *sequence
+    }
+
+    fn register(&mut self, actor: &Actor, name: &str) -> Transaction<Operation> {
+        let nonce = self.advance(actor);
+        sign(actor, &actor.secret, nonce, 0, "name", |builder| {
+            builder.name_register(name).unwrap()
+        })
+    }
+
+    fn claim(&mut self, from: &Actor, to: &Actor, name: &str) -> Transaction<Operation> {
+        let holder_nonce = self.sequences[&from.address];
+        assert!(!self.sequences.contains_key(&to.address));
+        self.advance(from);
+        sign(to, &to.secret, self.advance(to), 0, "", |builder| {
+            let witness = builder
+                .authorize_name_claim(
+                    name,
+                    from.address,
+                    holder_nonce,
+                    100,
+                    &[MemberKey {
+                        member: 0,
+                        secret: &from.secret,
+                    }],
+                )
+                .unwrap();
+            builder
+                .name_claim(name, from.address, holder_nonce, 100, witness)
+                .unwrap()
+        })
+    }
 }
 
 fn row(name: &str, holder: &Actor, height: u32, validator: bool) -> Value {
@@ -48,6 +70,7 @@ fn row(name: &str, holder: &Actor, height: u32, validator: bool) -> Value {
 #[test]
 fn claims_registration_and_pinned_pages_follow_the_same_snapshot() {
     let mut f = Fixture::new("name-claims");
+    let mut accounts = Accounts::default();
     let (v, original, middle, recipient) = (actor(), actor(), actor(), actor());
     let producer = *v.address.as_bytes();
     let mut genesis = BlockSpec::new(1, producer, vec![]);
@@ -60,7 +83,7 @@ fn claims_registration_and_pinned_pages_follow_the_same_snapshot() {
     f.push(&BlockSpec::new(
         2,
         producer,
-        vec![register(&original, 1, "al")],
+        vec![accounts.register(&original, "al")],
     ));
     let first = names(&f, json!({"prefix":"al", "limit":1}));
     assert_eq!(first["names"], json!([row("al", &original, 2, false)]));
@@ -74,11 +97,14 @@ fn claims_registration_and_pinned_pages_follow_the_same_snapshot() {
         3,
         producer,
         vec![
-            claim(&original, &middle, "al"),
-            claim(&middle, &recipient, "al"),
-            register(&original, 3, "alba"),
+            accounts.claim(&original, &middle, "al"),
+            accounts.claim(&middle, &recipient, "al"),
+            accounts.register(&original, "alba"),
         ],
     ));
+    assert_eq!(accounts.sequences[&original.address], 3);
+    assert_eq!(accounts.sequences[&middle.address], 2);
+    assert_eq!(accounts.sequences[&recipient.address], 1);
     let now = names(&f, json!({}));
     assert_eq!(
         now["names"],
@@ -120,14 +146,24 @@ fn claims_registration_and_pinned_pages_follow_the_same_snapshot() {
 #[test]
 fn replacing_a_block_at_the_same_height_discards_cached_holders() {
     let mut f = Fixture::new("name-replacement");
+    let mut accounts = Accounts::default();
     let (a, b) = (actor(), actor());
     let producer = *a.address.as_bytes();
     f.push(&BlockSpec::new(1, producer, vec![]));
-    f.push(&BlockSpec::new(2, producer, vec![register(&a, 1, "pine")]));
+    f.push(&BlockSpec::new(
+        2,
+        producer,
+        vec![accounts.register(&a, "pine")],
+    ));
     let first = names(&f, json!({}));
     assert_eq!(first["names"], json!([row("pine", &a, 2, false)]));
     f.index.revert_to(1).unwrap();
-    let mut other = record(&BlockSpec::new(2, producer, vec![register(&b, 1, "pine")]));
+    let mut accounts = Accounts::default();
+    let mut other = record(&BlockSpec::new(
+        2,
+        producer,
+        vec![accounts.register(&b, "pine")],
+    ));
     other.id = [0x55; 32];
     f.index.apply(&other, |_| Ok(())).unwrap();
     let replacement = names(&f, json!({}));
@@ -197,6 +233,7 @@ fn prefix_and_paging_are_strict_and_empty_pages_keep_their_count() {
 #[test]
 fn a_failed_refresh_cannot_leave_a_partly_updated_registry() {
     let mut f = Fixture::new("name-failed-refresh");
+    let mut accounts = Accounts::default();
     let (a, b) = (actor(), actor());
     let producer = *a.address.as_bytes();
     f.push(&BlockSpec::new(1, producer, vec![]));
@@ -205,7 +242,7 @@ fn a_failed_refresh_cannot_leave_a_partly_updated_registry() {
     let mut block = record(&BlockSpec::new(
         2,
         producer,
-        vec![register(&a, 1, "oak"), register(&b, 1, "ash")],
+        vec![accounts.register(&a, "oak"), accounts.register(&b, "ash")],
     ));
     block.transactions[1].bytes[0] ^= 0xff;
     f.index.apply(&block, |_| Ok(())).unwrap();
