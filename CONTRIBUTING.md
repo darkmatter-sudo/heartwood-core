@@ -7,12 +7,9 @@ reporting a security problem, stop and read [SECURITY.md](SECURITY.md) instead; 
 The organisation's own CONTRIBUTING.md (in the `iceroot-network/.github` repository) is the source for
 the branch rules below. If the two ever disagree, ask a maintainer.
 
-## Licence of contributions
+## Contributor License Agreement
 
-Outside pull requests are not merged yet. We need a contributor licence
-agreement first, and it is not live. When it is live, you will sign it once
-before your first pull request can be merged. Until then, please do not open
-pull requests with code, text or other files.
+Sign the IceRoot [Contributor License Agreement](https://github.com/iceroot-network/.github/blob/prod/CLA.md) once, on your first pull request, by commenting with the sentence the CLA check asks for. You keep your copyright. If you contribute for an employer, read section 8 of the agreement first.
 
 Issues are welcome. Please open one for a bug, a question or an idea. Private
 security reports are welcome too. Send them as [SECURITY.md](SECURITY.md)
