@@ -212,7 +212,7 @@ pub fn context_over_state(
         config,
         network: Arc::new(network),
         milestones: Arc::new(milestones),
-        software_version: "0.1.0".into(),
+        software_version: env!("CARGO_PKG_VERSION").into(),
         release: None,
         chain,
         state,

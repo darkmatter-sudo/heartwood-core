@@ -122,8 +122,16 @@ impl Connector {
     /// reference's does.
     async fn connect(&self, address: SocketAddr) -> Result<Session, SessionError> {
         let ip = address.ip();
-        if let Some((_, session)) = lock(&self.shared.sessions).get(&ip) {
-            return Ok(session.clone());
+        let cached = lock(&self.shared.sessions).get(&ip).cloned();
+        if let Some((serial, session)) = cached {
+            if session.current() {
+                return Ok(session);
+            }
+            // Reconnect to exchange the current protocols and the refusal code.
+            heartwood_kernel::warning!(
+                "Peer {ip} requires an upgrade (incompatible_protocol). Reconnecting with the current protocol"
+            );
+            self.shared.remove(ip, Some(serial), None);
         }
         let since = lock(&self.shared.created).get(&ip).map(Instant::elapsed);
         if let Some(wait) = since.and_then(|since| RECONNECT_PAUSE.checked_sub(since)) {

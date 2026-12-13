@@ -35,7 +35,7 @@ const CHAIN: &str = "tour";
 const NODE: [u8; 4] = [127, 0, 0, 12];
 const GENESIS: &str = "5c97bf2648551e10290801149f85a3fdd5c874d9dc2b1522e834152fb2e6b0f5";
 /// The version the served node reports (`software_version` of the harness).
-const NODE_VERSION: &str = "0.1.0";
+const NODE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 struct Peers {
     sync: SyncView,
@@ -164,6 +164,7 @@ fn relay_facts(api: SocketAddr, chain_id: u64, reach: u32) -> RelayFacts {
             epoch_ms: 1_767_225_600_000,
             block_time_s: 8,
             active_validators: 53,
+            election_upgrade: None,
         },
         store_file: std::path::PathBuf::from("/nodes/node1/data/blockchain.db"),
     }
@@ -362,7 +363,7 @@ fn a_running_node_whose_version_differs_from_the_installed_build_asks_for_a_rest
     let edge = Edge::start(false, None);
     let mut world = world_for(&edge, 27_668, 2);
     // The installed build is newer than the version the node reports.
-    world.node.build.version = "0.2.0";
+    world.node.build.version = "0.3.0";
     let found = findings(&world, DoctorProfile::Default);
     let installed = relay_finding(&found, "version.installed");
     assert_eq!(verdict(&installed), (Status::Warn, "restart-pending"));

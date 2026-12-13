@@ -87,6 +87,52 @@ fn the_protocol_version_is_the_latest_entry_at_or_below_the_tip_and_the_next_the
 }
 
 #[test]
+fn the_election_step_admits_a_catching_up_node_and_refuses_an_old_or_prerelease_hello() {
+    use heartwood_crypto::managers::config::election_milestone;
+    let (_, network) = devnet();
+    let first = json!({
+        "height": 1, "activeValidators": 53, "blockTime": 8,
+        "finality.roundsBySlot": true, "finality.fieldsFrom": true, "finality.rulesFrom": true,
+        "protocolVersion": 2, "p2p.minimumVersions": [">=0.1.0"],
+    });
+    let chain = |height, scheduled| {
+        let mut entries = vec![first.clone()];
+        if scheduled {
+            entries.push(election_milestone(10));
+        }
+        let text = json!({"milestones": entries});
+        let file = heartwood_crypto::Milestones::load(&text.to_string(), network.hrp).unwrap();
+        FakeChain::at(height, file, network.clone()).unwrap()
+    };
+    let (old, before, after) = (chain(9, false), chain(9, true), chain(10, true));
+    let peer = key(2);
+    let make = |view: &FakeChain, version: &str| {
+        HelloIdentity::new(NodeId::of(&peer), 27_668, version)
+            .local(view)
+            .unwrap()
+            .hello
+    };
+    let old_hello = make(&old, "0.1.0");
+    let ready = make(&before, "0.2.0");
+    let upgraded = make(&after, "0.2.0");
+    let refused = Err(JudgeError::Refused(HelloRefusal::IncompatibleProtocol));
+    assert_eq!(ready.next, Some((10, 3)));
+    assert_eq!(upgraded.next, None);
+    assert_eq!(judge(&old, &ready, &peer, LinkKind::Peer), Ok(()));
+    assert_eq!(judge(&before, &old_hello, &peer, LinkKind::Peer), Ok(()));
+    assert_eq!(judge(&after, &ready, &peer, LinkKind::Peer), Ok(()));
+    assert_eq!(judge(&before, &upgraded, &peer, LinkKind::Peer), Ok(()));
+    assert_eq!(judge(&after, &old_hello, &peer, LinkKind::Peer), refused);
+    assert_eq!(judge(&old, &upgraded, &peer, LinkKind::Peer), refused);
+    for version in ["0.1.0", "0.2.0-testnet.1"] {
+        for view in [&before, &after] {
+            let low = make(view, version);
+            assert_eq!(judge(&after, &low, &peer, LinkKind::Peer), refused);
+        }
+    }
+}
+
+#[test]
 fn a_node_without_a_genesis_hash_states_no_hello() {
     let (milestones, mut network) = devnet();
     network.genesis_hash = None;

@@ -99,8 +99,8 @@ pub const TEMPLATES: &[Template] = &[
     t("StartErrorVersionFloor", Relay, Error, &["this node's version ", " is below the minimum versions ", " in force at height ", ""], None, "packages/kernel/src/config/floor.rs"),
     t("StartErrorVersionFloor", Forger, Error, &["this node's version ", " is below the minimum versions ", " in force at height ", ""], None, "packages/kernel/src/config/floor.rs"),
     t("ApiNotStarted", Relay, Error, &["", ": the API is not started"], None, "packages/core/src/app/relay.rs"),
-    t("FloorLaterRefuses", Relay, Warning, &["From height ", " the minimum versions are ", ", which this node's version ", " does not satisfy"], None, "packages/core/src/app.rs"),
-    t("FloorLaterRefuses", Forger, Warning, &["From height ", " the minimum versions are ", ", which this node's version ", " does not satisfy"], None, "packages/core/src/app.rs"),
+    t("FloorLaterRefuses", Relay, Warning, &["Upgrade before height ", ". This node runs ", " and the network will require ", ""], None, "packages/core/src/app.rs"),
+    t("FloorLaterRefuses", Forger, Warning, &["Upgrade before height ", ". This node runs ", " and the network will require ", ""], None, "packages/core/src/app.rs"),
     t("ForgerStarted", Forger, Info, &["Heartwood Core ", ": a forger of ", " on ", ""], None, "packages/core/src/app/forger.rs"),
     t("ForgerManagerStarted", Forger, Info, &["Forger Manager started"], None, "packages/forger/src/forger_service.rs"),
     t("ValidatorsLoaded", Forger, Info, &["Loaded ", ": ", ""], None, "packages/forger/src/forger_service.rs"),
@@ -167,7 +167,20 @@ pub fn classify(role: Role, level: Level, message: &str) -> Option<LineKind> {
             Some(emoji) => body(message, emoji)?,
             None => message,
         };
-        build(template.kind, &split(template.pieces, text)?)
+        let captures = split(template.pieces, text).or_else(|| {
+            // A previous release can still be running during a rolling upgrade.
+            (template.kind == "FloorLaterRefuses").then_some(())?;
+            split(
+                &[
+                    "From height ",
+                    " the minimum versions are ",
+                    ", which this node's version ",
+                    " does not satisfy",
+                ],
+                text,
+            )
+        })?;
+        build(template.kind, &captures)
     })
 }
 

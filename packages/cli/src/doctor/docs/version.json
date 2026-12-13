@@ -19,14 +19,18 @@
         "pass": "No version floor refuses the running version at the relay's height or later.",
         "warn": "A later milestone will refuse the running version.",
         "fail": "The version floor refuses the running version now.",
-        "unknown": "The floor or the relay's height could not be read. The height comes from the relay's API, else from its store, so the API may be off.",
+        "unknown": "The running version, floor or relay height could not be verified. If the configuration includes the election upgrade, check its deadline even when the API is off.",
         "skipped": "This host does not run a relay."
       },
       "advice": {
-        "ok": "The version {version} is accepted at height {height}.",
-        "refused": "At height {height} the version floor in force refuses the version {version}, so peers refuse this node. Install the release named in the announcement. See https://docs.iceroot.com/validators/doctor/#version-floor.",
-        "later": "From height {from} (in about {days} days {hours} hours) peers refuse the version {version}. Install the release named in the announcement before then. See https://docs.iceroot.com/validators/doctor/#version-floor.",
-        "later-height": "From height {from} peers refuse the version {version}; the relay is at height {height}. Install the release named in the announcement before then. See https://docs.iceroot.com/validators/doctor/#version-floor."
+        "ok": "Version {version} is accepted at height {height} under this configuration. Check the release announcement for any upgrade deadline.",
+        "refused": "At height {height} peers refuse version {version}. Upgrade to the announced release now. See https://docs.iceroot.com/validators/doctor/#version-floor.",
+        "later": "Peers refuse version {version} from height {from} (in about {days} days {hours} hours). Upgrade all relays and forgers before height {from}. See https://docs.iceroot.com/validators/doctor/#version-floor.",
+        "later-height": "The relay is at height {height}. Peers refuse version {version} from height {from}. Upgrade all relays and forgers before height {from}. See https://docs.iceroot.com/validators/doctor/#version-floor.",
+        "election-ready": "Version {version} passes the election floor. Before height {election_height}, verify that every relay and forger runs version {minimum} or later with the announced schedule.",
+        "election-due": "Upgrade before height {election_height}. The relay is at height {height} and peers will refuse version {version}. Update every relay and forger to the announced release (minimum {minimum}). See https://docs.iceroot.com/validators/doctor/#version-floor.",
+        "election-refused": "Peers refuse version {version} at height {height}. The election upgrade requires at least {minimum} from height {election_height}. Upgrade all relays and forgers to the announced release now. See https://docs.iceroot.com/validators/doctor/#version-floor.",
+        "election-unverified": "Cannot verify the relay height or running version. The election upgrade requires at least {minimum} from height {election_height}. Verify that all relays and forgers have the announced release before that height."
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#version-floor"
     },

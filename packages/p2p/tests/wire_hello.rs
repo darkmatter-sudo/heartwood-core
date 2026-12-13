@@ -683,6 +683,7 @@ async fn answered_validator(role: Role, named: Address) -> Option<[u8; 32]> {
     let expected = server.node_id();
     let exchange = HelloExchange {
         send: local.to_bytes().expect("bytes"),
+        current: Arc::new(|| true),
         check: Arc::new(move |bytes: &[u8]| {
             let remote = heartwood_p2p_wire::hello::decode(bytes).expect("a hello");
             assert_eq!(remote.node_id, expected.0);

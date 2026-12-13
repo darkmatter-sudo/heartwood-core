@@ -472,6 +472,18 @@ impl ChainView for NodeView {
         &self.milestones
     }
 
+    fn network_tip(&self) -> (u32, &Params) {
+        // The follower can broadcast the newly committed block before the
+        // publisher has converted it. Gate both directions on that same commit.
+        let committed = self.node.as_ref().map_or_else(
+            || Arc::clone(&self.published().committed),
+            NodeHandle::committed,
+        );
+        let tip = committed.tip.height;
+        let active = committed.params_at_tip(&self.milestones);
+        (tip, self.milestones.floor_at(tip, active))
+    }
+
     fn milestone_at_tip(&self) -> &Params {
         self.published().committed.params_at_tip(&self.milestones)
     }

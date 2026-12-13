@@ -25,7 +25,7 @@ pub fn facts(status: SupervisedStatus, restarts: u32, uptime_s: u64) -> ProcessF
     let row = StatusRow {
         pid: Some(10),
         name: "node1".into(),
-        version: "0.1.0".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
         status,
         uptime: Some(Duration::from_secs(uptime_s)),
         restarts,
@@ -72,6 +72,7 @@ pub fn relay_facts(p2p: u16, api: u16) -> RelayFacts {
             epoch_ms: 0,
             block_time_s: 8,
             active_validators: 53,
+            election_upgrade: None,
         },
         store_file: "/nodes/node1/data/store.db".into(),
     }

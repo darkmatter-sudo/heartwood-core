@@ -1,9 +1,8 @@
 //! Which release to install, from the installed one and the channel file.
 //!
 //! The installed release comes from the binary's build stamp (`HEARTWOOD_RELEASE`, shown by
-//! `version --verbose`), never from the node version string. A binary without a stamp (testnet.2
-//! and older, or one built by hand) cannot be ordered against a tag, so installing over it needs
-//! `--yes`.
+//! `version --verbose`). A binary without a stamp (`v0.1.0-testnet.2` and earlier, or one built
+//! by hand) cannot be ordered against a tag, so installing over it needs `--yes`.
 
 use crate::channel::Channel;
 use crate::{ReleaseTag, UpdateError};

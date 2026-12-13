@@ -193,7 +193,7 @@ pub fn example_chain(name: &str, with_burn_minimum: bool) -> Example {
     let context = Context {
         network: Arc::new(network),
         milestones: Arc::new(milestones),
-        software_version: "0.1.0".into(),
+        software_version: env!("CARGO_PKG_VERSION").into(),
         release: None,
         reader: Reader::open(&path, 2).expect("a reader"),
         wake: Some(index.subscribe()),

@@ -98,7 +98,14 @@ See [finality](../finality.md) for counting complete rounds on finalized history
 
 The testnet and enforced development presets share `ELECTION_MILESTONE_HEIGHT`. With
 `None` they add no entry. A scheduled testnet entry must follow the rewards entry at 32,437.
-A development network can supply all three settings at one height in its own file for an
+When scheduled, the same entry at H sets `protocolVersion` to 3 and
+`p2p.minimumVersions` to `[">=0.2.0"]`. Until H the testnet keeps protocol 2 and
+`[">=0.1.0"]`. A floor set together with a protocol version applies at the entry
+height, including inside a round. A standalone floor follows the round rule.
+Use the local tip for these network checks, including at startup and on connections
+opened before H. Only the consensus keys wait for the produced opener in this entry.
+
+A development network can supply all five settings at one height in its own file for an
 isolated rehearsal. A directory copy of an embedded network's milestones must still match
 the release byte for byte.
 

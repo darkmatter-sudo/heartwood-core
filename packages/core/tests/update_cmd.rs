@@ -29,7 +29,7 @@ use heartwood_kernel::{Clock, SystemClock};
 use heartwood_primitives::mldsa::{self, MlDsaSeed};
 
 const BIN: &str = env!("CARGO_BIN_EXE_heartwood");
-const TAG: &str = "v0.1.0-testnet.3";
+const TAG: &str = "v0.2.0-testnet.1";
 
 /// The fixed bytes before an ML-DSA-65 public key in its DER SubjectPublicKeyInfo.
 const SPKI_PREFIX: [u8; 22] = [
@@ -81,7 +81,7 @@ fn text(bytes: &[u8]) -> String {
 
 /// The binary a release's archive holds: a script that says it is `release` with `features`.
 fn script(release: &str, features: &str) -> String {
-    script_of("0.1.0", release, features, "exit 0")
+    script_of(env!("CARGO_PKG_VERSION"), release, features, "exit 0")
 }
 
 /// A release's binary that says it is `version` and `release` with `features`, and answers
@@ -387,6 +387,7 @@ fn version_verbose_names_the_release_stamp_and_the_store_schema() {
     let out = Command::new(BIN).args(["version", "--verbose"]).output();
     let stdout = ok(&out.unwrap());
     let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[0], "0.2.0");
     assert_eq!(lines[1], "release: none (built without a release stamp)");
     assert!(lines[3].starts_with("features: ") && lines[3].contains("test-program"));
     assert!(lines[4].starts_with("store_schema: "), "{stdout}");
@@ -601,12 +602,15 @@ fn a_release_not_signed_by_the_key_or_not_matching_its_hash_is_refused_and_nothi
 fn a_staged_binary_that_is_another_release_or_has_features_is_refused() {
     let home = Home::new("staged");
     home.channel(TAG, -86_400, 180);
-    home.publish(&script("v0.1.0-testnet.2", "none"), &home.key);
+    home.publish(
+        &script_of("0.1.0", "v0.1.0-testnet.7", "none", "exit 0"),
+        &home.key,
+    );
     let out = home.update(&["--yes"]);
     refused(
         &out,
         1,
-        "it says release v0.1.0-testnet.2, not v0.1.0-testnet.3",
+        "it says release v0.1.0-testnet.7, not v0.2.0-testnet.1",
     );
     home.publish(&script(TAG, "test-program"), &home.key);
     let out = home.update(&["--yes"]);
@@ -761,7 +765,8 @@ fn each_selected_store_is_checked_in_either_order_including_uncheckpointed_versi
 fn an_unknown_rollback_schema_still_checks_every_store() {
     let home = Home::new("unknown-schema");
     home.good_release();
-    let old = script("v0.1.0-testnet.1", "none").replace("store_schema: 4", "");
+    let old =
+        script_of("0.1.0", "v0.1.0-testnet.1", "none", "exit 0").replace("store_schema: 4", "");
     fs::remove_file(home.bin()).unwrap();
     fs::write(home.bin(), old).unwrap();
     fs::set_permissions(home.bin(), fs::Permissions::from_mode(0o755)).unwrap();
@@ -945,7 +950,7 @@ fn no_restart_leaves_the_relay_on_the_old_binary_and_a_rollback_restarts_it_on_t
 /// A release's binary that says it is `release` (no features) and otherwise is the built binary:
 /// what it runs is a node of the test build, as a real release's node is.
 fn wrapper(release: &str) -> String {
-    let said = script_of("0.1.0", release, "none", "exit 0");
+    let said = script(release, "none");
     let said = said.replace(
         "*) echo \"new heartwood $*\" ;;",
         &format!("*) exec '{BIN}' \"$@\" ;;"),
@@ -1029,7 +1034,10 @@ fn a_staged_binary_that_refuses_a_roles_command_line_is_refused_before_anything_
     let home = Home::new("parse-argv");
     home.channel(TAG, -86_400, 180);
     let parse = "echo \"error: unexpected argument '--passphrase-file' found\" >&2; exit 2";
-    home.publish(&script_of("0.1.0", TAG, "none", parse), &home.key);
+    home.publish(
+        &script_of(env!("CARGO_PKG_VERSION"), TAG, "none", parse),
+        &home.key,
+    );
     let pass = home.sealed_node_key();
     home.start("relay", &pass);
     let (pid, old) = (home.pid("relay"), home.inode(&home.bin()));

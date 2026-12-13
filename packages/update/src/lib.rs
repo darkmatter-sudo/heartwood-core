@@ -7,7 +7,7 @@
 //! - [`keys`]: the two pinned ML-DSA-65 node release keys (the current one and a standby one for
 //!   rotation) and the check of a detached signature over a file's exact bytes, pure ML-DSA-65 with
 //!   the empty context, as `openssl pkeyutl -sign -rawin` makes it.
-//! - [`tag`]: release tags (`v0.1.0-testnet.3`, `v0.1.0`) and their order, by network track.
+//! - [`tag`]: release tags (`v0.2.0-testnet.1`, `v0.2.0`) and their order, by network track.
 //! - [`channel`]: the signed channel file of a network: the newest tag, the lowest supported tag,
 //!   when it was issued and when it expires. An expired file is an error, never "up to date".
 //! - [`sums`]: the signed `SHA256SUMS` and the archive it names for a tag.

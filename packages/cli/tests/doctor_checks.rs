@@ -160,7 +160,7 @@ fn a_relay_only_host_with_a_stray_key_file_runs_no_forger_checks() {
     let relay = StatusRow {
         pid: Some(4242),
         name: "solar-testnet-relay".into(),
-        version: "0.1.0".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
         status: SupervisedStatus::Online,
         uptime: None,
         restarts: 0,
@@ -171,7 +171,7 @@ fn a_relay_only_host_with_a_stray_key_file_runs_no_forger_checks() {
         started_at_ms: Some(doctor_support::NOW_MS - 3_600_000),
         restarts: 0,
         unstable: 0,
-        version: "0.1.0".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
     };
     world
         .processes
@@ -265,7 +265,7 @@ fn a_node_whose_api_the_doctor_does_not_read_gives_that_reason_whatever_the_opti
     let relay = StatusRow {
         pid: Some(4242),
         name: "heartwood-testnet-relay".into(),
-        version: "0.1.0".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
         status: SupervisedStatus::Online,
         uptime: None,
         restarts: 0,
@@ -323,7 +323,7 @@ fn api_world(status: Result<heartwood_cli::http::Response, heartwood_cli::HttpEr
     let relay = StatusRow {
         pid: Some(4242),
         name: "heartwood-testnet-relay".into(),
-        version: "0.1.0".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
         status: SupervisedStatus::Online,
         uptime: None,
         restarts: 0,
@@ -831,7 +831,7 @@ fn onboarding_without_block_2_read_gives_the_real_reason_and_never_the_unread_ro
 #[test]
 fn the_installed_version_is_judged_on_the_version_the_running_node_reports() {
     use heartwood_cli::doctor::seams::Subject;
-    let build = "0.1.0";
+    let build = env!("CARGO_PKG_VERSION");
     let judged = |reported: &str| {
         let world = full_world(
             API_STATUS,
@@ -1030,7 +1030,7 @@ fn the_indexer_is_checked_independently_of_the_relay_lock_it_holds() {
         let row = StatusRow {
             pid: Some(4242),
             name: scope.instance(role).name(),
-            version: "0.1.0".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
             status: SupervisedStatus::OnlineSystemd,
             uptime: None,
             restarts: 0,

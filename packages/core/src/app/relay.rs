@@ -1176,8 +1176,6 @@ impl Serving {
             });
             let (queue_tx, queue) = watch::channel(QueueState::default());
             let (stop_publisher, stop_signal) = watch::channel(false);
-            let publisher =
-                tokio::spawn(publish::run(published, snapshot_tx, queue_tx, stop_signal));
             let relay = assemble(AssembleParts {
                 options: Arc::new(p2p),
                 identity,
@@ -1192,15 +1190,14 @@ impl Serving {
                 clock: Arc::clone(&clock),
                 api_port,
             })
-            .await;
-            let relay = match relay {
-                Ok(relay) => relay,
-                Err(error) => {
-                    let _ = stop_publisher.send(true);
-                    let _ = publisher.await;
-                    return Err(error);
-                }
-            };
+            .await?;
+            let publisher = tokio::spawn(publish::run(
+                published,
+                snapshot_tx,
+                queue_tx,
+                stop_signal,
+                Arc::clone(&relay.monitor),
+            ));
             // The API reads the node through the committed view, the readers and the node
             // thread; it starts once the peer-to-peer parts exist and stops first.
             let served = match api {

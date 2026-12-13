@@ -488,7 +488,17 @@ mod tests {
         assert_eq!(active.jail_election_checks, Some(68));
         assert_eq!(active.inactivity_rounds, Some(24));
         assert_eq!(active.withheld_rounds, Some(128));
-        assert_eq!(active.protocol_version, Some(2));
+        assert_eq!(active.protocol_version, Some(3));
+        assert_eq!(active.minimum_versions.as_ref().unwrap(), &[">=0.2.0"]);
+        let at = |h| scheduled.floor_at(h, scheduled.at(h));
+        assert_eq!(scheduled.protocol_at(u32::MAX - 1), 2);
+        assert_eq!(
+            at(u32::MAX - 1).minimum_versions.as_ref().unwrap(),
+            &[">=0.1.0"]
+        );
+        assert_eq!(scheduled.protocol_at(u32::MAX), 3);
+        assert_eq!(at(u32::MAX), active);
+        assert_eq!(scheduled.at(u32::MAX).inactivity_rounds, None);
         assert!(parse(&with_election(base.milestones, 32_437).unwrap()).is_err());
         assert!(parse(&with_election(base.milestones, 2).unwrap()).is_err());
 

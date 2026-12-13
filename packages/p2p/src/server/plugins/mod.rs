@@ -174,7 +174,7 @@ impl Plugins {
         }
         let chain = parts.node.chain();
         let gate = VersionGate {
-            milestone: chain.milestone_at_tip(),
+            milestone: chain.network_tip().1,
             configured: &parts.options.minimum_versions,
             network_name: &chain.network().name,
         };

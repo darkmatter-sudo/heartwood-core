@@ -55,7 +55,7 @@ const HRP: Hrp = Hrp::Tice;
 const LATE: u32 = u32::MAX;
 
 /// The software version a relay of the corpus reports.
-pub const DEFAULT_SOFTWARE_VERSION: &str = "0.1.0";
+pub const DEFAULT_SOFTWARE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The rules a stored chain is judged under.
 pub struct StoredRules {

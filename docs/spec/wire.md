@@ -235,6 +235,12 @@ hash of `README.md` and the node id of the key `alice` above.
 A node may also warn its operator when a peer announces an activation it does not know; it never
 halts or forges because of what peers claim. A separate minimum software version,
 `p2p.minimumVersions`, keeps known-bad software off the network (`config.md`).
+When the election entry is scheduled, advertise `next = (H, 3)` before H. From a local
+tip of H, require protocol 3 or a compatible announced transition and software
+`>=0.2.0`. A relay catching up on 0.2.0 with the matching announcement can still sync.
+A hello below the milestone floor is answered with `incompatible_protocol`, the same
+code as a protocol mismatch. Check existing sessions again when the protocol changes.
+A release stamp such as `v0.2.0-testnet.1` never replaces the plain `0.2.0` in the hello.
 
 ## Online attestation, version 2
 
@@ -272,7 +278,7 @@ shape, a count, scheme, member or key length other than these, a signature lengt
 a cut or longer object, or a version outside the limits, is `bad_attestation`.
 
 **Optional signed release.** The version text can carry two values as
-`software_version+hw.release`, for example `0.1.0+hw.v0.1.0-testnet.7`. The literal `+hw.`
+`software_version+hw.release`, for example `0.2.0+hw.v0.2.0-testnet.1`. The literal `+hw.`
 introduces the exact build stamp, including a leading `v` when present. The software version
 is three dot-separated decimal numbers. The release has the same three-number form, optionally
 prefixed with `v` and optionally followed by `-` and one or more dot-separated identifiers.
@@ -470,7 +476,7 @@ events, scores and tests. A refused hello is the one refusal that is also answer
 | `bad_hello` | The hello does not parse |
 | `chain_id_mismatch` | The hello's chain id differs |
 | `genesis_mismatch` | The hello's genesis hash differs |
-| `incompatible_protocol` | The hello versions are neither equal nor related by an announced activation |
+| `incompatible_protocol` | The protocols are neither equal nor related by an announced activation, or the hello misses the active coordinated software floor |
 | `node_id_mismatch` | The hello's node id is not the id of the key the transport authenticated |
 | `validator_key_mismatch` | The claimed validator's registered node key is not the presented key |
 | `bad_attestation` | An attestation object is malformed |

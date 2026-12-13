@@ -379,6 +379,8 @@ async fn get_blocks_lists_from_the_height_after_the_one_asked_up_to_the_count_or
         heights(&ask(5, None).await.unwrap()),
         [6, 7, 8, 9, 10, 11, 12]
     );
+    // A concurrent commit can put a newer block in the store. Bound the read itself.
+    assert_eq!(bench.node.store_asks().last().copied(), Some((6, 7)));
     // The last block of the chain, and beyond it: nothing.
     assert!(heights(&ask(12, Some(10)).await.unwrap()).is_empty());
     assert!(heights(&ask(40, Some(10)).await.unwrap()).is_empty());
@@ -387,7 +389,7 @@ async fn get_blocks_lists_from_the_height_after_the_one_asked_up_to_the_count_or
 
 #[tokio::test]
 async fn get_blocks_never_sends_the_genesis_block_and_never_reads_more_than_four_hundred() {
-    let bench = bench(chain(12, 0));
+    let bench = bench(chain(402, 0));
     // Height 0 and height 1 both start at the block after the genesis block.
     for after in [0, 1] {
         let answer = bench

@@ -241,6 +241,8 @@ fn enforced_devnet_can_schedule_one_election_milestone() {
         setting("7:finality.electionCheckRounds=3"),
         setting("7:finality.jailElectionChecks=68"),
         setting("7:finality.inactivityRounds=24"),
+        setting(r#"7:p2p.minimumVersions=[">=0.2.0"]"#),
+        setting("7:protocolVersion=3"),
     ]);
     let lab = by_slot(&settings).unwrap();
     let loaded = Milestones::load(&lab, Hrp::Tice).unwrap();

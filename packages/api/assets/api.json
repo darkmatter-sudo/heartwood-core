@@ -5697,7 +5697,7 @@
         "maxLength": 23,
         "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*)?$",
         "description": "Exact build stamp, including any leading v. Present only when the software version, +hw. and the entire stamp fit in 32 bytes. Informational only.",
-        "example": "v0.1.0-testnet.7"
+        "example": "v0.2.0-testnet.1"
       },
       "ValidatorAttestation": {
         "type": "object",

@@ -19,6 +19,8 @@ pub struct HelloExchange {
     pub send: Vec<u8>,
     /// Judges the bytes of the accepting side's hello.
     pub check: HelloCheck,
+    /// Whether the last accepted hello still meets the local network requirements.
+    pub current: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl std::fmt::Debug for HelloExchange {
@@ -37,12 +39,24 @@ impl HelloExchange {
         local: LocalHello,
         expected: Arc<dyn Fn() -> Option<NodeId> + Send + Sync>,
     ) -> Result<HelloExchange, HelloRefusal> {
+        Self::checked(local, expected, |_| Ok(()))
+    }
+
+    pub(super) fn checked(
+        local: LocalHello,
+        expected: Arc<dyn Fn() -> Option<NodeId> + Send + Sync>,
+        gate: impl Fn(&heartwood_p2p_wire::hello::Hello) -> Result<(), HelloRefusal>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Result<HelloExchange, HelloRefusal> {
         let send = local.to_bytes()?;
         let check = move |bytes: &[u8]| {
             let authenticated = expected().ok_or(HelloRefusal::NodeId)?;
             let remote =
                 heartwood_p2p_wire::hello::decode(bytes).map_err(|_| HelloRefusal::BadHello)?;
             let accepted = check_hello(&local, &remote, authenticated)?;
+            gate(&remote)?;
             if let (true, Some((height, version))) =
                 (accepted.unknown_activation, accepted.remote.next)
             {
@@ -55,6 +69,7 @@ impl HelloExchange {
         Ok(HelloExchange {
             send,
             check: Arc::new(check),
+            current: Arc::new(|| true),
         })
     }
 }

@@ -58,10 +58,10 @@ use std::process::ExitCode;
 /// `4.3.1-heartwood.<crate version>` ([`heartwood_kernel::utils::release`]).
 pub const VERSION: &str = heartwood_cli::supervisor::VERSION;
 
-/// The release this binary was built as (`v0.1.0-testnet.3`), stamped by the release build through
-/// the `HEARTWOOD_RELEASE` variable; `None` for a binary built without it (by hand, or a release up
-/// to `v0.1.0-testnet.2`). It is shown by `version --verbose` and read by `update`, and it never
-/// reaches [`VERSION`], the peer hello or the version gate.
+/// The release tag, for example `v0.2.0-testnet.1`, from the `HEARTWOOD_RELEASE` build stamp.
+/// Unstamped builds, including releases through `v0.1.0-testnet.2`, have `None`. The updater
+/// reads the tag shown by `version --verbose`. The peer hello and the version gate use the
+/// plain [`VERSION`].
 pub const RELEASE: Option<&str> = match option_env!("HEARTWOOD_RELEASE") {
     Some(stamp) if !stamp.is_empty() => Some(stamp),
     _ => None,
@@ -126,9 +126,9 @@ mod version_tests {
 
     #[test]
     fn signed_release_labels_round_trip_at_the_wire_limit_without_truncation() {
-        let base = "0.1.0";
-        let longest = "v0.1.0-abcdefghijklmnop";
-        for tag in ["0.1.0-testnet.7", "v0.1.0-testnet.7", "v0.1.0", longest] {
+        let base = "0.2.0";
+        let longest = "v0.2.0-abcdefghijklmnop";
+        for tag in ["0.2.0-testnet.1", "v0.2.0-testnet.1", "v0.2.0", longest] {
             let (version, release) = announcement(base, Some(tag), MAX_VERSION_LEN);
             assert_eq!(version, format!("{base}+hw.{tag}"));
             assert_eq!(release, Some(tag));
@@ -142,7 +142,7 @@ mod version_tests {
             };
             assert_eq!(entry.announced_version(), (base, release));
         }
-        for tag in [None, Some("v0.1.0-abcdefghijklmnopq")] {
+        for tag in [None, Some("v0.2.0-abcdefghijklmnopq")] {
             assert_eq!(
                 announcement(base, tag, MAX_VERSION_LEN),
                 (base.into(), None)

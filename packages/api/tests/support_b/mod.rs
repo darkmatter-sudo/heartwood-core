@@ -363,7 +363,7 @@ impl Served {
             config: setup.api,
             network: Arc::new(network),
             milestones: Arc::new(net.milestones.clone()),
-            software_version: "0.1.0".into(),
+            software_version: env!("CARGO_PKG_VERSION").into(),
             release: None,
             chain: Arc::new(Chain(handle.clone(), Arc::clone(&next_commit))),
             state: Arc::new(NoState),

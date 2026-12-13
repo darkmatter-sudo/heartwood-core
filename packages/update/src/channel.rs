@@ -2,10 +2,10 @@
 //! supported.
 //!
 //! `channel-<network>.json` is published as an asset of the fixed release named `channel`, next to
-//! `channel-<network>.json.mldsa65.sig`, the release key's signature over its exact bytes. It reads:
+//! `channel-<network>.json.mldsa65.sig`, the release key's signature over its exact bytes. An example follows.
 //!
 //! ```json
-//! {"format": 1, "network": "testnet", "newest": "v0.1.0-testnet.3",
+//! {"format": 1, "network": "testnet", "newest": "v0.2.0-testnet.1",
 //!  "lowest_supported": "v0.1.0-testnet.2",
 //!  "issued": "2026-12-11T18:00:00Z", "expires": "2027-06-09T18:00:00Z"}
 //! ```

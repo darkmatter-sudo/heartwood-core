@@ -336,7 +336,7 @@ where
         config: ApiConfig::new(([127, 0, 0, 1], 0).into()),
         network: Arc::new(network),
         milestones: Arc::new(milestones),
-        software_version: "0.1.0".into(),
+        software_version: env!("CARGO_PKG_VERSION").into(),
         release: None,
         chain: Arc::new(OneBlockChain::new()),
         state,
@@ -798,7 +798,7 @@ fn the_openapi_document_is_pinned() {
     let digest = heartwood_primitives::hash::sha256(text.as_bytes());
     assert_eq!(
         heartwood_primitives::hex::encode(&digest),
-        "78f162345b3f7be859651d3b1c6cdcc489b51b0fd0d81472b813626c7a54adcd"
+        "eaf63953e9a6fdfa4bec9e2b98ccaecf632eb860e0784c87721403ec26908ac2"
     );
 }
 
