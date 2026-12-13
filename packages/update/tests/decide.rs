@@ -69,6 +69,25 @@ fn the_newest_release_of_the_network_is_chosen() {
 }
 
 #[test]
+fn a_new_minor_version_restarts_the_testnet_counter() {
+    let old = "v0.1.0-testnet.7";
+    let new = "v0.2.0-testnet.1";
+    let releases = channel("testnet", new, old, NOW);
+    assert_eq!(
+        decide(&releases, &stamped(old), &Request::default()),
+        Ok(Step::Install {
+            from: Some(tag(old)),
+            to: tag(new),
+            downgrade: false,
+        })
+    );
+    assert!(matches!(
+        decide(&releases, &stamped(new), &to(old, false)),
+        Err(UpdateError::Downgrade { .. })
+    ));
+}
+
+#[test]
 fn the_installed_newest_release_is_up_to_date() {
     assert_eq!(
         decide(

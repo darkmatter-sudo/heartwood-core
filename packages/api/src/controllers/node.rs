@@ -13,7 +13,6 @@ use heartwood_crypto::transactions::registry::OperationKind;
 use heartwood_crypto::utils::fee_floor::{addon_key, fee_units_times, floor_by_name, minimum_fee};
 use heartwood_primitives::SchemeId;
 use heartwood_state::milestone_values::{opened_by_slot, params_at_tip};
-use heartwood_state::round_state::RoundState;
 use serde_json::{Map, Value, json};
 
 use crate::context::ApiContext;
@@ -33,23 +32,12 @@ const ESTIMATES_MAX: usize = 20;
 /// The API version `/network/options` reports.
 const API_VERSION: &str = "2";
 
-/// The protocol version reported when no milestone sets `protocolVersion`.
-const PROTOCOL_VERSION_DEFAULT: u16 = 1;
-
 /// A `metadata` field that a route takes and does not read: any JSON object.
 pub fn check_metadata(fields: &Fields) -> Result<(), ApiError> {
     match fields.get("metadata") {
         None | Some(Value::Object(_)) => Ok(()),
         Some(_) => Err(fields.bad_json("metadata")),
     }
-}
-
-/// The protocol version that applies at the tip (`wire.md`): `tip` is its height and `round` the
-/// round the state is in there.
-pub fn protocol_version(context: &ApiContext, round: &RoundState, tip: u32) -> u16 {
-    params_at_tip(&context.milestones, round, tip)
-        .protocol_version
-        .unwrap_or(PROTOCOL_VERSION_DEFAULT)
 }
 
 /// `/network/list`.

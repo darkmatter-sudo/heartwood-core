@@ -23,6 +23,13 @@ class RebuildTests(unittest.TestCase):
             self.assertEqual(env["CFLAGS"], env["CXXFLAGS"])
             self.assertLess(env["CFLAGS"].index(str(target)), env["CFLAGS"].index(f"{root}="))
 
+    def test_release_recipe_preserves_the_exact_stamp_when_the_counter_restarts(self):
+        paths = (Path("/src"), Path("/cargo"), Path("/target"))
+        self.assertNotIn("HEARTWOOD_RELEASE", build_env({}, *paths))
+        for tag in ("v0.1.0-testnet.7", "v0.2.0-testnet.1"):
+            env = build_env({"HEARTWOOD_RELEASE": tag}, *paths)
+            self.assertEqual(env["HEARTWOOD_RELEASE"], tag)
+
     def test_rejects_a_changed_digest_or_any_build_prefix(self):
         digest = hashlib.sha256(b"stock").hexdigest()
         self.assertEqual(verify(b"stock", [], digest), digest)

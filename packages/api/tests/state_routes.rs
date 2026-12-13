@@ -134,7 +134,7 @@ fn build() -> Scenario {
         VersionEntry {
             validator: *net_validators[0].as_bytes(),
             round: 2,
-            version: "0.1.0".into(),
+            version: "0.2.0".into(),
         },
     );
     let pooled_sender = served.net.others[4].address;
@@ -661,7 +661,7 @@ async fn the_validators_are_listed_by_rank_with_keys_terms_ranking_and_attestati
     // Only the first validator has an attestation.
     assert_eq!(
         list[0]["attestation"],
-        json!({ "round": 2, "software_version": "0.1.0" })
+        json!({ "round": 2, "software_version": "0.2.0" })
     );
     assert!(list[1].get("attestation").is_none());
 }
@@ -686,13 +686,13 @@ async fn a_validator_reports_its_own_release_independently_of_the_serving_node()
         );
     }
     let mut context = Arc::new(served).context(ApiConfig::new(([127, 0, 0, 1], 0).into()));
-    Arc::get_mut(&mut context).unwrap().release = Some("v0.1.0-testnet.6");
+    Arc::get_mut(&mut context).unwrap().release = Some("v0.2.0-testnet.1");
     let app = router(context);
     let (_, status) = call_on(app.clone(), "/network/status", json!({})).await;
-    assert_eq!(status["metadata"]["software_version"], "0.1.0");
-    assert_eq!(status["metadata"]["release"], "v0.1.0-testnet.6");
+    assert_eq!(status["metadata"]["software_version"], "0.2.0");
+    assert_eq!(status["metadata"]["release"], "v0.2.0-testnet.1");
     let (_, options) = call_on(app.clone(), "/network/options", json!({})).await;
-    assert_eq!(options["version"]["node_version"], "0.1.0");
+    assert_eq!(options["version"]["node_version"], "0.2.0");
     let (_, list) = call_on(app.clone(), "/validator/list", json!({})).await;
     let tagged = json!({ "round": 1, "software_version": "0.1.0", "release": "v0.1.0-testnet.7" });
     assert_eq!(list["validators"][0]["attestation"], tagged);

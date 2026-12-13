@@ -62,6 +62,7 @@ fn chain() -> ChainFacts {
         epoch_ms: 1_767_225_600_000,
         block_time_s: 8,
         active_validators: 53,
+        election_upgrade: None,
     }
 }
 
@@ -97,7 +98,7 @@ fn process(state: SupervisedStatus, supervised: bool) -> ProcessFacts {
     let row = StatusRow {
         pid: running.then_some(4321),
         name: "solar-testnet".into(),
-        version: "0.1.0".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
         status: state,
         uptime: None,
         restarts: 0,
@@ -108,7 +109,7 @@ fn process(state: SupervisedStatus, supervised: bool) -> ProcessFacts {
         started_at_ms: None,
         restarts: 0,
         unstable: 0,
-        version: "0.1.0".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
     });
     let state = heartwood_cli::doctor::seams::role_state(state);
     ProcessFacts {

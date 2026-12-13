@@ -77,6 +77,7 @@ pub fn chain() -> ChainFacts {
         epoch_ms: EPOCH_MS,
         block_time_s: 8,
         active_validators: 53,
+        election_upgrade: None,
     }
 }
 
@@ -175,7 +176,7 @@ pub fn process(state: RoleState, started_ms: i64) -> ProcessFacts {
         row: StatusRow {
             pid: Some(4242),
             name: "solar-testnet-forger".into(),
-            version: "0.1.0".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
             status,
             uptime: None,
             restarts: 0,
@@ -187,7 +188,7 @@ pub fn process(state: RoleState, started_ms: i64) -> ProcessFacts {
             started_at_ms: Some(started_ms),
             restarts: 0,
             unstable: 0,
-            version: "0.1.0".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
         }),
     }
 }
@@ -581,7 +582,8 @@ fn with_the_relays_api_off_the_slot_checks_and_the_floor_read_the_store() {
         refused_now,
         refused_from,
     };
-    view.floors.insert(("0.1.0".into(), TIP), Ok(floor));
+    view.floors
+        .insert((env!("CARGO_PKG_VERSION").into(), TIP), Ok(floor));
     let options = DoctorOptions::default();
     let missed = run("slots.missed", &view, &options);
     let floor = run("version.floor", &view, &options);

@@ -29,7 +29,7 @@ async fn genesis_identifier(context: &ApiContext) -> Result<Value, ApiError> {
 /// `/network/status`.
 pub async fn status(context: &ApiContext, fields: &Fields) -> Answer {
     node::check_metadata(fields)?;
-    let (tip, round, finalized) = finality::head_finalized(context)?;
+    let (tip, _, finalized) = finality::head_finalized(context)?;
     if tip.height == 0 {
         return Err(ApiError::unavailable());
     }
@@ -70,7 +70,7 @@ pub async fn status(context: &ApiContext, fields: &Fields) -> Answer {
     }
     let mut metadata = json!({
         "chain_id": context.network.chain_id,
-        "protocol_version": node::protocol_version(context, &round, tip.height),
+        "protocol_version": context.milestones.protocol_at(tip.height),
         "software_version": context.software_version,
         "round": render::round_at(context, tip.height, tip.timestamp)?,
         "seats": seats,

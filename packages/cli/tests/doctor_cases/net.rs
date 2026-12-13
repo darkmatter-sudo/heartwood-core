@@ -53,6 +53,7 @@ pub fn chain(block_time_s: u32) -> ChainFacts {
         epoch_ms: EPOCH_MS,
         block_time_s,
         active_validators: 53,
+        election_upgrade: None,
     }
 }
 

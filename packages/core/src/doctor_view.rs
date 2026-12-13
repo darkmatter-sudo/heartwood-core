@@ -132,6 +132,7 @@ fn chain(crypto: &CryptoFiles) -> ChainFacts {
         epoch_ms: i64::from(crypto.network.epoch_seconds).saturating_mul(1000),
         block_time_s: latest.block_time.map_or(0, u32::from),
         active_validators: latest.active_validators.map_or(0, u32::from),
+        election_upgrade: ChainFacts::election_upgrade(milestones),
     }
 }
 

@@ -109,12 +109,12 @@ heartwood version
 heartwood version --verbose
 ```
 
-The version is the Heartwood release, such as `0.1.0`. The first public test network release
+The version is the plain software version, such as `0.2.0`. The first public test network release
 (`v0.1.0-testnet.1`) reported `4.3.1-heartwood.0.1.0` instead, a fixed label followed by the
 release; `v0.1.0-testnet.2` and later report the plain release. `-V` prints the same as `version`.
 `--verbose` also prints:
 
-- `release:` the release tag the binary was built as, such as `v0.1.0-testnet.3`. The release build
+- `release:` the release tag the binary was built as, such as `v0.2.0-testnet.1`. The release build
   sets it (the `HEARTWOOD_RELEASE` build stamp); a binary built by hand, and every release up to
   `v0.1.0-testnet.2`, prints `none (built without a release stamp)`. The updater reads this stamp.
   A stamp that fits the [attestation rules](spec/wire.md#online-attestation-version-2) also appears
@@ -1788,21 +1788,47 @@ version that the rule in force at each height accepts. The rule is the `p2p.mini
 - **Peer software versions.** The milestone list `p2p.minimumVersions` takes precedence.
   When it is absent, the node uses the `minimumVersions` option of `heartwood-p2p`
   in `app.json`. A peer must match at least one range. An explicitly empty option admits no
-  peer. Omitting the option sets the default floor to the node's own major and minor version
-  (`>=MAJOR.MINOR.0`).
-- **The version format of `v0.1.0-testnet.2`.** A `v0.1.0-testnet.1` node reported
-  `4.3.1-heartwood.0.1.0`; later releases report the plain release, `0.1.0`. On the public test
-  network the milestones name the floor `>=0.1.0`, which both pass (a version with a `-` suffix counts
-  only off `mainnet`), so nodes of the two releases keep talking to each other while operators
-  upgrade. On a devnet with no milestone floor or configured minimum, each node uses its own
-  floor. For example, a `v0.1.0-testnet.1` node asks for `>=4.3.0` and refuses `0.1.0`, so move every relay of such
-  a network to the new release at once.
+  peer. The usual default is `>=MAJOR.MINOR.0`. The 0.2 series keeps `>=0.1.0`
+  as its default for a rolling upgrade on a devnet without an initial floor.
+- **Release order.** Compare the three software version numbers first. The testnet counter
+  restarts at 1 for each new version. For example, `v0.2.0-testnet.1` follows
+  `v0.1.0-testnet.7`. Use `heartwood version --verbose` to read the stamp. The hello and
+  `software_version` use `0.2.0`. A prerelease like `0.2.0-testnet.1` in the hello would
+  fall below `>=0.2.0`.
 - Peers announce the next protocol version they will pass in their hello; a node that sees an
   activation it does not know only warns its operator and never halts or forges because of it
   ([wire.md](spec/wire.md)).
 
-From `v0.1.0-testnet.3` on, `heartwood update` makes these steps for you and checks the release's
-signatures first ("Upgrading with `heartwood update`", below). The steps by hand stay for the first
+**Election upgrade.** H is the announced entry height. A build with no scheduled entry
+has no deadline and cannot confirm readiness for a future activation. Once the height
+is announced, **upgrade every relay, sentry, forger and indexer before H**. Use the
+release that contains that exact schedule. If you keep directory copies of the embedded
+network files, replace them with the matching release copies. Keep signing records intact.
+Upgrade one validator at a time and check sync and finality between upgrades.
+
+1. Run `heartwood version --verbose` and
+   `heartwood doctor --network testnet --check version.floor --check version.installed`
+   using the scheduled binary on each host. Check the running processes, including every
+   forger. Add `--json` and verify `election_height` and `minimum` against the announcement.
+   See [the doctor guide](doctor.md#check-the-election-upgrade) for incomplete results.
+2. Before H, testnet protocol 2 and `>=0.1.0` allow both versions to sync. The forger must
+   be ready when its relay is at H−1 and it asks for the round for H. At a local tip of H,
+   check `/network/status` for protocol 3 and software version 0.2.0 or later. The election
+   rules start at the first produced round opener at or above H.
+3. On an older relay, a warning that a peer `announces an activation` unknown to this node
+   is a signal to check the announcement immediately. At the transition, look for
+   `incompatible_protocol` in the node log (`heartwood log relay --network testnet --node --no-follow`).
+   The old relay logs a refused incoming hello at debug level. It may show only the earlier
+   warning on an outgoing connection. An old forger can report `The relay refused the round`.
+   Stop the forger, upgrade the relay and let it sync before restarting the upgraded forger.
+   Do not try to lower the floor or continue signing on an isolated fork.
+4. If the old node already stored a block at or beyond H, a changed milestone can stop
+   startup. Preserve the store, finality anchor and signing records. Follow the recovery
+   guidance in section 20 before resuming. Never restore an older signing record.
+
+From `v0.1.0-testnet.3` on, `heartwood update` can verify the release signatures, replace the
+binary and restart selected roles ("Upgrading with `heartwood update`", below). Check the
+schedule and each running process separately. The steps by hand stay for the first
 install of a release that has `update` (an earlier binary cannot update itself), for a binary built
 from source, and for a machine that does not use `update`. To upgrade by hand:
 
@@ -1875,7 +1901,7 @@ You run it, and `--yes --restart` makes it run without questions. The release th
 heartwood update --check                   is a newer release published? changes nothing
 heartwood update                           the newest release, with a question for each running role
 heartwood update --yes --restart           the newest release, every running role restarted, no question
-heartwood update --to v0.1.0-testnet.4     that release instead of the newest
+heartwood update --to v0.2.0-testnet.1     that release once published
 heartwood update --rollback                put the previous binary back
 heartwood update --reinstall               download, check and install the installed release again
 ```

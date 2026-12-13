@@ -198,8 +198,7 @@ pub enum LineKind {
     ApiNotStarted,
     /// A start error the relay or forger logged at error level before it exited.
     StartError(StartError),
-    /// "From height H the minimum versions are ..., which this node's version ... does not
-    /// satisfy".
+    /// A scheduled version floor will refuse this node's release.
     FloorLaterRefuses {
         /// The milestone's height.
         height: u32,

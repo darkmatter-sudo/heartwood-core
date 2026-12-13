@@ -153,3 +153,55 @@ fn doctor_reads_per_validator_records_and_reports_a_named_missing_record() {
     fs::write(&file, "{}").unwrap();
     assert_eq!(check(Vec::new()), ["unparsed"]);
 }
+
+#[test]
+fn doctor_reads_the_election_floor_by_entry_height_even_inside_a_round() {
+    use heartwood_crypto::managers::config::election_milestone;
+    use serde_json::json;
+
+    let node = Node::new("election-floor-check", "");
+    let mut relay = node.instance(Role::Relay);
+    relay.network = "devnet".into();
+    let view = node.view();
+    node.write(
+        "crypto/network.json",
+        &json!({
+            "name": "devnet", "chainId": 1, "hrp": "tice",
+            "ports": {"api": 6003, "p2p": 6002, "indexer": 6004},
+            "epoch": "2026-01-01T00:00:00Z", "genesisHash": "06".repeat(32),
+        })
+        .to_string(),
+    );
+    node.write("crypto/genesisBlock.json", "{}");
+    node.write("crypto/exceptions.json", "{}");
+    let first = json!({
+        "height": 1, "activeValidators": 53, "blockTime": 8,
+        "finality.roundsBySlot": true, "finality.fieldsFrom": true, "finality.rulesFrom": true,
+        "protocolVersion": 2, "p2p.minimumVersions": [">=0.1.0"]
+    });
+    node.write(
+        "crypto/milestones.json",
+        &json!({"milestones":[first]}).to_string(),
+    );
+    let upgrade = || view.relay(&relay).unwrap().chain.election_upgrade;
+    assert_eq!(upgrade(), None);
+    let at = 80;
+    node.write(
+        "crypto/milestones.json",
+        &json!({"milestones":[first, election_milestone(at)]}).to_string(),
+    );
+    assert_eq!(upgrade(), Some((at, "0.2.0".into())));
+    let floor = |version, height| view.floor(&relay, version, height).unwrap();
+    assert_eq!(view.build().version, "0.2.0");
+    for old in ["0.1.0", "0.2.0-testnet.1"] {
+        let before = floor(old, at - 1);
+        assert!(!before.refused_now);
+        assert_eq!(before.refused_from, vec![at]);
+        assert!(floor(old, at).refused_now);
+    }
+    for height in [at - 1, at, at + 1] {
+        let new = floor(view.build().version, height);
+        assert!(!new.refused_now);
+        assert!(new.refused_from.is_empty());
+    }
+}

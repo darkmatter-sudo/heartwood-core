@@ -59,6 +59,9 @@ pub async fn get_blocks(
     let Some(from) = from.filter(|&from| from <= last_height) else {
         return Ok(get_blocks_encode_response(&[]));
     };
+    // The store can already contain the next commit. Never serve a block
+    // above the observed tip under the previous protocol's request gate.
+    let limit = limit.min(last_height.saturating_sub(from).saturating_add(1));
     let blocks = (parts.node.blocks_for_download(from, limit, false)).map_err(internal)?;
     // The reply ends at its count or its byte limit, whichever comes first; the limit follows the
     // largest block any milestone allows, so a whole block always has a reply of its own.

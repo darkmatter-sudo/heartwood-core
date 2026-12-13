@@ -808,6 +808,18 @@ mod tests {
     }
 
     #[test]
+    fn check_reports_an_update_when_the_testnet_counter_restarts() {
+        let newest = ReleaseTag::parse("v0.2.0-testnet.1").unwrap();
+        assert_eq!(
+            check_line("v0.1.0-testnet.7", &newest),
+            (
+                true,
+                "update available: v0.1.0-testnet.7 -> v0.2.0-testnet.1".to_owned()
+            )
+        );
+    }
+
+    #[test]
     fn supervisor_preflight_keeps_or_overrides_the_recorded_path_by_role() {
         use heartwood_cli::instance::{InstanceFlags, resolve};
 

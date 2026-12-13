@@ -1,5 +1,5 @@
 //! The `key: value` lines that a binary's `version --verbose` prints and that `BUILD-INFO.txt`
-//! holds (`release: v0.1.0-testnet.3`, `features: none`, `store_schema: 3`).
+//! holds (`release: v0.2.0-testnet.1`, `features: none`, `store_schema: 4`).
 //!
 //! The staged binary itself is asked what it is: it must name the release being installed and have
 //! no test feature, and it tells the store schema it expects. Lines without `: ` (the version line)

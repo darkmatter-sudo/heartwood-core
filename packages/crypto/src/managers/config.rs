@@ -95,10 +95,12 @@ const JAIL_CHECKS: u32 = 68;
 /// Complete assigned rounds without production required for temporary resignation.
 pub const INACTIVITY_ROUNDS: u32 = 24;
 
-/// The coordinated election entry. Its height is the earliest possible opening block.
+/// The network step is at this height. Election rules wait for the first opener from it.
 pub fn election_milestone(height: u32) -> Value {
     serde_json::json!({
         "height": height,
+        "p2p.minimumVersions": [">=0.2.0"],
+        "protocolVersion": 3,
         "finality.electionCheckRounds": ELECTION_ROUNDS,
         "finality.jailElectionChecks": JAIL_CHECKS,
         "finality.inactivityRounds": INACTIVITY_ROUNDS,
@@ -1484,6 +1486,39 @@ impl Milestones {
             .merged
             .partition_point(|params| params.effective_height <= height);
         &self.merged[started.saturating_sub(1)]
+    }
+
+    /// The protocol of the hello and network status, by entry height even inside a round.
+    pub fn protocol_at(&self, tip: u32) -> u16 {
+        let reached = self.merged.partition_point(|p| p.height <= tip);
+        self.merged
+            .get(reached.saturating_sub(1))
+            .and_then(|p| p.protocol_version)
+            .unwrap_or(1)
+    }
+
+    /// The most recent upgrade setting both network keys after genesis.
+    /// The initial entry sets the baseline for request headers.
+    pub fn protocol_upgrade(&self, tip: u32) -> Option<&Params> {
+        let reached = self.entries.partition_point(|e| e.height <= tip);
+        self.entries
+            .iter()
+            .zip(&self.merged)
+            .take(reached)
+            .skip(1)
+            .rev()
+            .find(|(entry, _)| {
+                entry.values.protocol_version.is_some() && entry.values.minimum_versions.is_some()
+            })
+            .map(|(_, params)| params)
+    }
+
+    /// A floor set alongside a protocol step moves with that step. A standalone floor
+    /// keeps the round timing of `active`. Use this result only for the software gate.
+    pub fn floor_at<'a>(&'a self, tip: u32, active: &'a Params) -> &'a Params {
+        self.protocol_upgrade(tip)
+            .filter(|p| p.height > active.height)
+            .unwrap_or(active)
     }
 
     /// The first key a node needs at height 1 that no entry sets there, as `missing_key`.

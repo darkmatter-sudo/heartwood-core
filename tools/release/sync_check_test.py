@@ -61,7 +61,7 @@ class Node:
                 return 400, {"code": 1001, "message": "network_mismatch", "retriable": False}
             if path == "/api/network/status":
                 self.tip += self.rate
-                meta = {"chain_id": self.chain_id, "protocol_version": 1, "software_version": "0.1.0",
+                meta = {"chain_id": self.chain_id, "protocol_version": 1, "software_version": "0.2.0",
                         "round": 1, "seats": 53}
                 if self.finalized is not None:
                     meta["finalized_height"] = self.finalized

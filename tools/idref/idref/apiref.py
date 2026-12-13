@@ -130,7 +130,7 @@ def error_body(error: Refused) -> Tuple[int, dict]:
 class Harness:
     """The values of the relay that are not the chain's: software version, peers, attestations."""
 
-    software_version: str = "0.1.0"
+    software_version: str = "0.2.0"
     attestations: Dict[bytes, Tuple[int, str]] = field(default_factory=dict)  # validator account -> (round, version)
 
     def to_json(self) -> dict:

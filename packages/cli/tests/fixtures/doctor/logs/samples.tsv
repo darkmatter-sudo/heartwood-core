@@ -39,6 +39,7 @@ relay	error	StartErrorApiHttps	the API does not serve HTTPS (CORE_API_SSL is set
 relay	error	StartErrorSeedbedNotSupported	milestones.json sets seedbed.htlc to true at height 500: not supported by this build
 relay	error	StartErrorVersionFloor	this node's version 4.3.1 is below the minimum versions >=4.4.0 in force at height 100
 relay	error	ApiNotStarted	the address is not available: the API is not started
+relay	warning	FloorLaterRefuses	Upgrade before height 5,000. This node runs 0.1.0 and the network will require >=0.2.0
 relay	warning	FloorLaterRefuses	From height 5,000 the minimum versions are >=4.4.0, which this node's version 4.3.1 does not satisfy
 forger	info	ForgerStarted	Heartwood Core 4.3.1-heartwood.0.1.0: a forger of solar on testnet
 forger	info	ForgerManagerStarted	Forger Manager started
@@ -77,4 +78,5 @@ forger	error	StartErrorKeyFileInvalid	validators.json is not valid: unexpected e
 forger	error	StartErrorKeyFileInvalid	validators.json cannot be read: permission denied
 forger	error	StartErrorSeedbedNotSupported	milestones.json sets seedbed.assets to true at height 300: not supported by this build
 forger	error	StartErrorVersionFloor	this node's version 4.3.1 is below the minimum versions >=4.4.0 in force at height 100
+forger	warning	FloorLaterRefuses	Upgrade before height 5,000. This node runs 0.1.0 and the network will require >=0.2.0
 forger	warning	FloorLaterRefuses	From height 5,000 the minimum versions are >=4.4.0, which this node's version 4.3.1 does not satisfy

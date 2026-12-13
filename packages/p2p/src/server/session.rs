@@ -203,6 +203,7 @@ async fn await_close(
 pub struct ServerSession {
     parts: SessionParts,
     helloed: bool,
+    peer: Option<heartwood_p2p_wire::hello::Hello>,
     /// When the socket is dropped if it has made no request by then: set by the accepted hello.
     request_by: Option<Instant>,
     /// The socket has made a request.
@@ -221,6 +222,7 @@ impl ServerSession {
         ServerSession {
             parts,
             helloed: false,
+            peer: None,
             request_by: None,
             requested: false,
             pinged: true,
@@ -276,6 +278,9 @@ impl ServerSession {
                     break Stop::Terminate(None);
                 }
                 Some((id, answer)) = answered.recv() => {
+                    if let Some(stop) = self.stale_peer() {
+                        break stop;
+                    }
                     self.in_flight = self.in_flight.saturating_sub(1);
                     match reply(answer) {
                         Reply::Payload(payload) => self.send(&writer, &Message::response(id, payload)),
@@ -364,6 +369,23 @@ impl ServerSession {
         }
     }
 
+    /// Recheck the authenticated peer before dispatch and after an asynchronous
+    /// handler. A download already in progress must not straddle an upgrade.
+    fn stale_peer(&self) -> Option<Stop> {
+        // The forger link has its own next-block refusal with restart instructions.
+        if let (Some(gate), Some(peer)) = (&self.parts.hello, &self.peer)
+            && (gate.kind == crate::handshake::LinkKind::Peer || peer.validator.is_none())
+            && !crate::handshake::current(&*gate.node.chain(), peer)
+        {
+            heartwood_kernel::warning!(
+                "Peer {} needs a protocol upgrade (incompatible_protocol). Closing the old session",
+                gate.ip
+            );
+            return Some(Stop::Close(1005));
+        }
+        None
+    }
+
     /// A nes message (`_onMessage` and `_lifecycle`).
     fn message(
         &mut self,
@@ -383,6 +405,9 @@ impl ServerSession {
         }
         if self.parts.hello.is_some() && !self.helloed && message.kind != Kind::Hello {
             return self.bad_frame("the first frame is not the hello");
+        }
+        if let Some(stop) = self.stale_peer() {
+            return Some(stop);
         }
         self.pinged = true;
         let now = Instant::now();
@@ -440,7 +465,10 @@ impl ServerSession {
         self.helloed = true;
         let own_hello = match &self.parts.hello {
             Some(gate) => match gate.answer(&message.payload) {
-                Ok(own) => own,
+                Ok((own, peer)) => {
+                    self.peer = Some(peer);
+                    own
+                }
                 Err(code) => return self.refuse(message.id, code, writer),
             },
             None => {

@@ -242,19 +242,16 @@ pub fn p2p(entry: &Value, env: &Env) -> Result<P2pOptions, OptionsError> {
 }
 
 /// The version floor a node of `version` puts on its peers when neither the milestones nor the
-/// operator name one: `>=MAJOR.MINOR.0` of its own version, so that a node never refuses a peer of
-/// the version it runs. The p2p options' own default floor is the earlier node's (`^3.2`), which a
-/// node of this release would refuse itself under. A node reports its plain crate version, so the
-/// floor is `>=0.1.0` for 0.1.0; a node of `v0.1.0-testnet.1` reported `4.3.1-heartwood.0.1.0`
-/// and floored at `>=4.3.0`, which refuses 0.1.0, so a network without a milestone floor moves
-/// all its nodes to the plain version together. Off mainnet a prerelease satisfies a range, so
-/// `>=0.1.0` admits `4.3.1-heartwood.0.1.0`.
+/// operator name one. The 0.2 series keeps compatibility with 0.1.0 during the
+/// rolling upgrade on development chains without an initial floor. The coordinated
+/// milestone takes precedence as soon as the node reaches its height.
 pub fn own_version_floor(version: &str) -> Option<String> {
     let mut numbers = version
         .split(|c: char| !c.is_ascii_digit())
         .filter(|n| !n.is_empty());
     let major: u16 = numbers.next()?.parse().ok()?;
     let minor: u16 = numbers.next()?.parse().ok()?;
+    let minor = if (major, minor) == (0, 2) { 1 } else { minor };
     Some(format!(">={major}.{minor}.0"))
 }
 
@@ -675,7 +672,9 @@ mod tests {
     }
 
     #[test]
-    fn a_node_floors_its_peers_at_its_own_minor_version() {
+    fn the_default_floor_allows_a_rolling_upgrade_to_the_election_release() {
+        assert_eq!(own_version_floor("0.2.0").as_deref(), Some(">=0.1.0"));
+        assert_eq!(own_version_floor("0.2.1").as_deref(), Some(">=0.1.0"));
         assert_eq!(own_version_floor("0.1.0").as_deref(), Some(">=0.1.0"));
         // A node of v0.1.0-testnet.1 reported 4.3.1-heartwood.0.1.0 and floored at >=4.3.0.
         assert_eq!(
@@ -695,7 +694,7 @@ mod tests {
         let floor: Vec<String> = own_version_floor(crate::VERSION).into_iter().collect();
         assert_eq!(crate::VERSION, env!("CARGO_PKG_VERSION"));
         let earlier = format!("4.3.1-heartwood.{}", env!("CARGO_PKG_VERSION"));
-        for version in [crate::VERSION, earlier.as_str()] {
+        for version in ["0.1.0", crate::VERSION, earlier.as_str()] {
             let valid = is_valid_version(Some(version), milestones.at(1), &floor, "devnet");
             assert!(valid, "{version} under {floor:?}");
         }

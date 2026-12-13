@@ -8,7 +8,7 @@ use crate::doctor::checks::process::{
 };
 use crate::doctor::registry::CheckInput;
 use crate::doctor::report::Basis::{Chain, Config, Process};
-use crate::doctor::report::Status::{Fail, Pass, Warn};
+use crate::doctor::report::Status::{self, Fail, Pass, Warn};
 use crate::doctor::report::{Fact, Finding, Id, IdKind, Untrusted, UntrustedSource};
 use crate::doctor::seams::Subject::{Host, Relay};
 use crate::doctor::seams::{RoleState, subject_of};
@@ -32,39 +32,65 @@ fn core_version(view: &dyn View) -> Option<String> {
         .filter(|text| version(text).is_some())
 }
 
-/// The version the relay runs: the API's, else the supervisor's record, else this build's.
-fn relay_version(view: &dyn View) -> String {
+/// The running relay's version, preferring the API over the local process record.
+fn relay_version(view: &dyn View) -> Option<String> {
     let process = view.process(Role::Relay).ok();
     let recorded = process
         .and_then(|p| p.supervisor.as_ref())
         .map(|s| s.version.clone())
         .filter(|text| version(text).is_some());
-    core_version(view)
-        .or(recorded)
-        .unwrap_or_else(|| view.build().version.into())
+    core_version(view).or(recorded).or_else(|| {
+        let row = &process?.row;
+        version(&row.version).map(|_| row.version.clone())
+    })
 }
 
 /// `version.floor`: the tip's height from the API, else from the store (the relay's API may be off).
 pub fn floor(input: &CheckInput<'_>) -> Vec<Finding> {
     relay(input, |view| {
         let text = relay_version(view);
-        let height = match view.api_status() {
-            Ok(status) => status.now,
-            Err(_) => (view.api_last_block().map(|block| block.height))
-                .or_else(|_| super::slots::store_tip(view, input.options))?,
-        };
-        let verdict = view.floor(&text, height)?;
-        let mut facts: Facts = vec![("height", int(height))];
+        let height = view
+            .api_status()
+            .map(|status| status.now)
+            .or_else(|_| view.api_last_block().map(|block| block.height))
+            .or_else(|_| super::slots::store_tip(view, input.options));
+        let chain = view.relay_config().ok().map(|c| &c.chain);
+        let mut facts = Facts::new();
+        let election = chain.and_then(|c| c.election_upgrade.as_ref());
+        if let Some((at, minimum)) = election {
+            let minimum = version(minimum).ok_or(Unknown::new(Source::Config, Reason::Unparsed))?;
+            facts.extend([
+                ("election_height", int(*at)),
+                ("minimum", Fact::Id(minimum)),
+            ]);
+            if height.is_err() || text.is_none() {
+                return Ok((Config, (Status::Unknown, "election-unverified"), facts));
+            }
+        }
+        let height = height?;
+        let text = text.unwrap_or_else(|| view.build().version.into());
+        // The first testnet build reported an earlier label but cannot pass the protocol step.
+        let checked = election.map_or(text.as_str(), |_| release_of(&text));
+        let verdict = view.floor(checked, height)?;
+        facts.push(("height", int(height)));
         facts.extend(version(&text).map(|v| ("version", Fact::Id(v))));
         if verdict.refused_now {
-            return Ok((Config, (Fail, "refused"), facts));
+            let reached = election.is_some_and(|(at, _)| height >= *at);
+            let key = if reached {
+                "election-refused"
+            } else {
+                "refused"
+            };
+            return Ok((Config, (Fail, key), facts));
         }
         let Some(from) = verdict.refused_from.iter().min() else {
-            return Ok((Config, (Pass, "ok"), facts));
+            let ready = election.is_some_and(|(at, _)| height < *at);
+            let key = if ready { "election-ready" } else { "ok" };
+            return Ok((Config, (Pass, key), facts));
         };
         facts.push(("from", int(*from)));
         let seconds = view.api_configuration().ok().and_then(|c| c.block_time_s);
-        let configured = view.relay_config().ok().map(|c| c.chain.block_time_s);
+        let configured = chain.map(|c| c.block_time_s);
         let Some(seconds) = seconds.or(configured) else {
             return Ok((Config, (Warn, "later-height"), facts));
         };
@@ -73,7 +99,9 @@ pub fn floor(input: &CheckInput<'_>) -> Vec<Finding> {
             ("days", int(secs / 86_400)),
             ("hours", int(secs % 86_400 / 3_600)),
         ]);
-        Ok((Config, (Warn, "later"), facts))
+        let due = election.is_some_and(|(at, _)| at == from);
+        let key = if due { "election-due" } else { "later" };
+        Ok((Config, (Warn, key), facts))
     })
 }
 
@@ -128,13 +156,19 @@ pub fn build(input: &CheckInput<'_>) -> Vec<Finding> {
     vec![fin(input, Host, (Config, verdict, facts))]
 }
 
-/// The digit runs of the release a version names, for comparing releases by number: a peer of
-/// `v0.1.0-testnet.1`, which reports `4.3.1-heartwood.0.1.0`, counts as `0.1.0`.
-fn digits(text: &str) -> Vec<u64> {
-    let runs = release_of(text).split(|c: char| !c.is_ascii_digit());
-    runs.filter(|run| !run.is_empty())
-        .map(|run| run.parse().unwrap_or(0))
-        .collect()
+/// Compare a peer to this plain build by its release numbers. A prerelease of the same
+/// version sorts earlier, regardless of its testnet counter.
+fn release_rank(text: &str) -> (Vec<u32>, bool) {
+    let release = release_of(text);
+    let (core, plain) = release
+        .split_once('-')
+        .map_or((release, true), |(v, _)| (v, false));
+    (
+        core.split('.')
+            .map(|part| part.parse().unwrap_or(0))
+            .collect(),
+        plain,
+    )
 }
 
 /// `version.peers`.
@@ -145,13 +179,13 @@ pub fn peers(input: &CheckInput<'_>) -> Vec<Finding> {
         if peers.is_empty() {
             return Err(Unknown::new(Source::Api, Reason::Missing));
         }
-        let (ours, mut newer, mut odd) = (digits(view.build().version), 0, Vec::new());
+        let (ours, mut newer, mut odd) = (release_rank(view.build().version), 0, Vec::new());
         for text in peers
             .iter()
             .map(|peer| peer.version.as_deref().unwrap_or_default())
         {
             match version(text) {
-                Some(_) if digits(text) > ours => newer += 1,
+                Some(_) if release_rank(text) > ours => newer += 1,
                 Some(_) => {}
                 None => odd.push(text),
             }

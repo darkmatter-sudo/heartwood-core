@@ -75,7 +75,7 @@ pub fn check_floor(
     for floor in floor::check(milestones, VERSION, network, height, opened, &gate)? {
         let (height, ranges) = (floor.height, floor.ranges.join(", "));
         heartwood_kernel::warning!(
-            "From height {height} the minimum versions are {ranges}, which this node's version {VERSION} does not satisfy"
+            "Upgrade before height {height}. This node runs {VERSION} and the network will require {ranges}"
         );
     }
     Ok(())

@@ -18,21 +18,12 @@ use super::request::Fields;
 use super::{Answer, Context, network_identifier, render, text};
 use crate::writer::{IndexState, status_of};
 
-/// The protocol version reported when no milestone sets `protocolVersion`.
-const PROTOCOL_VERSION_DEFAULT: u16 = 1;
-
 /// A `metadata` field that a route takes and does not read: any JSON object.
 pub(super) fn check_metadata(fields: &Fields) -> Result<(), ApiError> {
     match fields.get("metadata") {
         None | Some(Value::Object(_)) => Ok(()),
         Some(_) => Err(fields.bad_json("metadata")),
     }
-}
-
-/// The protocol version that applies at the indexed tip (`wire.md`), whose milestone values are
-/// `params`.
-fn protocol_version(params: &Params) -> u16 {
-    params.protocol_version.unwrap_or(PROTOCOL_VERSION_DEFAULT)
 }
 
 /// `/network/list` (section 4.1): the one network this indexer serves. The request does not name
@@ -86,11 +77,7 @@ pub fn status(context: &Context, fields: &Fields) -> Answer {
         metadata.insert("chain_id".into(), json!(context.network.chain_id));
         metadata.insert(
             "protocol_version".into(),
-            json!(protocol_version(render::params_of_indexed(
-                context,
-                snapshot.connection,
-                tip.height
-            )?)),
+            json!(context.milestones.protocol_at(tip.height)),
         );
         metadata.insert(
             "software_version".into(),

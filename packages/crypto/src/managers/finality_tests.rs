@@ -698,8 +698,9 @@ fn a_file_without_the_new_keys_is_byte_identical() {
 #[test]
 fn election_milestone_takes_all_three_settings_together_and_preserves_others() {
     let first = enforcing(json!({"finality.stallAlertRounds": 3, "finality.withheldRounds": 100}));
-    let mut election = election_milestone(7);
-    election["protocolVersion"] = json!(2);
+    let election = election_milestone(7);
+    assert_eq!(election["protocolVersion"], 3);
+    assert_eq!(election["p2p.minimumVersions"], json!([">=0.2.0"]));
     let chain = loaded(&json!([first, election, {"height": 9, "feeBasisPoints": 8000}]));
     let old = chain.finality_parameters();
     assert_eq!(

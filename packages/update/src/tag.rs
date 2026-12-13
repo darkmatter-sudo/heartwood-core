@@ -7,7 +7,8 @@
 //!
 //! Each network takes one track of tags: the public test network `vX.Y.Z-testnet.N`, the main
 //! network plain `vX.Y.Z`. No other tag (a devnet's, a release candidate's) is ever installed by
-//! `update`.
+//! `update`. The testnet counter starts at 1 for each new X.Y.Z. Compare X.Y.Z first, so
+//! `v0.2.0-testnet.1` follows `v0.1.0-testnet.7`.
 
 use std::cmp::Ordering;
 use std::fmt;

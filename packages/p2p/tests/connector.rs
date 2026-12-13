@@ -232,6 +232,71 @@ async fn the_connector_of_a_node_wire_wants_a_hello_for_every_dial() {
     assert_eq!(a.connections(), 0);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_session_opens_again_when_its_checked_hello_is_no_longer_current() {
+    use heartwood_p2p::handshake::HelloExchange;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    let a = peer(1, 3).await;
+    let protocol = Arc::new(AtomicU32::new(2));
+    let view = Arc::clone(&protocol);
+    let connector = Connector::over(
+        MockPeer::dial(&[&a]),
+        Arc::new(move |_| {
+            let view = Arc::clone(&view);
+            let at_dial = view.load(Ordering::SeqCst);
+            Some(HelloExchange {
+                send: vec![1],
+                check: Arc::new(|_| Ok(())),
+                current: Arc::new(move || view.load(Ordering::SeqCst) == at_dial),
+            })
+        }),
+    );
+    assert_eq!(answer(emit(&connector, a.address())).await, Ok(vec![1]));
+    assert_eq!(answer(emit(&connector, a.address())).await, Ok(vec![2]));
+    assert_eq!(a.connections(), 1);
+    protocol.store(3, Ordering::SeqCst);
+    assert_eq!(answer(emit(&connector, a.address())).await, Ok(vec![3]));
+    assert_eq!(a.connections(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_during_an_authenticated_dial_cannot_outrun_the_hello() {
+    use heartwood_p2p::handshake::HelloExchange;
+    use std::sync::Arc;
+
+    let (gate, wait) = tokio::sync::watch::channel(false);
+    let a = MockPeer::answering_with_held_hello(
+        SocketAddr::new(ip(1), 0),
+        Arc::new(|_, _| Reply::Payload(vec![1])),
+        vec![],
+        wait,
+    )
+    .await
+    .unwrap();
+    let connector = Connector::over(
+        MockPeer::dial(&[&a]),
+        Arc::new(|_| {
+            Some(HelloExchange {
+                send: vec![1],
+                check: Arc::new(|_| Ok(())),
+                current: Arc::new(|| true),
+            })
+        }),
+    );
+    let first = emit(&connector, a.address());
+    sleep(ms(50)).await;
+    assert_eq!(a.connections(), 1);
+    assert_eq!(
+        answer(emit(&connector, a.address())).await,
+        Err(SessionError::Disconnect)
+    );
+    gate.send(true).unwrap();
+    assert_eq!(answer(first).await, Ok(vec![1]));
+    assert_eq!(a.requests().len(), 1);
+}
+
 const SMALL: usize = 1024 * 1024;
 const LARGE: usize = 20 * 1024 * 1024;
 
