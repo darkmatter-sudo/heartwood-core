@@ -66,6 +66,8 @@ pub struct Reader {
     limit: usize,
     /// How long one read may run.
     budget: Duration,
+    /// Registered names as of one block, shared across pages.
+    pub(crate) names: Mutex<Option<(Tip, crate::routes::names::Registry)>>,
     /// The totals counted at the newest tip seen.
     counts: Mutex<Counts>,
     /// The answers of routes that measure, by the block they were read at and the request.
@@ -123,6 +125,7 @@ impl Reader {
             freed: Condvar::new(),
             limit: limit.clamp(1, MAX_CONNECTIONS),
             budget: READ_BUDGET,
+            names: Mutex::default(),
             counts: Mutex::new(Counts::default()),
             answers: Mutex::new(HashMap::new()),
         };

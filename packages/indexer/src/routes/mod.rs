@@ -36,6 +36,7 @@ pub mod facts;
 pub mod fees;
 pub mod finality;
 pub mod history;
+pub(crate) mod names;
 pub mod network;
 pub mod options;
 pub mod render;
@@ -130,6 +131,9 @@ pub struct RouteSpec {
 }
 
 const ID: &str = "network_identifier";
+const BLOCK: &str = "block_identifier";
+const VALIDATOR: &str = "validator_identifier";
+const ACCOUNT: &str = "account_identifier";
 
 macro_rules! post {
     ($path:expr, [$($allowed:expr),*], [$($required:expr),*], $controller:expr) => {
@@ -140,6 +144,13 @@ macro_rules! post {
             controller: $controller,
             network: true,
         }
+    };
+}
+
+// Paged routes use the same two optional fields and the same limits (Fields::paging).
+macro_rules! paged {
+    ($path:expr, [$($allowed:expr),*], $required:tt, $controller:expr) => {
+        post!($path, [$($allowed,)* "offset", "limit"], $required, $controller)
     };
 }
 
@@ -157,43 +168,38 @@ pub const ROUTES: &[RouteSpec] = &[
     post!("/network/options", ["metadata"], [], options::options),
     post!("/network/configuration", [], [], network::configuration),
     post!("/network/fees", ["estimates"], [], fees::fees),
-    post!(
-        "/block",
-        ["block_identifier", "include_raw"],
-        ["block_identifier"],
-        blocks::block
-    ),
+    post!("/block", [BLOCK, "include_raw"], [BLOCK], blocks::block),
     post!(
         "/block/transaction",
-        ["block_identifier", "transaction_identifier", "include_raw"],
-        ["block_identifier", "transaction_identifier"],
+        [BLOCK, "transaction_identifier", "include_raw"],
+        [BLOCK, "transaction_identifier"],
         blocks::transaction
     ),
     post!(
         "/account/balance",
-        ["account_identifier", "block_identifier", "currencies"],
-        ["account_identifier"],
+        [ACCOUNT, BLOCK, "currencies"],
+        [ACCOUNT],
         balances::balance
     ),
     post!(
         "/account/all-balances",
-        ["account_identifier", "block_identifier", "currencies"],
-        ["account_identifier"],
+        [ACCOUNT, BLOCK, "currencies"],
+        [ACCOUNT],
         balances::all_balances
     ),
-    post!(
+    paged!(
         "/asset/transactions",
-        ["asset_id", "min_block", "max_block", "offset", "limit"],
+        ["asset_id", "min_block", "max_block"],
         ["asset_id"],
         history::asset_transactions
     ),
-    post!(
+    paged!(
         "/asset/holders",
-        ["asset_id", "block_identifier", "offset", "limit"],
+        ["asset_id", BLOCK],
         ["asset_id"],
         history::asset_holders
     ),
-    post!(
+    paged!(
         "/lock/list",
         [
             "asset_id",
@@ -202,37 +208,25 @@ pub const ROUTES: &[RouteSpec] = &[
             "kind",
             "state",
             "min_block",
-            "max_block",
-            "offset",
-            "limit"
+            "max_block"
         ],
         [],
         history::lock_list
     ),
-    post!(
+    paged!(
         "/swap/list",
-        [
-            "offer_id",
-            "maker",
-            "taker",
-            "min_block",
-            "max_block",
-            "offset",
-            "limit"
-        ],
+        ["offer_id", "maker", "taker", "min_block", "max_block"],
         [],
         history::swap_list
     ),
-    post!(
+    paged!(
         "/search/transactions",
         [
             "operator",
             "max_block",
             "min_block",
-            "offset",
-            "limit",
             "transaction_identifier",
-            "account_identifier",
+            ACCOUNT,
             "address",
             "currency",
             "status",
@@ -245,158 +239,97 @@ pub const ROUTES: &[RouteSpec] = &[
         [],
         search::transactions
     ),
-    post!(
-        "/events/blocks",
-        ["offset", "limit"],
-        [],
-        status::block_events
-    ),
-    post!(
+    paged!("/events/blocks", [], [], status::block_events),
+    paged!(
         "/search/blocks",
         [
-            "validator_identifier",
+            VALIDATOR,
             "min_block",
             "max_block",
             "min_time_ms",
-            "max_time_ms",
-            "offset",
-            "limit"
+            "max_time_ms"
         ],
         [],
         search::blocks
     ),
-    post!(
+    paged!(
         "/search/missed-slots",
         [
-            "validator_identifier",
+            VALIDATOR,
             "min_block",
             "max_block",
             "min_time_ms",
-            "max_time_ms",
-            "offset",
-            "limit"
+            "max_time_ms"
         ],
         [],
         search::missed_slots
     ),
-    post!(
+    paged!(
         "/search/votes",
-        [
-            "voter",
-            "validator_identifier",
-            "min_block",
-            "max_block",
-            "offset",
-            "limit"
-        ],
+        ["voter", VALIDATOR, "min_block", "max_block"],
         [],
         search::votes
     ),
-    post!(
+    paged!(
         "/account/received",
-        [
-            "account_identifier",
-            "kinds",
-            "currency",
-            "min_block",
-            "max_block",
-            "offset",
-            "limit"
-        ],
-        ["account_identifier"],
+        [ACCOUNT, "kinds", "currency", "min_block", "max_block"],
+        [ACCOUNT],
         account::received
     ),
     post!(
         "/account/keys",
-        [
-            "account_identifier",
-            "include_keys",
-            "min_block",
-            "max_block"
-        ],
-        ["account_identifier"],
+        [ACCOUNT, "include_keys", "min_block", "max_block"],
+        [ACCOUNT],
         account::keys
     ),
-    post!(
+    paged!(
         "/validator/rounds",
-        [
-            "validator_identifier",
-            "min_round",
-            "max_round",
-            "offset",
-            "limit"
-        ],
-        ["validator_identifier"],
+        [VALIDATOR, "min_round", "max_round"],
+        [VALIDATOR],
         validator::rounds
     ),
-    post!(
+    paged!(
         "/validator/terms",
-        [
-            "validator_identifier",
-            "block_identifier",
-            "offset",
-            "limit"
-        ],
-        ["validator_identifier"],
+        [VALIDATOR, BLOCK],
+        [VALIDATOR],
         terms::terms
     ),
-    post!(
+    paged!(
         "/validator/sharing",
-        [
-            "validator_identifier",
-            "block_identifier",
-            "voter",
-            "window_days",
-            "offset",
-            "limit"
-        ],
-        ["validator_identifier"],
+        [VALIDATOR, BLOCK, "voter", "window_days"],
+        [VALIDATOR],
         sharing::sharing
     ),
-    post!(
+    paged!(
         "/validator/declarations",
-        [
-            "validator_identifier",
-            "block_identifier",
-            "offset",
-            "limit"
-        ],
-        ["validator_identifier"],
+        [VALIDATOR, BLOCK],
+        [VALIDATOR],
         declarations::declarations
     ),
     post!(
         "/validator/funding",
-        ["validator_identifier", "block_identifier"],
-        ["validator_identifier"],
+        [VALIDATOR, BLOCK],
+        [VALIDATOR],
         sharing::funding
     ),
     post!(
         "/validator/reliability",
-        ["validator_identifier", "block_identifier", "windows"],
-        ["validator_identifier"],
+        [VALIDATOR, BLOCK, "windows"],
+        [VALIDATOR],
         sharing::reliability
     ),
-    post!(
-        "/validator/snapshot",
-        ["block_identifier", "offset", "limit"],
-        [],
-        snapshot::snapshot
-    ),
+    paged!("/validator/snapshot", [BLOCK], [], snapshot::snapshot),
+    paged!("/name/list", ["prefix", BLOCK], [], names::list),
     post!("/indexer/status", [], [], status::indexer_status),
-    post!(
+    paged!(
         "/validator/penalties",
-        [
-            "validator_identifier",
-            "block_identifier",
-            "offset",
-            "limit"
-        ],
-        ["validator_identifier"],
+        [VALIDATOR, BLOCK],
+        [VALIDATOR],
         finality::penalties
     ),
-    post!(
+    paged!(
         "/finality/rounds",
-        ["min_round", "max_round", "offset", "limit"],
+        ["min_round", "max_round"],
         [],
         finality::rounds
     ),
@@ -527,8 +460,9 @@ pub fn run(context: &Context, spec: &RouteSpec, content_type: Option<&str>, body
 /// reading and dropping that many rows.
 pub const HEAVY_OFFSET: u64 = 1_000;
 
-/// The routes that measure the history of validators: every request is a heavy read.
-const MEASURING: &[&str] = &[
+/// The routes that read the registry or measure validator history: every request is a heavy read.
+const ALWAYS_HEAVY: &[&str] = &[
+    "/name/list",
     "/validator/snapshot",
     "/validator/sharing",
     "/validator/funding",
@@ -542,26 +476,26 @@ const NARROWED_BY: &[(&str, &[&str])] = &[
         "/search/transactions",
         &[
             "transaction_identifier",
-            "account_identifier",
+            ACCOUNT,
             "address",
             "sender",
             "recipient",
             "memo",
         ],
     ),
-    ("/search/blocks", &["validator_identifier"]),
-    ("/search/missed-slots", &["validator_identifier"]),
-    ("/search/votes", &["voter", "validator_identifier"]),
+    ("/search/blocks", &[VALIDATOR]),
+    ("/search/missed-slots", &[VALIDATOR]),
+    ("/search/votes", &["voter", VALIDATOR]),
 ];
 
-/// Whether the request `body` to `spec` is a heavy read: a request to a route that measures the
-/// history of validators, or to a search route that is not narrowed by a key or asks for a page
+/// Whether the request `body` to `spec` is a heavy read: a request for the name registry or validator
+/// measurements, or to a search route that is not narrowed by a key or asks for a page
 /// from [`HEAVY_OFFSET`] on (or joins its conditions with `or`). A body that is not a JSON
 /// object is not heavy: the request is refused before it reads anything. The server lets a few
 /// heavy reads run at once and a client one, and keeps the other connections of the index for the
 /// rest.
 pub fn is_heavy(spec: &RouteSpec, body: &[u8]) -> bool {
-    if MEASURING.contains(&spec.path) {
+    if ALWAYS_HEAVY.contains(&spec.path) {
         return true;
     }
     let Some((_, narrowing)) = NARROWED_BY.iter().find(|(path, _)| *path == spec.path) else {
@@ -612,6 +546,7 @@ mod heavy_tests {
         assert!(heavy("/search/transactions", &json!({ "limit": 5 })));
         assert!(heavy("/search/votes", &json!({ "min_block": 3 })));
         assert!(heavy("/validator/snapshot", &id));
+        assert!(heavy("/name/list", &json!({"prefix": "ab"})));
         assert!(heavy(
             "/validator/funding",
             &json!({ "validator_identifier": {} })

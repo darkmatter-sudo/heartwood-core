@@ -387,6 +387,7 @@ pub const ROUTES: &[RouteSpec] = &[
     unsupported!(Method::Post, "/validator/funding", Served::Indexer),
     unsupported!(Method::Post, "/validator/reliability", Served::Indexer),
     unsupported!(Method::Post, "/validator/snapshot", Served::Indexer),
+    unsupported!(Method::Post, "/name/list", Served::Indexer),
     unsupported!(Method::Post, "/indexer/status", Served::Indexer),
     unsupported!(Method::Post, "/validator/penalties", Served::Indexer),
     unsupported!(Method::Post, "/finality/rounds", Served::Indexer),
