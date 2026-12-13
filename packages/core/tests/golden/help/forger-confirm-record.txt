@@ -1,4 +1,4 @@
-Confirm a validator's signing record after it was lost or is older than the chain
+Raise the bounds of an existing validator signing record
 
 Usage: heartwood forger confirm-record [OPTIONS] --validator <VALIDATOR>
 

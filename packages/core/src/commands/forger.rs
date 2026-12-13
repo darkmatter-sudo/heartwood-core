@@ -16,7 +16,7 @@ pub enum ForgerCommand {
     Run(ForgerRun),
     /// Start the forger under its supervisor.
     Start(ForgerStart),
-    /// Confirm a validator's signing record after it was lost or is older than the chain.
+    /// Raise the bounds of an existing validator signing record.
     ConfirmRecord(ForgerConfirmRecord),
     /// Stop, restart, show or tail a started forger.
     #[command(flatten)]
@@ -92,8 +92,7 @@ pub struct ForgerStart {
 }
 
 /// The arguments of `heartwood forger confirm-record` (`FIN-PLAN` section 3.9 and 5.8, "Restart"):
-/// the command that rewrites a validator's signing record from the chain after the record was lost
-/// or is below what the chain shows.
+/// the command that raises the bounds of an existing validator signing record.
 ///
 /// It writes `maxHeightPreviouslyForged` as the higher of the validator's latest block and the tip,
 /// and `maxHeightPrevoted` as the current expected value, or the operator's higher values, and

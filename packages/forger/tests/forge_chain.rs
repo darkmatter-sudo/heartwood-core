@@ -2261,6 +2261,7 @@ async fn a_forger_whose_record_was_deleted_refuses_and_the_record_cannot_be_rebu
 
 #[tokio::test]
 async fn files_of_the_earlier_layout_alone_do_not_let_the_validator_forge() {
+    let lines = capture_lines();
     let rig = rig_with("vrec-earlier", 3, 2, Limits::default(), true, hold_all);
     let data = Scratch::new("vrec-earlier-data");
     // The earlier record in the same data directory: nothing converts it.
@@ -2276,6 +2277,17 @@ async fn files_of_the_earlier_layout_alone_do_not_let_the_validator_forge() {
         }))
     );
     assert!(rig.relay.posted().is_empty());
+    let warnings = lines_with(&lines, "Validator will not sign");
+    assert!(
+        warnings
+            .iter()
+            .any(|line| line.contains("the earlier per-key layout")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().all(|line| !line.contains("--never-signed")),
+        "{warnings:?}"
+    );
 }
 
 #[tokio::test]
@@ -2879,6 +2891,7 @@ async fn under_the_flag_a_validator_with_no_record_gets_it_from_the_chain_before
 
 #[tokio::test]
 async fn without_the_flag_a_validator_with_no_record_still_refuses() {
+    let lines = capture_lines();
     let (mut forger, lost, _, _) = rig_with_a_lost_record("first-start-no-flag").await;
     let (service, seen) = witnessed_service(&forger.rig, &forger.data, forger.seats, false);
     forger.service = service;
@@ -2892,6 +2905,18 @@ async fn without_the_flag_a_validator_with_no_record_still_refuses() {
     assert!(seen[&lost].lock().unwrap().is_empty(), "no signature");
     let path = heartwood_forger::signing_record_by_validator::record_path(&forger.data.dir, &lost);
     assert!(!path.exists());
+    let warnings = lines_with(&lines, "Validator will not sign");
+    assert!(
+        warnings
+            .iter()
+            .any(|line| line.contains("the validator has no signing record")
+                && line.contains("recovery procedure")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().all(|line| !line.contains("--never-signed")),
+        "{warnings:?}"
+    );
 }
 
 #[tokio::test]
@@ -2928,6 +2953,7 @@ async fn under_the_flag_a_validator_with_no_block_and_no_file_forges_and_its_rec
 
 #[tokio::test]
 async fn without_the_flag_a_validator_with_no_block_and_no_file_still_refuses() {
+    let lines = capture_lines();
     let forger = ValidatorRig::new("first-start-fresh-no-flag", 3, false);
     let first = forger.next_validator();
     assert_eq!(
@@ -2939,10 +2965,36 @@ async fn without_the_flag_a_validator_with_no_block_and_no_file_still_refuses() 
     assert!(forger.rig.relay.posted().is_empty());
     let path = heartwood_forger::signing_record_by_validator::record_path(&forger.data.dir, &first);
     assert!(!path.exists());
+    // Another attempt in this slot gives the same refusal and no second warning.
+    assert!(matches!(
+        forger.step(false).await,
+        AttemptEnd::Unsigned(SignFailure::Restart(RestartRefusal::Missing { .. }))
+    ));
+    let warned = lines_with(&lines, "Validator will not sign");
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    let address = first.to_text(Hrp::Tice);
+    let warning = &warned[0];
+    for phrase in [
+        "no signing record to confirm",
+        "synced relay shows no block",
+        "never signed on this chain",
+        "unpublished blocks",
+        "no other forger",
+        "heartwood service install --role forger",
+        "heartwood forger run",
+        &format!("--never-signed {address}"),
+        "Remove the flag after the first signature",
+    ] {
+        assert!(warning.contains(phrase), "{phrase} missing in {warning}");
+    }
+    assert!(!warning.contains("until it is confirmed"));
+    assert!(forger.rig.relay.posted().is_empty());
+    assert!(!path.exists());
 }
 
 #[tokio::test]
 async fn under_the_flag_a_validator_with_no_block_and_a_file_of_the_earlier_layout_is_refused() {
+    let lines = capture_lines();
     let forger = ValidatorRig::new("first-start-earlier-file", 3, false);
     // A record file of the earlier layout in the same data directory: nothing converts it, and a
     // forger that may have signed under it does not start without a record.
@@ -2960,6 +3012,17 @@ async fn under_the_flag_a_validator_with_no_block_and_a_file_of_the_earlier_layo
     assert!(forger.rig.relay.posted().is_empty());
     let path = heartwood_forger::signing_record_by_validator::record_path(&forger.data.dir, &first);
     assert!(!path.exists(), "no file is written");
+    let warnings = lines_with(&lines, "Validator will not sign");
+    assert!(
+        warnings
+            .iter()
+            .any(|line| line.contains("no record can be rebuilt")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().all(|line| !line.contains("--never-signed")),
+        "{warnings:?}"
+    );
 }
 
 #[test]

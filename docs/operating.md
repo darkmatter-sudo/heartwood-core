@@ -606,8 +606,9 @@ below the chain, follow [Raise an existing signing record](#raise-an-existing-si
   never reached it. The relay must report itself synced and show no block for the validator.
   An earlier-layout record blocks this path. Name the intended addresses on a multi-validator
   forger. With no address, the flag covers every validator it holds. The first signature writes
-  the signing record. After that, the flag has no effect for that validator. For foreground
-  operation, use `heartwood forger run --never-signed [ADDRESS,...]`.
+  the signing record. Once the record exists, reinstall the unit without that validator's
+  first-start flag and repeat the reload and restart. Keep the record. For foreground operation,
+  use `heartwood forger run --never-signed [ADDRESS,...]` for the first start only.
 
   On v0.1.0-testnet.4 and earlier, start with the installed service stopped.
   Keep `heartwood forger run --never-signed <address>` running until the validator forges its first block.
@@ -2371,7 +2372,10 @@ the round or pending for the next, of a validator that has not resigned for good
   use the `HEARTWOOD_PATH_DATA` in its unit. The expected file is
   `<data>/forger/signing-record-by-validator/<address hex>.json`. Run
   `heartwood doctor --check forger.signing-record --validator ADDRESS` with the same instance
-  and data directory to check for the file. If the record is missing, follow
+  and data directory to check for the file. `heartwood forger confirm-record` only updates an
+  existing file. The doctor checks local records. Even when the synced relay shows no block,
+  only you can confirm that this validator has never signed, including on another machine or
+  on a branch the relay left. If unsure, keep the forger stopped. Follow
   [the signing record procedure](#the-signing-record) for the validator's signing history.
 - "Validator will not sign: ... which this key has already signed" or "another key of this validator
   has signed slot ...": the signing record holds a block by this key, or by another key of the

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The forger, `forger confirm-record` and `doctor` explain when to use `--never-signed ADDRESS` for a first block. A missing record still stops signing by default.
+
 ## v0.2.0-testnet.1
 
 - Upgrade all testnet nodes before height 36,000. Protocol 3 and a minimum peer version of 0.2.0 take effect at that height.
