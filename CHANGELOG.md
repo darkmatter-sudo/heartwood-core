@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `genesis team-lock draft` verifies a schedule and writes one unsigned ROOT transfer with 16 escrow IDs for offline comparison. Distribution rehearsals combine credits across pools and show each source amount.
 - The forger, `forger confirm-record` and `doctor` explain when to use `--never-signed ADDRESS` for a first block. A missing record still stops signing by default.
 - The indexer lists registered names at `/name/list`. Filter by prefix and page through holders, original registration heights and validator status at one block.
 - The indexer refreshes its configured relay on each peer check so a synced index at the tip stays in `following` between replies.
