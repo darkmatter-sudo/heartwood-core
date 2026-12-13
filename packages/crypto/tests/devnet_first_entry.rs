@@ -225,6 +225,23 @@ fn surcharges_set_at_height_1_are_added_to_the_fee_table_and_a_name_it_holds_is_
 }
 
 #[test]
+fn an_explicit_genesis_cadence_leaves_room_for_devnet_upgrades() {
+    let text = by_slot(&[
+        setting("1:finality.fieldsFrom=true"),
+        setting("1:finality.rulesFrom=true"),
+        setting("1:finality.electionCheckRounds=1"),
+    ])
+    .unwrap();
+    let mut file = value(&text);
+    let entries = file["milestones"].as_array_mut().unwrap();
+    assert_eq!(entries.len(), 1);
+    entries.push(json!({"height": 50, "protocolVersion": 2}));
+    let chain = Milestones::load(&file.to_string(), Hrp::Tice).unwrap();
+    assert_eq!(chain.at(50).election_check_rounds, Some(1));
+    assert_eq!(chain.protocol_at(50), 2);
+}
+
+#[test]
 fn enforced_devnet_can_schedule_one_election_milestone() {
     use heartwood_crypto::managers::config::{ELECTION_MILESTONE_HEIGHT, election_milestone};
     let mut settings = vec![

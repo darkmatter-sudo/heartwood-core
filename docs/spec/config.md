@@ -107,9 +107,10 @@ height, including inside a round. A standalone floor follows the round rule.
 Use the local tip for these network checks, including at startup and on connections
 opened before H. Only the consensus keys wait for the produced opener in this entry.
 
-A development network can supply all five settings at one height in its own file for an
-isolated rehearsal. A directory copy of an embedded network's milestones must still match
-the release byte for byte.
+An enforced development network that sets its own election cadence at genesis keeps
+that schedule. It can append earlier test entries without inheriting the testnet height.
+A development network can also supply all five settings at its own activation height.
+A directory copy of an embedded network's milestones must match the release byte for byte.
 
 **Scope.** A key is consensus-scope when it changes what makes a block or transaction valid, and
 network-scope when it only decides which peers a node talks to. Only consensus-scope keys enter a
