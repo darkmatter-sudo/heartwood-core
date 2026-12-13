@@ -218,6 +218,14 @@ impl Peer {
             .is_some_and(|pinged| now_ms.saturating_sub(pinged) < RECENTLY_PINGED_MS)
     }
 
+    /// The time and height of a recent status reply with no subsequent error or stale mark.
+    pub fn fresh_tip(&self, now_ms: i64) -> Option<(i64, u32)> {
+        if self.stale || self.sequential_errors != 0 || !self.recently_pinged(now_ms) {
+            return None;
+        }
+        Some((self.last_pinged?, self.height()?))
+    }
+
     /// Record an infraction at `now_ms`. Two at the same millisecond count once, as the
     /// reference's set of times keeps them.
     pub fn add_infraction(&mut self, now_ms: i64) {

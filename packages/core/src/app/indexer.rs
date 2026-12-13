@@ -276,6 +276,8 @@ impl Indexing {
         mut prepared: super::relay::Prepared,
     ) -> Result<Indexing, IndexerError> {
         prepared.api = None;
+        let relay = relay_ip(config);
+        prepared.p2p.indexer_relay = relay;
         let ports = config.crypto.network.ports.as_ref();
         let server_config = options::indexer(
             &config.entry(Package::Indexer),
@@ -322,10 +324,7 @@ impl Indexing {
         };
         let serving = Serving::start_with(config, prepared, 0, extras).await?;
         // A refusal stops the indexer only when the block came from the relay it follows.
-        let (sources, relay) = (
-            Arc::clone(&serving.relay.services.sources),
-            relay_ip(config),
-        );
+        let sources = Arc::clone(&serving.relay.services.sources);
         let served: FromRelay = Arc::new(move |bytes: &[u8]| {
             relay.is_some() && sources.peek_copy(&copy_of(bytes)) == relay
         });
@@ -384,8 +383,9 @@ impl Indexing {
         let notes = tokio::spawn(note_relay(
             Arc::clone(&index),
             Arc::clone(&serving.relay.repository),
+            Arc::clone(&serving.relay.monitor),
             serving.follower.clone(),
-            relay_ip(config),
+            relay,
             stopped,
         ));
         Ok(Indexing {
@@ -420,6 +420,7 @@ impl Indexing {
 async fn note_relay(
     index: Shared,
     peers: Arc<PeerRepository>,
+    monitor: Arc<super::relay::Monitor>,
     follower: heartwood_blockchain::follower::FollowerHandle,
     relay: Option<std::net::IpAddr>,
     mut stopped: watch::Receiver<bool>,
@@ -429,17 +430,12 @@ async fn note_relay(
     loop {
         // Only the configured relay can supply its tip. Other peers' heights are not evidence
         // that this process reached the relay.
-        let status = relay.and_then(|ip| peers.get(ip)).and_then(|peer| {
-            peer.with(|peer| {
-                if peer.stale
-                    || peer.sequential_errors != 0
-                    || !peer.recently_pinged(heartwood_kernel::SystemClock.now_ms())
-                {
-                    return None;
-                }
-                Some((peer.last_pinged?, peer.height()?))
-            })
-        });
+        if last.is_some() {
+            monitor.recheck_stale_relay().await;
+        }
+        let status = relay
+            .and_then(|ip| peers.get(ip))
+            .and_then(|peer| peer.with(|p| p.fresh_tip(heartwood_kernel::SystemClock.now_ms())));
         let seen = status.map(|(_, height)| (height, follower.status().synced));
         if let Some((ping, height)) = status
             && contact != Some(ping)
