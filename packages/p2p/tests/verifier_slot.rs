@@ -411,6 +411,68 @@ async fn checked(
     checked.map(|verification| verification.is_some())
 }
 
+#[tokio::test(start_paused = true)]
+async fn replay_past_the_probe_bound_keeps_a_matching_peer_and_sanctions_a_fork() {
+    start();
+    let ours = chain(12, 0);
+    // The probe can distinguish a fork after 5. A fork after 6 needs a fresh probe.
+    for shared in [12, 5, 6] {
+        let theirs = fork(&ours, shared, 12, 3, |_| None);
+        let served = ServedPeer::new(
+            theirs.clone(),
+            Behaviour {
+                delay: Duration::from_millis(90),
+                ..Behaviour::default()
+            },
+        );
+        let clock = Arc::new(ManualClock::new(1_800_000_000_000));
+        let conflicts = sanctions(clock.clone());
+        let node = Arc::new(TestChain::new(ours.clone()).with_milestones(by_slot()));
+        node.set_tip(6);
+        let verifier = verifier_on(node.clone(), clock.clone()).with_conflicts(conflicts.clone());
+        let peer = peer();
+        let (result, ()) = tokio::join!(
+            biased;
+            checked(&verifier, &served, &peer, &theirs),
+            async {
+                assert_eq!(served.probed(), 1);
+                node.set_tip(12);
+                node.set_finalized(8);
+            }
+        );
+        if shared < 6 {
+            assert_eq!(result, Ok(false));
+        } else {
+            assert_eq!(result, Err(VerificationStopped::Later));
+            assert!(conflicts.is_empty());
+            assert_eq!(
+                checked(&verifier, &served, &peer, &theirs).await,
+                Ok(shared == 12)
+            );
+        }
+        assert!(served.fetched().is_empty());
+        assert_eq!(conflicts.takes_from(peer.ip()), shared == 12);
+        clock.advance(60_000);
+        assert_eq!(conflicts.due().len(), usize::from(shared != 12));
+        assert!(peer.snapshot().violations.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_round_lookup_past_a_matched_tip_is_left_for_later() {
+    start();
+    let theirs = chain(9, 0);
+    let served = ServedPeer::new(theirs.clone(), Behaviour::default());
+    let node = TestChain::new(theirs[..4].to_vec())
+        .without_round_after(RoundAfterError::ConflictsWithFinality);
+    let peer = peer();
+    assert_eq!(
+        checked(&verifier(node), &served, &peer, &theirs).await,
+        Err(VerificationStopped::Later)
+    );
+    assert_eq!(served.fetched().len(), 1);
+}
+
 /// A peer whose chain conflicts with local finality, found when the node will not judge its
 /// fork's round for that reason, does not verify and is not left for a later round: the state
 /// check hands it to the sanction, so the cleanse forgets it, and nothing is recorded against it.

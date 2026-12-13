@@ -241,6 +241,7 @@ pub fn peer_in_subnet(subnet: u8) -> SharedPeer {
 /// the first round each is active in.
 pub struct TestChain {
     blocks: Vec<Arc<ChainBlock>>,
+    tip: AtomicUsize,
     milestones: Milestones,
     network: Network,
     keys: BTreeMap<Address, Vec<(u64, AnyPublicKey)>>,
@@ -277,6 +278,7 @@ impl TestChain {
             .map(|index| (address(index), vec![(1, public_key(seed(index, 0)))]))
             .collect();
         TestChain {
+            tip: AtomicUsize::new(blocks.len()),
             blocks,
             milestones,
             network,
@@ -293,6 +295,16 @@ impl TestChain {
             askers: Mutex::new(Vec::new()),
             finalized: AtomicU32::new(1),
         }
+    }
+
+    /// Publish a prefix of the chain, so a test can advance it while a request is pending.
+    pub fn set_tip(&self, height: usize) {
+        assert!((1..=self.blocks.len()).contains(&height));
+        self.tip.store(height, Ordering::SeqCst);
+    }
+
+    fn published(&self) -> &[Arc<ChainBlock>] {
+        &self.blocks[..self.tip.load(Ordering::SeqCst)]
     }
 
     /// The node enforces finality and has finalized the block at `height`.
@@ -403,10 +415,10 @@ impl ChainView for TestChain {
         (self.block_params).unwrap_or_else(|| BlockParams::of(self.milestones.at(header.height)))
     }
     fn last_block(&self) -> Arc<ChainBlock> {
-        Arc::clone(self.blocks.last().unwrap())
+        Arc::clone(self.published().last().unwrap())
     }
     fn last_blocks(&self) -> Vec<Arc<ChainBlock>> {
-        self.blocks.clone()
+        self.published().to_vec()
     }
     fn milestones(&self) -> &Milestones {
         &self.milestones
@@ -466,12 +478,10 @@ impl ChainView for TestChain {
 
 impl BlockLookup for TestChain {
     fn blocks_by_height(&self, heights: &[u32]) -> Result<Vec<BlockRef>, LookupError> {
+        let blocks = self.published();
         Ok(heights
             .iter()
-            .filter_map(|height| {
-                self.blocks
-                    .get(usize::try_from(*height).ok()?.checked_sub(1)?)
-            })
+            .filter_map(|height| blocks.get(usize::try_from(*height).ok()?.checked_sub(1)?))
             .map(|block| BlockRef {
                 height: block.height(),
                 id: block.id,

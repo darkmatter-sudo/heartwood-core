@@ -37,11 +37,12 @@
 //!   ([`VerificationStopped::Later`]); the cleanse keeps the peer.
 //! - A block whose slot has not started by our clock is not evidence yet: the verification is
 //!   left for a later round ([`VerificationStopped::Later`]), with no violation and the peer kept.
-//! - A chain whose highest common block lies below the node's finalized height
+//! - A fork whose highest common block lies below the node's finalized height
 //!   ([`ChainView::finalized_height`]) conflicts with local finality
 //!   ([`Refusal::ConflictsWithFinality`]): it is refused before any segment fetch, and so is one
 //!   whose fork the node will not judge for that reason. The peer is handed to the sanction
-//!   ([`crate::conflict`]) and not kept, with no violation.
+//!   ([`crate::conflict`]) and not kept, with no violation. If the peer matched our entire
+//!   search range, local progress past that range can only call for a fresh check.
 //!
 //! The fast verification looks at the claimed header only, and whether it is our block at its
 //! height.
@@ -144,6 +145,18 @@ pub enum Refusal {
     /// finality: the peer's chain conflicts with local finality. No violation is recorded;
     /// [`StateCheck::check_state`] hands the peer to the sanction and the chain does not verify.
     ConflictsWithFinality,
+}
+
+/// When the peer matched our tip at the start of the search, we never probed the next
+/// height. Replay can finalize it or import the peer's first segment block while we
+/// await a probe, segment or round lookup. Only a fresh search can establish a fork there.
+fn fork_refusal(ours: u32, common: u32, reason: Refusal) -> Outcome {
+    match reason {
+        Refusal::ConflictsWithFinality | Refusal::OwnSegment if common == ours => {
+            Outcome::Stopped(VerificationStopped::Later)
+        }
+        _ => Outcome::Refused(reason),
+    }
 }
 
 /// The peer verifier, over the node's chain and stored blocks.
@@ -362,15 +375,16 @@ impl PeerVerifier {
         if common == theirs {
             return Outcome::Refused(Refusal::TipDisagrees);
         }
-        // Another block at a height at or below the finalized one: no fork of it is judged.
+        // Never fetch a segment below the current finalized height.
         if common < self.chain.finalized_height() {
-            return Outcome::Refused(Refusal::ConflictsWithFinality);
+            return fork_refusal(ours, common, Refusal::ConflictsWithFinality);
         }
         match self
             .verify_segment(link, peer, (common, common_id), theirs, deadline)
             .await
         {
             Ok(()) => verified(common),
+            Err(Outcome::Refused(reason)) => fork_refusal(ours, common, reason),
             Err(end) => end,
         }
     }
@@ -947,6 +961,21 @@ impl StateCheck for PeerVerifier {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_match_at_the_old_tip_can_be_overtaken_by_replay() {
+        for reason in [Refusal::ConflictsWithFinality, Refusal::OwnSegment] {
+            assert_eq!(
+                fork_refusal(6, 6, reason),
+                Outcome::Stopped(VerificationStopped::Later)
+            );
+            assert_eq!(fork_refusal(6, 5, reason), Outcome::Refused(reason));
+        }
+        assert_eq!(
+            fork_refusal(6, 6, Refusal::Segment),
+            Outcome::Refused(Refusal::Segment)
+        );
+    }
 
     #[test]
     fn a_block_that_frames_is_judged_by_its_head_alone() {
