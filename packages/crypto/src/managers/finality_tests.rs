@@ -696,6 +696,20 @@ fn a_file_without_the_new_keys_is_byte_identical() {
 }
 
 #[test]
+fn scheduled_election_pins_consensus_and_both_network_settings() {
+    let height = super::config::ELECTION_MILESTONE_HEIGHT.unwrap();
+    assert_eq!(height, 36_000);
+    let entry = election_milestone(height);
+    assert_eq!(entry["protocolVersion"], 3);
+    assert_eq!(entry["p2p.minimumVersions"], json!([">=0.2.0"]));
+    let chain = loaded(&json!([enforcing(json!({})), entry]));
+    assert_eq!(
+        heartwood_primitives::hex::encode(&chain.entries()[1].fingerprint),
+        "5868ce3a5bce6b4bb7071346ccd6e4715403e3fe287c7a979d2fe5982a95b572"
+    );
+}
+
+#[test]
 fn election_milestone_takes_all_three_settings_together_and_preserves_others() {
     let first = enforcing(json!({"finality.stallAlertRounds": 3, "finality.withheldRounds": 100}));
     let election = election_milestone(7);

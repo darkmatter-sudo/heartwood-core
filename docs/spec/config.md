@@ -96,18 +96,21 @@ apply to opening logic and transactions from the first produced round opener at 
 entry height. Preserve existing jail and withholding bounds and any pending election.
 See [finality](../finality.md) for counting complete rounds on finalized history.
 
-The testnet and enforced development presets share `ELECTION_MILESTONE_HEIGHT`. With
-`None` they add no entry. A scheduled testnet entry must follow the rewards entry at 32,437.
-When scheduled, the same entry at H sets `protocolVersion` to 3 and
+The testnet and enforced development presets share `ELECTION_MILESTONE_HEIGHT`.
+The election entry at H = 36,000 follows the unchanged testnet rewards entry at 32,437.
+Its consensus fingerprint is
+`5868ce3a5bce6b4bb7071346ccd6e4715403e3fe287c7a979d2fe5982a95b572`.
+The same entry at H sets `protocolVersion` to 3 and
 `p2p.minimumVersions` to `[">=0.2.0"]`. Until H the testnet keeps protocol 2 and
 `[">=0.1.0"]`. A floor set together with a protocol version applies at the entry
 height, including inside a round. A standalone floor follows the round rule.
 Use the local tip for these network checks, including at startup and on connections
 opened before H. Only the consensus keys wait for the produced opener in this entry.
 
-A development network can supply all five settings at one height in its own file for an
-isolated rehearsal. A directory copy of an embedded network's milestones must still match
-the release byte for byte.
+An enforced development network that sets its own election cadence at genesis keeps
+that schedule. It can append earlier test entries without inheriting the testnet height.
+A development network can also supply all five settings at its own activation height.
+A directory copy of an embedded network's milestones must match the release byte for byte.
 
 **Scope.** A key is consensus-scope when it changes what makes a block or transaction valid, and
 network-scope when it only decides which peers a node talks to. Only consensus-scope keys enter a

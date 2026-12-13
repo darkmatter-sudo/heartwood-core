@@ -86,9 +86,9 @@ const FINALITY_PARAMETERS: [&str; 6] = [
     "finality.inactivityRounds",
 ];
 
-/// Release placeholder H for the testnet and enforced development presets.
-/// `None` schedules nothing. A scheduled height must follow the last testnet entry.
-pub const ELECTION_MILESTONE_HEIGHT: Option<u32> = None;
+/// Election height for the testnet and enforced development presets.
+/// The testnet rewards entry at 32,437 remains in force.
+pub const ELECTION_MILESTONE_HEIGHT: Option<u32> = Some(36_000);
 
 const ELECTION_ROUNDS: u32 = 3;
 const JAIL_CHECKS: u32 = 68;

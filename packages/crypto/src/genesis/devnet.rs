@@ -341,7 +341,7 @@ pub fn milestones_json_entries(
 /// fields from the first block above the genesis block. The loader allows the key at height 1
 /// only, and only for a chain by slot, so `fields_from` without `rounds_by_slot` is refused here.
 /// Without it the text is [`milestones_json_entries`]'s, byte for byte. Enforced devnets
-/// inherit a scheduled election milestone unless the settings provide their own activation.
+/// inherit the scheduled election milestone unless they set a genesis cadence or an activation.
 pub fn milestones_json_fields(
     seeds: &DevnetSeeds,
     hrp: Hrp,
@@ -461,7 +461,10 @@ pub fn milestones_json_fields(
             .first()
             .and_then(|first| first.get("finality.rulesFrom"))
             == Some(&Value::Bool(true))
-        && !extra.iter().any(|s| s.key == "finality.inactivityRounds")
+        && !extra.iter().any(|s| {
+            s.key == "finality.inactivityRounds"
+                || (s.height == 1 && s.key == "finality.electionCheckRounds")
+        })
     {
         // Explicit lab schedules take precedence. A height collision is refused by the loader.
         let index = list
