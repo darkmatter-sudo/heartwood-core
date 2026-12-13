@@ -82,6 +82,8 @@ pub struct Session {
     commands: mpsc::UnboundedSender<Command>,
     /// Whether the WebSocket is open, as the session's task last set it.
     ready: Arc<AtomicBool>,
+    #[cfg(feature = "node")]
+    hello: Option<Arc<HelloExchange>>,
 }
 
 impl Session {
@@ -120,9 +122,10 @@ impl Session {
         let (commands, receiver) = mpsc::unbounded_channel();
         let (caller, answer) = oneshot::channel();
         let ready = Arc::new(AtomicBool::new(false));
+        let hello = hello.map(Arc::new);
         let mut actor = Actor {
             ready: Readiness(ready.clone()),
-            hello,
+            hello: hello.clone(),
             max_payload: options.max_payload,
             address,
             dial,
@@ -145,12 +148,26 @@ impl Session {
         actor.start(options.timeout);
         tokio::spawn(actor.run(receiver));
         let connected = async move { answer.await.unwrap_or(Err(SessionError::Disconnect)) };
-        (Session { commands, ready }, connected)
+        (
+            Session {
+                commands,
+                ready,
+                #[cfg(feature = "node")]
+                hello,
+            },
+            connected,
+        )
+    }
+
+    /// Whether the authenticated session can still be used at the local tip.
+    #[cfg(feature = "node")]
+    pub(crate) fn current(&self) -> bool {
+        self.hello.as_ref().is_none_or(|hello| (hello.current)())
     }
 
     /// Whether the session's WebSocket is open: the reference's `_isReady`, whose socket's
     /// `readyState` is `OPEN`. It holds from the upgrade on, while the hello may still be
-    /// unanswered (a request sent then follows the hello on the connection, as in the reference),
+    /// unanswered (authenticated requests require a checked hello as well),
     /// and not while the session connects, waits to reconnect, closes or has ended.
     pub fn is_ready(&self) -> bool {
         self.ready.load(Ordering::Acquire)
@@ -274,7 +291,7 @@ impl Drop for Readiness {
 struct Actor {
     ready: Readiness,
     /// What the first frame carries and how the reply is judged, if the session has a hello.
-    hello: Option<HelloExchange>,
+    hello: Option<Arc<HelloExchange>>,
     /// The receive limit a received message restores.
     max_payload: usize,
     address: SocketAddr,
@@ -363,7 +380,13 @@ impl Actor {
         if !request.timeout.is_zero() {
             self.timeout = request.timeout;
         }
-        if !matches!(self.link, Link::Open(..)) {
+        // A reconnect can still be awaiting the hello. Check again here since the
+        // milestone may have changed while this request was queued.
+        if !matches!(self.link, Link::Open(..))
+            || self.hello.as_ref().is_some_and(|hello| {
+                self.pending.values().any(|p| p.reply.is_none()) || !(hello.current)()
+            })
+        {
             let _ = request.reply.send(Err(SessionError::Disconnect));
             return;
         }

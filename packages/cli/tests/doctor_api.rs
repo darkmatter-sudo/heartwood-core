@@ -54,6 +54,7 @@ fn relay(api: Option<SocketAddr>) -> RelayFacts {
             epoch_ms: 1_767_225_600_000,
             block_time_s: 8,
             active_validators: 53,
+            election_upgrade: None,
         },
         store_file: PathBuf::from("/nodes/node1/data/blockchain.db"),
     }
@@ -436,7 +437,7 @@ fn the_node_version_is_read_from_the_options_and_named_by_the_network() {
     let mut run = Run::new();
     run.answer(OPTIONS_PATH, ok(OPTIONS));
     let version = read_node_version(&run.context(), &network()).expect("a version");
-    assert_eq!(version, "0.1.0");
+    assert_eq!(version, env!("CARGO_PKG_VERSION"));
     let bodies = run.api.bodies.borrow();
     let sent: Value = serde_json::from_str(&bodies[0]).expect("JSON");
     assert_eq!(

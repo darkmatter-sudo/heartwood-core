@@ -463,7 +463,8 @@ pub(crate) fn with_pool<R: ChainRules, T>(
         height: state.height(),
         round: state.round().number(),
     };
-    let rounds = round_rules(rules.milestones(), state.height().saturating_add(1));
+    let rounds = round_rules(rules.milestones(), state.height().saturating_add(1))
+        .map_err(|error| NodeFatal::Store(StoreError::from(error)))?;
     let block_time = params.block_time.unwrap_or(1);
     // A copy of the record as it is now: the lock is not held through the pool call, which can take
     // seconds, so attestations that announce a version are not kept waiting behind it.
@@ -472,41 +473,45 @@ pub(crate) fn with_pool<R: ChainRules, T>(
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
     state
-        .with_scratch_rules(|ledger, enforced| -> Result<T, StateError> {
-            // The migrations of the asset release that the next block runs before its first
-            // transaction (`heartwood_state::migrations`): under the values the pool reads, which
-            // are the block's, the layer exists in the pool's view of the block that takes the
-            // entry, as it does for the block's own transactions. Where the entry is not in
-            // force yet, none is due, and a type the release adds is `reserved_type`.
-            heartwood_state::migrations::run_due(ledger, apply.params, apply.height)?;
-            let mut opening = PenaltyDelta::default();
-            let finality = match (enforced, &rounds) {
-                (Some(enforced), Ok(rounds)) => {
-                    if round > parent.round {
-                        let enacted = enact_due_keys(ledger, &parent, round)?;
-                        record_enacted(enforced.penalties(), &mut opening, enacted, round)?;
+        .with_round_preview(
+            &rounds,
+            params,
+            round,
+            |ledger, enforced| -> Result<T, StateError> {
+                // The migrations of the asset release that the next block runs before its first
+                // transaction (`heartwood_state::migrations`): under the values the pool reads, which
+                // are the block's, the layer exists in the pool's view of the block that takes the
+                // entry, as it does for the block's own transactions. Where the entry is not in
+                // force yet, none is due, and a type the release adds is `reserved_type`.
+                heartwood_state::migrations::run_due(ledger, apply.params, apply.height)?;
+                let mut opening = PenaltyDelta::default();
+                let finality = match enforced {
+                    Some(enforced) => {
+                        if round > parent.round {
+                            let enacted = enact_due_keys(ledger, &parent, round)?;
+                            record_enacted(enforced.penalties(), &mut opening, enacted, round)?;
+                        }
+                        Some((enforced.penalties(), &rounds))
                     }
-                    Some((enforced.penalties(), rounds))
-                }
-                _ => None,
-            };
-            let mut ctx = PoolContext {
-                apply,
-                slots,
-                ledger,
-                online: &record,
-                pause,
-                finality: finality.map(|(book, rounds)| PoolFinality {
-                    book,
-                    opening: &opening,
-                    round,
-                    rounds,
-                    block_time,
-                }),
-            };
-            Ok(work(&mut ctx))
-        })
-        .and_then(|done| done)
+                    None => None,
+                };
+                let mut ctx = PoolContext {
+                    apply,
+                    slots,
+                    ledger,
+                    online: &record,
+                    pause,
+                    finality: finality.map(|(book, rounds)| PoolFinality {
+                        book,
+                        opening: &opening,
+                        round,
+                        rounds,
+                        block_time,
+                    }),
+                };
+                Ok(work(&mut ctx))
+            },
+        )
         .map_err(|error| NodeFatal::Store(StoreError::from(error)))
 }
 
@@ -1164,10 +1169,8 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
                 .map_err(|error| NodeFatal::Store(StoreError::from(error)))?;
         }
         self.committed = Arc::new(next);
-        self.online
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .set_seated(self.committed.seated_now_or_next());
+        self.committed
+            .update_vote_view(&self.online, database, &self.rules, &self.state);
         self.published.send_replace(Arc::clone(&self.committed));
         Ok(())
     }
@@ -1365,6 +1368,32 @@ fn kept_jailed_alert(state: &State, applied: &heartwood_state::machine::Applied)
         .round_started
         .as_ref()
         .map_or(0, heartwood_state::round_state::RoundState::number);
+    if let Some(outcome) = &applied.set_change {
+        for (account, through) in &outcome.inactive {
+            if let Some(record) = state.ledger().validators().get(account) {
+                heartwood_kernel::warning!(
+                    "Validator {} automatically resigned for inactivity through round {through} before opener transactions, still assigned until replaced",
+                    record.name.as_str()
+                );
+            }
+        }
+        if matches!(
+            outcome.check,
+            heartwood_finality::set_change::CheckOutcome::NoEntrant
+        ) && (!outcome.inactive.is_empty()
+            || state.round().seated().iter().any(|a| {
+                state
+                    .ledger()
+                    .validators()
+                    .get(a)
+                    .is_some_and(|r| r.inactivity_round().is_some())
+            }))
+        {
+            heartwood_kernel::warning!(
+                "Round {round} retains an inactive validator because no eligible replacement can enter"
+            );
+        }
+    }
     let jailed =
         (applied.set_change.as_ref()).map_or(&[][..], |outcome| outcome.check.kept_jailed());
     write_kept_jailed(jailed, round, |account| {

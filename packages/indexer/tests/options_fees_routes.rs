@@ -58,7 +58,7 @@ fn the_options_are_the_example_with_the_differences_of_the_indexer() {
         .remove("operations");
     // The table of differences: the history is kept, and the indexer's own version is stated.
     expected["allow"]["historical_balance_lookup"] = json!(true);
-    expected["version"]["middleware_version"] = json!("0.1.0");
+    expected["version"]["middleware_version"] = json!("0.2.0");
     assert_same(&actual, &expected);
 }
 
@@ -71,6 +71,14 @@ fn the_fees_are_the_example_read_at_the_indexed_tip() {
         json!({ "estimates": [{ "operation": "TRANSFER", "size": 5426, "signatures": 1 }] }),
     );
     assert_same(answered(&reply), &expected);
+    let burn = chain.ask(
+        "/network/fees",
+        json!({
+            "estimates": [{"operation": "BURN", "size": 3428, "signatures": 1}]
+        }),
+    );
+    assert_eq!(answered(&burn)["estimates"][0]["fee_units"], 0);
+    assert_eq!(answered(&burn)["estimates"][0]["fee"], "0");
     // Without estimates the answer has none.
     let reply = chain.ask("/network/fees", json!({}));
     let mut without = expected.clone();

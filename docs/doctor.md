@@ -31,17 +31,6 @@ manager over the system bus. On a host where the time service (`systemd-timedate
 running, the question starts it, as any `timedatectl` call does: it is a read-only service that
 exits again once idle.
 
-It reads the relay's store through a read-only connection, and only while the relay runs. It
-takes the chain's tip from the store itself, so the slot checks and the version floor work with
-the relay's API turned off (`server.http.enabled` set to `false`), as the hardening guide advises
-for a validator's relay. A relay that stops at the very moment the doctor opens its store
-can leave the store's two empty companion files (`-wal` and `-shm`) behind; the relay's next start
-takes them over, and the doctor reads nothing from such a store.
-
-The version-floor line is advisory text: the doctor opens no state, so it reads a milestone entry by the entry's own
-height. On a network that counts its rounds by slot, with an entry above height 1, the line may name that entry up to a
-round before it takes effect; the node itself refuses by the entry in force when it starts.
-
 It takes the home directory from `HOME` and the user's name from `USER`, and never looks either
 up in the system's user database. Without `HOME` it does not run (exit code 3), as `relay run` and
 `forger run` do not.
@@ -64,13 +53,40 @@ What the doctor reads of this node, and what it says it cannot:
   no address for a peer, so `peers.diversity` answers `unknown` and says so. The node's version
   comes from `/network/options` and the block time in force from `/network/configuration`
   (`version.installed`, `version.floor`); if a route cannot be read those checks fall back on the
-  supervisor's record of the version and on the configured block time. `version.peers` counts a
-  peer that reports `4.3.1-heartwood.<release>` (a `v0.1.0-testnet.1` node) as that release, so
-  peers of this release that have not upgraded yet are not newer. Block 2 for
+  local process record and the configured block time. `version.peers` compares software
+  versions. It counts the first testnet build's `4.3.1-heartwood.0.1.0` as `0.1.0`. That build
+  also needs the election upgrade because it lacks the protocol step. Block 2 for
   `onboarding.sync-proof` is read from `/block`; a chain with no block 2 is `fail` (not ready),
   not `unknown`. An API that answers for another chain than the configuration gives `unknown`
   with that reason. A node that cannot be reached or refuses (rate limit, starting, stopping or
   overloaded) gives `unknown` with that reason.
+
+## Check the election upgrade
+
+Run the doctor from the announced release on each host, with the same network and token as the
+running processes. For the default testnet instance, use
+`heartwood doctor --network testnet --check version.floor --check version.installed`.
+Check the results for **each relay and forger before height H**. The forger must already use
+the relay's release when it asks for the round that will produce block H.
+
+- `version.floor` checks the running relay against the local schedule. With the election entry
+  present, version `0.1.0` gives `warn` before H and `fail` from H. The minimum is `0.2.0`.
+  A passing relay still needs the announced schedule. Add `--json` to read the deadline and
+  minimum under `facts.election_height` and `facts.minimum`. The `days` and `hours` estimates
+  use the local tip and block time. A lagging relay can overestimate how long you have.
+- `version.installed` compares each running role with the local executable. A warning after an
+  upgrade can mean the process still runs the old binary. Follow the
+  [upgrade order](operating.md#19-upgrades-and-the-version-floor).
+- A build without the scheduled entry cannot tell you its deadline. Check the announcement and
+  `heartwood version --verbose` even when the version check passes. A release tag such as
+  `v0.2.0-testnet.1` identifies a build. Its plain software version is `0.2.0`. The testnet
+  counter restarts for each version.
+
+The election's network requirements take effect at H, even inside a round. The election rules
+take effect at the first produced round opener at or above H. The doctor reads the relay's tip
+from its local API. With that API off, this build has no store reader for the doctor. An
+`unknown` result still shows a configured election deadline when the tip or the running version
+could not be verified. Check the upgrade on a synced relay and verify each local process.
 
 ## Running it
 
@@ -85,14 +101,18 @@ heartwood doctor mcp [--token T] [--network N]
 ```
 
 - The instance is found as every role command finds it, from the same flags, `config.json` and
-  `CORE_PATH_*` variables. An instance whose directories come from `CORE_PATH_*` needs the same
+  `HEARTWOOD_PATH_*` variables. An instance whose directories come from `HEARTWOOD_PATH_*` needs the same
   variables when the doctor runs.
 - `--role all`, the default, examines every role found on this host: a role that runs, or whose
   run files (its lock, pid or supervisor state) are there. A key file alone is not a forger: on a
   host where no forger runs or ran, `keys.stray` reports it and the forger's checks are skipped.
-  `--role relay` or `--role forger` limits the run to one; the other role's checks are listed as
-  skipped. `--role core` examines the core role (a relay and its forger in one process): the
-  relay's, the forger's and the host's checks; `--role indexer` the indexer's and the host's.
+  `--role relay` and `--role forger` limit the run to one role and the host. `--role core` examines
+  both roles and the host. `--role indexer` checks the host and the indexer. Its `process.roles`
+  finding reports on the indexer's run files. Its `config.load` finding checks the indexer options
+  and the single pinned relay in `peers.json`, even before the first start. The JSON report's
+  `scope.roles` lists selected roles with run files. The indexer's relay lock does not count
+  as a second running role. `host.memory` checks the indexer for swap. There is no indexer
+  sizing estimate for `host.resources`. Checks left out by the selector are skipped.
 - `--check ID` runs only the named checks (repeat it for several); `heartwood doctor checks`
   lists the ids.
 - `--window` sets how far back the log and store checks look, from `5m` to `24h` (default
@@ -179,7 +199,7 @@ example below is shortened.
 {
   "format": "heartwood-doctor-report/2",
   "createdAt": "2026-10-02T14:03:11.000Z",
-  "tool": {"version": "0.1.0", "features": ["devnet"]},
+  "tool": {"version": "0.2.0", "features": ["devnet"]},
   "scope": {"instance": "heartwood-testnet", "network": "testnet", "roles": ["relay", "forger"],
             "profile": "default", "windowMinutes": 60},
   "redaction": {"addresses": true, "identity": false, "untrustedOmitted": 0},

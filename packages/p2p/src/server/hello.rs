@@ -57,7 +57,7 @@ pub struct HelloGate {
 impl HelloGate {
     /// Judge the hello in `payload`; this node's own hello when the peer's is accepted, or the
     /// refusal's code, after the refusal is scored.
-    pub fn answer(&self, payload: &[u8]) -> Result<Vec<u8>, &'static str> {
+    pub fn answer(&self, payload: &[u8]) -> Result<(Vec<u8>, hello::Hello), &'static str> {
         let chain = self.node.chain();
         let judged = judge_hello(&self.identity, &*chain, payload, self.peer, self.kind);
         match judged {
@@ -76,12 +76,22 @@ impl HelloGate {
                     .and_then(|own| own.to_bytes().ok());
                 let own = own.ok_or_else(|| self.no_chain())?;
                 (self.accepted)(&accepted.remote);
-                Ok(own)
+                Ok((own, accepted.remote))
             }
             Err(JudgeError::NoChain) => Err(self.no_chain()),
             Err(JudgeError::Refused(refusal)) => {
                 let code = refusal.code();
-                heartwood_kernel::debug!("Refused the hello of {}: {code}", self.ip);
+                if refusal == crate::handshake::HelloRefusal::IncompatibleProtocol {
+                    let (tip, floor) = chain.network_tip();
+                    let protocol = chain.milestones().protocol_at(tip);
+                    let floors = floor.minimum_versions.as_deref().unwrap_or_default();
+                    heartwood_kernel::warning!(
+                        "Refused the hello of {}: {code} at height {tip}. Check for an upgrade to protocol {protocol} (software floors {floors:?})",
+                        self.ip
+                    );
+                } else {
+                    heartwood_kernel::debug!("Refused the hello of {}: {code}", self.ip);
+                }
                 Err(self.scored(code))
             }
         }

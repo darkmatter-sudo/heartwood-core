@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## v0.2.0-testnet.1
+
+- Upgrade all testnet nodes before height 36,000. Protocol 3 and a minimum peer version of 0.2.0 take effect at that height.
+- From the first produced round opener at or above 36,000, election checks run every three rounds. New jail terms last 68 checks. A validator that misses every assignment for 24 complete rounds is temporarily resigned once the covering block is final.
+- Network status and signed validator attestations include the full release label when available.
+- A syncing node no longer disconnects a matching peer while its own finality advances during the check.
+- Relay pools count blocks produced in the last three rounds as online evidence for votes. The validator list and detail routes report the relay's `vote_offline` check.
+
+## v0.1.0-testnet.7
 
 - The updater reports stopped forgers and gives the command to start an affected forger once its relay is synced.
 - An update that needs to wait for a relay with no API refuses before stopping any role and points to `--no-restart`.

@@ -45,10 +45,9 @@ are decimal strings of base units (`primitives.md`).
 An entry takes effect at the first block whose height is at or after the entry's `height` and that opens
 a round (`blocks.md`, Round start). A block before that block is judged under the values in force
 before the entry (the round starts that decide it are judged under those values too), and a milestone
-never changes a block that was applied. A public network's first entry is at height 1, which opens a
-round, so this rule differs from a plain comparison of heights only for an entry at a height inside a
-round, which a development network may use. This is the finality specification's rule for every
-milestone by height.
+never changes a block that was applied. On a chain by slot, the opening block depends on
+which slots produced blocks. Use the height that actually opened the round. A height reached
+inside the round counts for the stored fingerprint check even while the old rules still apply.
 
 `dynamicFees.addonBytes` is one key whose value is an object: an entry that sets it sets only the
 names it holds, and the names it omits keep their value. The object merges name by name from entry
@@ -83,10 +82,35 @@ before an unknown name inside this object.
 | `finality.roundsBySlot` | consensus | A boolean switch of the finality release: `true` makes a round `activeValidators` consecutive slots from the entry's activation (a boolean is never an integer). The loader reads and merges it like any other switch; which block opens the first slot round is a rule of that release. The value type, a boolean, is a first choice that the finality specification has not yet confirmed |
 | `finality.fieldsFrom` | consensus | A boolean switch of the finality release: `true` lifts the zero rule of the header's two finality fields and its validator-set hash from the entry's activation, and the header rules of the lifted fields apply instead (`blocks.md`, `docs/finality.md` section 5; a boolean is never an integer). The switch goes one way, is turned on only by the first entry and only with `finality.roundsBySlot` set to `true` in force (the three file rules under Order of refusals for `milestones.json` below). The block lift applies to every block after the genesis block; the genesis block keeps its zero finality fields and is judged only by `genesis.md` (the lift does not apply to it) |
 | `finality.rulesFrom` | consensus | A boolean switch of the finality release: `true` enforces finality from the entry's activation: the rules that `docs/finality.md` states as applying from enforcement apply (header rules 2 and 3, the finality terms of the fork choice, the gated set change, evidence and the stall rule; sections 5, 7, 9, 11 and 13), and rules 2 and 3 refuse instead of being counted (`blocks.md`, row 5a; a boolean is never an integer). The switch goes one way, is turned on only by the first entry and only with `finality.fieldsFrom` set to `true` in force (the three file rules under Order of refusals for `milestones.json` below). Enforcement applies to every block after the genesis block, from the lift; the genesis block keeps its zero finality fields and is judged only by `genesis.md`. A chain whose milestone values set `finality.fieldsFrom` but never `finality.rulesFrom` keeps the finality of the lift in shadow: rules 2 and 3 are computed and counted, never refused, and none of the rules of enforcement applies (its fork choice is that of `docs/finality.md` section 7 without the finality terms, with neither rollback of the earlier fork handling) |
-| `finality.electionCheckRounds` | consensus | The cadence of the election check (`docs/finality.md` section 11): an integer from 1 to 2^32 − 1; 24 when absent; the public test network and mainnet write 24, a gate devnet writes 1 |
+| `finality.electionCheckRounds` | consensus | The cadence of the election check (`docs/finality.md` section 11): an integer from 1 to 2^32 − 1; 24 when absent. The election milestone sets 3 |
 | `finality.stallAlertRounds`, `finality.stallPauseRounds` | consensus | The stall thresholds (`docs/finality.md` section 13): integers from 1 to 2^32 − 1, the alert below the pause (`bad_value` otherwise); at an entry that sets either, the alert is compared with the pause using for each threshold the value in force at the entry: its own value, else that of the last earlier entry that sets it, else the value when absent; 4 and 24 when absent; the public networks write 4 and 24 |
-| `finality.jailElectionChecks`, `finality.withheldRounds` | consensus | `J` and `R` (`docs/finality.md` section 9.3): integers from 1 to 2^32 − 1; 8 and 128 when absent; the public networks write 8 and 128 |
+| `finality.jailElectionChecks`, `finality.withheldRounds` | consensus | `J` and `R` (`docs/finality.md` section 9.3): integers from 1 to 2^32 − 1; 8 and 128 when absent. The election milestone sets only `J` to 68 |
+| `finality.inactivityRounds` | consensus | Number of complete assigned rounds without production required for automatic temporary resignation. Disabled until set. The election milestone sets 24 |
 | `finality.recovery` | consensus | A recovery record (`docs/finality.md` section 14.2), an event of its own and not a value in force: it is never merged, inherited or replaced by a later entry. The object `{ "round", "setId", "anchor": { "height", "blockId" }, "validators" }` with exactly these members: `round` from 2 to 2^32 − 1, `setId` from 1 to 2^32 − 1, `anchor.height` from 1 to 2^32 − 2, `anchor.blockId` and each validator 64 lowercase hexadecimal digits, and `validators` exactly as many accounts as the first entry's `activeValidators` (1 when it sets none), in strictly ascending bytewise order (`bad_value`, naming the member, for anything else). It is read after the other values of its entry. Its four file rules follow Order of refusals for `milestones.json` below |
+
+**Election milestone.** A chain that enforces finality from genesis may set
+`finality.electionCheckRounds = 3`, `finality.jailElectionChecks = 68` and
+`finality.inactivityRounds = 24` together once, at genesis or in one later entry. The later
+entry may also carry network keys. It leaves other consensus values unchanged. The rules
+apply to opening logic and transactions from the first produced round opener at or above the
+entry height. Preserve existing jail and withholding bounds and any pending election.
+See [finality](../finality.md) for counting complete rounds on finalized history.
+
+The testnet and enforced development presets share `ELECTION_MILESTONE_HEIGHT`.
+The election entry at H = 36,000 follows the unchanged testnet rewards entry at 32,437.
+Its consensus fingerprint is
+`5868ce3a5bce6b4bb7071346ccd6e4715403e3fe287c7a979d2fe5982a95b572`.
+The same entry at H sets `protocolVersion` to 3 and
+`p2p.minimumVersions` to `[">=0.2.0"]`. Until H the testnet keeps protocol 2 and
+`[">=0.1.0"]`. A floor set together with a protocol version applies at the entry
+height, including inside a round. A standalone floor follows the round rule.
+Use the local tip for these network checks, including at startup and on connections
+opened before H. Only the consensus keys wait for the produced opener in this entry.
+
+An enforced development network that sets its own election cadence at genesis keeps
+that schedule. It can append earlier test entries without inheriting the testnet height.
+A development network can also supply all five settings at its own activation height.
+A directory copy of an embedded network's milestones must match the release byte for byte.
 
 **Scope.** A key is consensus-scope when it changes what makes a block or transaction valid, and
 network-scope when it only decides which peers a node talks to. Only consensus-scope keys enter a
@@ -170,14 +194,22 @@ refused (`rules_from_not_at_start`); a later entry that sets it to `true` again 
 accepted. An entry that sets `finality.rulesFrom` to `true` while the `finality.fieldsFrom` in force at that entry
 (its own value, or else the last earlier entry's) is not `true` is refused (`rules_from_without_fields_from`); since
 `finality.fieldsFrom` needs `finality.roundsBySlot`, enforcement on a chain by height cannot arise. In a file with no
-entry that sets `finality.rulesFrom` to `true`, these three rules refuse nothing. An entry other than the first that
-sets one of the five keys `finality.electionCheckRounds`, `finality.stallAlertRounds`, `finality.stallPauseRounds`,
-`finality.jailElectionChecks`, `finality.withheldRounds` is refused (`finality_parameter_not_at_start`), and so is a
-first entry that sets one of them without setting `finality.rulesFrom` to `true` (`finality_parameter_without_rules`), in this order. Then the four rules of `finality.recovery`, in this order, each over the whole file. An entry that carries a record while the `finality.rulesFrom` in force at that entry (its own value, or else the last earlier entry's) is not `true` is refused (`recovery_without_rules`): a recovery needs enforced finality. The first entry, when it carries a record, is refused (`recovery_in_first_entry`): a record belongs to a later release's entry. An entry that carries a record beside another key of consensus scope is refused (`recovery_not_alone`); `protocolVersion` and `p2p.minimumVersions` are of network scope and may sit beside it. A record whose `round` or `setId` is not above those of the record of every earlier entry is refused (`recovery_not_increasing`). A file with no record is judged as before.
+entry that sets `finality.rulesFrom` to `true`, these three rules refuse nothing. Then check the finality parameters in this order.
+
+1. Check entries after the first in file order. A finality parameter requires the complete
+   election milestone as defined above, with no previous activation. Refuse any other
+   parameter change as `finality_parameter_not_at_start`. A complete later milestone without
+   enforced finality gives `finality_parameter_without_rules`.
+2. A first entry that sets any finality parameter without setting `finality.rulesFrom` to
+   `true` gives `finality_parameter_without_rules`. A first entry setting
+   `finality.inactivityRounds` without the specified three values gives `bad_value`.
+   Without this key the original first-entry ranges and defaults apply.
+
+Then the four rules of `finality.recovery`, in this order, each over the whole file. An entry that carries a record while the `finality.rulesFrom` in force at that entry (its own value, or else the last earlier entry's) is not `true` is refused (`recovery_without_rules`): a recovery needs enforced finality. The first entry, when it carries a record, is refused (`recovery_in_first_entry`): a record belongs to a later release's entry. An entry that carries a record beside another key of consensus scope is refused (`recovery_not_alone`); `protocolVersion` and `p2p.minimumVersions` are of network scope and may sit beside it. A record whose `round` or `setId` is not above those of the record of every earlier entry is refused (`recovery_not_increasing`). A file with no record is judged as before.
 
 **Transaction rules of a network that enforces finality.** In a file whose first entry sets `finality.rulesFrom` to `true`, a later entry (not the first) that lists a `transaction.formats` other than the first format only, or sets a `block.maxTransactionBytes` above 32,768, is refused (`transaction_rules_not_default`; the detail names the key and the height, and the first such entry in file order is named, its formats key before its limit). This rule is judged after the rules of `finality.recovery` and before the release's rules over the file. Finality proofs read transactions under the default rules (`docs/finality.md` section 15), so a network that relies on proofs must not set other values. A limit of 32,768 or below, and a file whose first entry does not set `finality.rulesFrom` to `true`, are accepted as before.
 
-**Order with the asset release's rules.** Under the loader of the asset release (`assets.md`, section 7), the record of an entry is read with the other values of its entry, before the bound on the fee floor and before the release's rules of the entry. After the rules of the five finality parameter keys, the four rules of `finality.recovery` run first over the file, and the release's rules over the file (`assets.md`, section 7, Order of the checks, (c)) run after them. So a file that breaks a rule of both is refused with the code of the record's rule. The loader that does not read the release's keys runs only the rules of this file.
+**Order with the asset release's rules.** Under the loader of the asset release (`assets.md`, section 7), the record of an entry is read with the other values of its entry, before the bound on the fee floor and before the release's rules of the entry. After the rules of the finality parameter keys, the four rules of `finality.recovery` run first over the file, and the release's rules over the file (`assets.md`, section 7, Order of the checks, (c)) run after them. So a file that breaks a rule of both is refused with the code of the record's rule. The loader that does not read the release's keys runs only the rules of this file.
 
 Refusal codes of this file: `bad_json`, `unknown_key`, `missing_key`, `renamed_key`, `bad_value`,
 `unknown_version`, `not_increasing`, `rounds_by_slot_reverted`, `active_validators_changed`, `block_time_changed`,

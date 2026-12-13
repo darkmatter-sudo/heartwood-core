@@ -1650,7 +1650,7 @@ where
     /// Disconnect the peers whose version no longer passes the version gate (a milestone change).
     pub fn disconnect_invalid_peers(&self) {
         let (chain, options) = (&self.p.chain, &self.p.options);
-        let milestone = chain.milestone_at_tip();
+        let milestone = chain.network_tip().1;
         for peer in self.all() {
             let version = peer.with(|p| p.version.clone());
             let (ranges, name) = (&options.minimum_versions, &chain.network().name);

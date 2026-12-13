@@ -27,7 +27,7 @@ use heartwood_state::machine::Tip;
 use heartwood_state::names::NameRecord;
 use heartwood_state::round_state::RoundState;
 use heartwood_state::supply::SupplyCounters;
-use heartwood_state::validators::ValidatorSet;
+use heartwood_state::validators::{ValidatorRecord, ValidatorSet};
 use thiserror::Error;
 
 use crate::errors::ApiError;
@@ -151,6 +151,11 @@ pub enum ProofOutcome {
         /// The round of the recovery.
         round: u32,
     },
+    /// A finality milestone took effect within the proof span. Refresh the trusted point.
+    CrossesMilestone {
+        /// The opening block that applied the new rules.
+        height: u32,
+    },
     /// The change at `height` is followed by more headers before it is final than a proof holds,
     /// or one block's changes pass a limit of a proof (`height` is then the target's).
     SegmentOverLimit {
@@ -266,6 +271,14 @@ pub trait FinalityRulesSource: Send + Sync {
     fn enforced_tip(&self) -> Read<Option<EnforcedTip>>;
 }
 
+/// The validator directory's two readings of the same relay record.
+pub struct ValidatorLiveness {
+    /// The newest announcement in the display window.
+    pub attestation: Option<VersionEntry>,
+    /// Whether the vote pool's offline rule would refuse this target, when known.
+    pub vote_offline: Option<bool>,
+}
+
 /// The state at the tip: the records the state routes show.
 pub trait StateView: Send + Sync {
     /// The account at `address`, `None` when it has never been credited.
@@ -284,6 +297,16 @@ pub trait StateView: Send + Sync {
     fn ranking(&self) -> BoxFuture<'_, Read<Arc<Ranking>>>;
     /// The newest attestation this node holds of the validator at `account`.
     fn attestation(&self, account: Address) -> BoxFuture<'_, Read<Option<VersionEntry>>>;
+    /// Views without a pool policy can report only the attestation.
+    fn liveness(&self, record: &ValidatorRecord) -> BoxFuture<'_, Read<ValidatorLiveness>> {
+        let entry = self.attestation(record.account);
+        Box::pin(async move {
+            Ok(ValidatorLiveness {
+                attestation: entry.await?,
+                vote_offline: None,
+            })
+        })
+    }
     /// The finalized height of the state's tally at the tip, on a chain whose milestone values set
     /// `finality.fieldsFrom`; `None` on every other chain. The default is a view that keeps no
     /// tally.

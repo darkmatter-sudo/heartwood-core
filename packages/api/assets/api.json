@@ -3,7 +3,7 @@
   "info": {
     "title": "IceRoot node API",
     "version": "2",
-    "description": "The read and submit interface of a relay, in the style of Mesh 1.5.1 and not compatible with it. Routes marked as served by the indexer are answered by the relay with `not_supported`. The Mesh routes `/account/coins`, `/call` and `/construction/*` are not served."
+    "description": "The relay and indexer HTTP API. Paths are relative to /api. Conditional operations depend on the network features in force for the next block. Check /network/configuration for the active features."
   },
   "servers": [
     {
@@ -49,7 +49,7 @@
         "tags": [
           "Network"
         ],
-        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the relay and indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
         "requestBody": {
           "required": true,
           "content": {
@@ -90,7 +90,7 @@
         "tags": [
           "Network"
         ],
-        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the relay and indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
         "requestBody": {
           "required": true,
           "content": {
@@ -131,7 +131,7 @@
         "tags": [
           "Network"
         ],
-        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the relay and indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
         "requestBody": {
           "required": true,
           "content": {
@@ -172,7 +172,7 @@
         "tags": [
           "Network"
         ],
-        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the relay and indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
         "requestBody": {
           "required": true,
           "content": {
@@ -213,7 +213,7 @@
         "tags": [
           "Network"
         ],
-        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the relay and indexer. BURN estimates apply only to ROOT. For an issued asset, multiply min_fee by ceil(max(0, size - signatures × witness_allowance[\"ml-dsa-65\"]) / 2).",
         "requestBody": {
           "required": true,
           "content": {
@@ -254,7 +254,7 @@
         "tags": [
           "Blocks"
         ],
-        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the relay and indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
         "requestBody": {
           "required": true,
           "content": {
@@ -295,7 +295,7 @@
         "tags": [
           "Blocks"
         ],
-        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the relay and indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
         "requestBody": {
           "required": true,
           "content": {
@@ -418,7 +418,7 @@
         "tags": [
           "Accounts"
         ],
-        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the relay and indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
         "requestBody": {
           "required": true,
           "content": {
@@ -459,7 +459,7 @@
         "tags": [
           "Accounts"
         ],
-        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the relay and indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
         "requestBody": {
           "required": true,
           "content": {
@@ -1025,7 +1025,7 @@
             }
           },
           "default": {
-            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "description": "A proof_crosses_milestone refusal requires an independently trusted point at or after details.height.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1536,7 +1536,7 @@
         },
         "responses": {
           "200": {
-            "description": "The answer",
+            "description": "Active snapshot history. Each row includes the deprecated seated alias and may include the equal within_cutoff. See /finality/rounds for assignments on an enforced network.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1842,7 +1842,7 @@
         },
         "responses": {
           "200": {
-            "description": "The answer",
+            "description": "Validator records at one stamp, including resignation details for automatically resigned accounts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1897,7 +1897,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "software_version": {
+                      "type": "string"
+                    },
+                    "release": {
+                      "$ref": "#/components/schemas/ReleaseLabel"
+                    }
+                  }
                 }
               }
             }
@@ -2078,6 +2086,293 @@
           }
         }
       }
+    },
+    "/asset/exits": {
+      "post": {
+        "summary": "Asset exits",
+        "tags": [
+          "Assets"
+        ],
+        "description": "Served by the relay when assets are enabled for the next block. Otherwise the route is unavailable (route_not_found).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetExitsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetExitsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/lock": {
+      "post": {
+        "summary": "One lock",
+        "tags": [
+          "Accounts"
+        ],
+        "description": "Served by the relay when time locks or HTLCs are enabled for the next block. Otherwise the route is unavailable (route_not_found).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LockRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LockResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/locks": {
+      "post": {
+        "summary": "Open locks for an account",
+        "tags": [
+          "Accounts"
+        ],
+        "description": "Served by the relay when time locks or HTLCs are enabled for the next block. Otherwise the route is unavailable (route_not_found).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountLocksRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountLocksResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/asset/transactions": {
+      "post": {
+        "summary": "Transactions involving the asset",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer when assets are enabled for the next block. Otherwise the route is unavailable (route_not_found).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerAssetTransactionsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexerAssetTransactionsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/asset/holders": {
+      "post": {
+        "summary": "Balances by holder at a block",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer when assets are enabled for the next block. Otherwise the route is unavailable (route_not_found).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerAssetHoldersRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexerAssetHoldersResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/lock/list": {
+      "post": {
+        "summary": "Lock history",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer when time locks or HTLCs are enabled for the next block. Otherwise the route is unavailable (route_not_found).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerLockListRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexerLockListResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/swap/list": {
+      "post": {
+        "summary": "Executed swaps",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer when swaps are enabled for the next block. Otherwise the route is unavailable (route_not_found).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerSwapListRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexerSwapListResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2099,7 +2394,8 @@
         "required": [
           "blockchain",
           "network"
-        ]
+        ],
+        "additionalProperties": false
       },
       "Currency": {
         "type": "object",
@@ -2168,13 +2464,15 @@
         "properties": {
           "index": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "maximum": 4294967295
           },
           "hash": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "TransactionIdentifier": {
         "type": "object",
@@ -2186,7 +2484,8 @@
         },
         "required": [
           "hash"
-        ]
+        ],
+        "additionalProperties": false
       },
       "OperationIdentifier": {
         "type": "object",
@@ -2210,7 +2509,8 @@
         },
         "required": [
           "address"
-        ]
+        ],
+        "additionalProperties": false
       },
       "ValidatorIdentifier": {
         "type": "object",
@@ -2222,7 +2522,20 @@
           "address": {
             "type": "string"
           }
-        }
+        },
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "required": [
+              "address"
+            ]
+          }
+        ]
       },
       "Operation": {
         "type": "object",
@@ -2614,22 +2927,32 @@
         "type": "object",
         "properties": {
           "operation": {
-            "type": "string"
+            "type": "string",
+            "description": "BURN estimates apply only to ROOT. For an issued asset, multiply min_fee by ceil(max(0, size - signatures × witness_allowance[\"ml-dsa-65\"]) / 2)."
           },
           "size": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "maximum": 4294967295,
+            "description": "The active network transaction size limit also applies."
           },
           "signatures": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "maximum": 5
+          },
+          "units": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Available with asset release features. For TIME_LOCK_TRANSFER use the number of entries, otherwise 1."
           }
         },
         "required": [
           "operation",
           "size",
           "signatures"
-        ]
+        ],
+        "additionalProperties": false
       },
       "Submission": {
         "type": "object",
@@ -2737,6 +3060,13 @@
           },
           "attestation": {
             "$ref": "#/components/schemas/ValidatorAttestation"
+          },
+          "vote_offline": {
+            "type": "boolean",
+            "description": "True if this relay's offline rule would refuse a vote naming this validator at the reported tip. Absence means unknown."
+          },
+          "resignation": {
+            "$ref": "#/components/schemas/AutomaticResignation"
           }
         },
         "required": [
@@ -2810,6 +3140,9 @@
                 "type": "integer",
                 "minimum": 1,
                 "description": "On a network that enforces finality: the finalized height of the answering process at the tip; absent on every other network."
+              },
+              "release": {
+                "$ref": "#/components/schemas/ReleaseLabel"
               }
             },
             "required": [
@@ -3718,6 +4051,9 @@
               "election_height",
               "role"
             ]
+          },
+          "resignation": {
+            "$ref": "#/components/schemas/AutomaticResignation"
           }
         },
         "required": [
@@ -3909,7 +4245,7 @@
       },
       "FinalityConfigurationResponse": {
         "type": "object",
-        "description": "The eight values from threshold to withheld_rounds are present on a network that enforces finality only.",
+        "description": "Finality rules at the stamped tip. An enforced network also reports inactivity_rounds once the rule is active.",
         "properties": {
           "block_identifier": {
             "$ref": "#/components/schemas/BlockIdentifier"
@@ -3967,6 +4303,11 @@
             "type": "integer",
             "minimum": 0,
             "description": "finality.withheldRounds."
+          },
+          "inactivity_rounds": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Complete silent rounds triggering automatic temporary resignation."
           }
         },
         "required": [
@@ -4633,6 +4974,15 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 100
+          },
+          "creator": {
+            "type": "string",
+            "description": "Creator address. Requires the asset layer in the committed state."
+          },
+          "symbol": {
+            "type": "string",
+            "description": "Exact asset symbol. Requires the asset layer in the committed state.",
+            "pattern": "^[A-Z0-9]{1,12}$"
           }
         },
         "required": [
@@ -4658,174 +5008,520 @@
       },
       "IndexerEventsBlocksRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           }
         },
         "required": [
           "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+        ]
       },
       "IndexerSearchTransactionsRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "operator": {
+            "type": "string",
+            "enum": [
+              "and",
+              "or"
+            ]
+          },
+          "max_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "min_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "transaction_identifier": {
+            "$ref": "#/components/schemas/TransactionIdentifier"
+          },
+          "account_identifier": {
+            "$ref": "#/components/schemas/AccountIdentifier"
+          },
+          "address": {
+            "type": "string"
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "status": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "sender": {
+            "type": "string"
+          },
+          "recipient": {
+            "type": "string"
+          },
+          "memo": {
+            "type": "string"
           }
         },
         "required": [
           "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+        ]
       },
       "IndexerSearchBlocksRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "validator_identifier": {
+            "$ref": "#/components/schemas/ValidatorIdentifier"
+          },
+          "min_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "max_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "min_time_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "max_time_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           }
         },
         "required": [
           "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+        ]
       },
       "IndexerSearchMissedSlotsRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "validator_identifier": {
+            "$ref": "#/components/schemas/ValidatorIdentifier"
+          },
+          "min_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "max_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "min_time_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "max_time_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           }
         },
         "required": [
           "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+        ]
       },
       "IndexerSearchVotesRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "voter": {
+            "type": "string"
+          },
+          "validator_identifier": {
+            "$ref": "#/components/schemas/ValidatorIdentifier"
+          },
+          "min_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "max_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           }
         },
         "required": [
           "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+        ]
       },
       "IndexerAccountReceivedRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "account_identifier": {
+            "$ref": "#/components/schemas/AccountIdentifier"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "issue",
+                "transfer",
+                "donation",
+                "reward",
+                "asset_create",
+                "time_lock_claim",
+                "htlc_claim",
+                "htlc_refund",
+                "swap"
+              ]
+            }
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "min_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "max_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           }
         },
         "required": [
-          "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+          "network_identifier",
+          "account_identifier"
+        ]
       },
       "IndexerAccountKeysRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "account_identifier": {
+            "$ref": "#/components/schemas/AccountIdentifier"
+          },
+          "include_keys": {
+            "type": "boolean"
+          },
+          "min_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "max_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
           }
         },
         "required": [
-          "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+          "network_identifier",
+          "account_identifier"
+        ]
       },
       "IndexerValidatorRoundsRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "validator_identifier": {
+            "$ref": "#/components/schemas/ValidatorIdentifier"
+          },
+          "min_round": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "max_round": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           }
         },
         "required": [
-          "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+          "network_identifier",
+          "validator_identifier"
+        ]
       },
       "IndexerValidatorTermsRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "validator_identifier": {
+            "$ref": "#/components/schemas/ValidatorIdentifier"
+          },
+          "block_identifier": {
+            "$ref": "#/components/schemas/PartialBlockIdentifier"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           }
         },
         "required": [
-          "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+          "network_identifier",
+          "validator_identifier"
+        ]
       },
       "IndexerValidatorSharingRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "validator_identifier": {
+            "$ref": "#/components/schemas/ValidatorIdentifier"
+          },
+          "block_identifier": {
+            "$ref": "#/components/schemas/PartialBlockIdentifier"
+          },
+          "voter": {
+            "type": "string"
+          },
+          "window_days": {
+            "type": "integer",
+            "enum": [
+              30,
+              90,
+              365
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           }
         },
         "required": [
-          "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+          "network_identifier",
+          "validator_identifier"
+        ]
       },
       "IndexerValidatorDeclarationsRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "validator_identifier": {
+            "$ref": "#/components/schemas/ValidatorIdentifier"
+          },
+          "block_identifier": {
+            "$ref": "#/components/schemas/PartialBlockIdentifier"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           }
         },
         "required": [
-          "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+          "network_identifier",
+          "validator_identifier"
+        ]
       },
       "IndexerValidatorFundingRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "validator_identifier": {
+            "$ref": "#/components/schemas/ValidatorIdentifier"
+          },
+          "block_identifier": {
+            "$ref": "#/components/schemas/PartialBlockIdentifier"
           }
         },
         "required": [
-          "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+          "network_identifier",
+          "validator_identifier"
+        ]
       },
       "IndexerValidatorReliabilityRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "validator_identifier": {
+            "$ref": "#/components/schemas/ValidatorIdentifier"
+          },
+          "block_identifier": {
+            "$ref": "#/components/schemas/PartialBlockIdentifier"
+          },
+          "windows": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "integer",
+              "enum": [
+                30,
+                90,
+                365
+              ]
+            }
           }
         },
         "required": [
-          "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+          "network_identifier",
+          "validator_identifier"
+        ]
       },
       "IndexerValidatorSnapshotRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "block_identifier": {
+            "$ref": "#/components/schemas/PartialBlockIdentifier"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           }
         },
         "required": [
           "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+        ]
       },
       "IndexerIndexerStatusRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
@@ -4833,32 +5529,68 @@
         },
         "required": [
           "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+        ]
       },
       "IndexerValidatorPenaltiesRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "validator_identifier": {
+            "$ref": "#/components/schemas/ValidatorIdentifier"
+          },
+          "block_identifier": {
+            "$ref": "#/components/schemas/PartialBlockIdentifier"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           }
         },
         "required": [
-          "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+          "network_identifier",
+          "validator_identifier"
+        ]
       },
       "IndexerFinalityRoundsRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "network_identifier": {
             "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "min_round": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "max_round": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           }
         },
         "required": [
           "network_identifier"
-        ],
-        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+        ]
       },
       "KeyRecord": {
         "type": "object",
@@ -4939,7 +5671,9 @@
             "minimum": 1
           },
           "seated": {
-            "type": "boolean"
+            "type": "boolean",
+            "deprecated": true,
+            "description": "Deprecated alias of within_cutoff. Use /round/validators for actual assignments."
           },
           "vote_weight": {
             "type": "string",
@@ -4948,6 +5682,10 @@
           "voters": {
             "type": "integer",
             "minimum": 0
+          },
+          "within_cutoff": {
+            "type": "boolean",
+            "description": "Active snapshot rank from 1 through the seat count. False without a rank."
           }
         },
         "required": [
@@ -4956,6 +5694,14 @@
           "vote_weight",
           "voters"
         ]
+      },
+      "ReleaseLabel": {
+        "type": "string",
+        "minLength": 5,
+        "maxLength": 23,
+        "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*)?$",
+        "description": "Exact build stamp, including any leading v. Present only when the software version, +hw. and the entire stamp fit in 32 bytes. Informational only.",
+        "example": "v0.2.0-testnet.1"
       },
       "ValidatorAttestation": {
         "type": "object",
@@ -4966,6 +5712,9 @@
           },
           "software_version": {
             "type": "string"
+          },
+          "release": {
+            "$ref": "#/components/schemas/ReleaseLabel"
           }
         },
         "required": [
@@ -5057,6 +5806,447 @@
         "required": [
           "name",
           "status"
+        ]
+      },
+      "AssetExitsResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer"
+          },
+          "exits": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "exits"
+        ]
+      },
+      "LockResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer"
+          },
+          "lock": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "lock"
+        ]
+      },
+      "AccountLocksResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer"
+          },
+          "locks": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "locks"
+        ]
+      },
+      "IndexerAssetTransactionsResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer"
+          },
+          "transactions": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "transactions"
+        ]
+      },
+      "IndexerAssetHoldersResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer"
+          },
+          "holders": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "holders"
+        ]
+      },
+      "IndexerLockListResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer"
+          },
+          "locks": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "locks"
+        ]
+      },
+      "IndexerSwapListResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer"
+          },
+          "swaps": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "swaps"
+        ]
+      },
+      "AssetExitsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "asset_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "network_identifier",
+          "asset_id"
+        ]
+      },
+      "LockRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "lock_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "network_identifier",
+          "lock_id"
+        ]
+      },
+      "AccountLocksRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "account_identifier": {
+            "$ref": "#/components/schemas/AccountIdentifier"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "sender",
+              "recipient"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "time-lock",
+              "htlc"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open"
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "network_identifier",
+          "account_identifier"
+        ]
+      },
+      "IndexerAssetTransactionsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "asset_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "min_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "max_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "network_identifier",
+          "asset_id"
+        ]
+      },
+      "IndexerAssetHoldersRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "asset_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "block_identifier": {
+            "$ref": "#/components/schemas/PartialBlockIdentifier"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "network_identifier",
+          "asset_id"
+        ]
+      },
+      "IndexerLockListRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "asset_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "sender": {
+            "type": "string"
+          },
+          "recipient": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "time-lock",
+              "htlc"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "claimed",
+              "refunded"
+            ]
+          },
+          "min_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "max_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "IndexerSwapListRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "offer_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "maker": {
+            "type": "string"
+          },
+          "taker": {
+            "type": "string"
+          },
+          "min_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "max_block": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "AutomaticResignation": {
+        "type": "object",
+        "description": "Shown during automatic temporary resignation. The assigned seat can outlast eligibility.",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "inactivity"
+            ]
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Opening block that applied the status."
+          },
+          "last_inactive_round": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Last round of the qualifying run."
+          },
+          "earliest_revoke_height": {
+            "type": "integer",
+            "minimum": 1,
+            "nullable": true,
+            "description": "Decision height plus the current delay plus one. Null if unavailable or beyond the height range."
+          }
+        },
+        "required": [
+          "reason",
+          "height",
+          "last_inactive_round",
+          "earliest_revoke_height"
         ]
       }
     }

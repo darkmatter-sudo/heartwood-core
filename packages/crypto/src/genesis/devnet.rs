@@ -15,6 +15,8 @@ use heartwood_primitives::{Address, Hrp};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
+use crate::managers::config::{ELECTION_MILESTONE_HEIGHT, election_milestone};
+
 use super::body::Requests;
 use super::{Context, GenesisError};
 
@@ -338,7 +340,8 @@ pub fn milestones_json_entries(
 /// entry at height 1 also sets `finality.fieldsFrom` to `true`, so the header carries the finality
 /// fields from the first block above the genesis block. The loader allows the key at height 1
 /// only, and only for a chain by slot, so `fields_from` without `rounds_by_slot` is refused here.
-/// Without it the text is [`milestones_json_entries`]'s, byte for byte.
+/// Without it the text is [`milestones_json_entries`]'s, byte for byte. Enforced devnets
+/// inherit the scheduled election milestone unless they set a genesis cadence or an activation.
 pub fn milestones_json_fields(
     seeds: &DevnetSeeds,
     hrp: Hrp,
@@ -453,6 +456,21 @@ pub fn milestones_json_fields(
     let later: Vec<EntrySetting> = extra.iter().filter(|s| s.height > 1).cloned().collect();
     let mut list = vec![entry];
     list.extend(extra_entries(&later)?);
+    if let Some(height) = ELECTION_MILESTONE_HEIGHT
+        && list
+            .first()
+            .and_then(|first| first.get("finality.rulesFrom"))
+            == Some(&Value::Bool(true))
+        && !extra.iter().any(|s| {
+            s.key == "finality.inactivityRounds"
+                || (s.height == 1 && s.key == "finality.electionCheckRounds")
+        })
+    {
+        // Explicit lab schedules take precedence. A height collision is refused by the loader.
+        let index = list
+            .partition_point(|e| e.get("height").and_then(Value::as_u64) < Some(u64::from(height)));
+        list.insert(index, election_milestone(height));
+    }
     let mut text = serde_json::to_string_pretty(&json!({"milestones": list}))
         .map_err(|error| GenesisError::refused("bad_value", error.to_string()))?;
     text.push('\n');

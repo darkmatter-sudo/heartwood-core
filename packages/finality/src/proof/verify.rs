@@ -28,8 +28,10 @@
 //! (`heartwood_primitives::mldsa::selftest::run`); before that every proof is
 //! `verifier_unavailable`, never a verdict.
 
+use heartwood_crypto::Milestones;
 use heartwood_crypto::blocks::BlockId;
 use heartwood_crypto::blocks::merkle::verify_payload;
+use heartwood_crypto::managers::FinalityParameters;
 use heartwood_crypto::transactions::types::{Operation, ProvenKey, RotateTarget, proof_digest};
 use heartwood_crypto::transactions::{Authentication, VerifyError, address_of_key};
 use heartwood_primitives::mldsa::{CrossCheckPolicy, InputKind, VerifyOutcome};
@@ -43,16 +45,73 @@ use super::rules::{Chain, Election, Oracles, PlainEvent, PlainHeader, State, Una
 use super::{Cause, PendingElection, Record, Refusal, RefusalCode, TrustedPoint, TrustedSeat};
 use crate::Params;
 
-/// The parameters a proof is judged under: the network's finality values and its block time (both
-/// first-entry values on a network that enforces finality). Rounds are counted as on a fresh
+/// The caller pins one interval of constant finality settings. Rounds are counted as on a fresh
 /// network: slot 0 is the genesis block's and round 1 holds it (finality.md 3.2); a network with
 /// another origin slot or round is not one this verifier judges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProofParams {
+    /// Inclusive heights for these settings, covering the trusted point and every shown header.
+    pub valid_heights: (u32, u32),
     /// The finality parameters.
     pub finality: Params,
     /// The block time in seconds.
     pub block_time: u32,
+}
+
+/// The genesis settings. Without an independently established opener, these can only be
+/// used below the first scheduled change. See [`proof_params_at`] to resolve that boundary.
+pub fn proof_params(milestones: &Milestones) -> Option<ProofParams> {
+    proof_params_at(milestones, 1, None)
+}
+
+/// Settings for a point the caller trusts at `trusted`. Supply the election opening height A
+/// from independently validated history, never from the peer supplying a proof. With no known
+/// opener for a scheduled H this fails closed from H. For N seats, H ≤ A < H + N.
+/// Recovery decisions require their own independent refresh (finality.md section 15).
+pub fn proof_params_at(
+    milestones: &Milestones,
+    trusted: u32,
+    opener: Option<u32>,
+) -> Option<ProofParams> {
+    let scheduled = milestones
+        .all()
+        .iter()
+        .find(|p| p.inactivity_rounds.is_some())
+        .map(|p| p.height());
+    let valid_heights = match (scheduled, opener) {
+        (None, None) | (Some(1), None | Some(1)) => (1, u32::MAX),
+        (Some(h), None) => (1, h.checked_sub(1)?),
+        (Some(h), Some(a)) if h > 1 && a.checked_sub(h)? < milestones.seats() => {
+            if trusted < a {
+                (1, a.checked_sub(1)?)
+            } else {
+                (a, u32::MAX)
+            }
+        }
+        _ => return None,
+    };
+    // A slot opener may precede the height-based round boundary used by Milestones::at.
+    let active = milestones
+        .all()
+        .iter()
+        .rev()
+        .find(|p| p.height() <= valid_heights.0)?;
+    if !(valid_heights.0..=valid_heights.1).contains(&trusted) || !active.lifts_finality_fields() {
+        return None;
+    }
+    let settings = FinalityParameters::of(active);
+    Some(ProofParams {
+        valid_heights,
+        finality: Params {
+            election_check_rounds: settings.election_check_rounds,
+            jail_election_checks: settings.jail_election_checks,
+            withheld_rounds: settings.withheld_rounds,
+            stall_alert_rounds: settings.stall_alert_rounds,
+            stall_pause_rounds: settings.stall_pause_rounds,
+            ..Params::scaled(active.active_validators.filter(|n| (1..=53).contains(n))?)
+        },
+        block_time: u32::from(active.block_time?),
+    })
 }
 
 impl ProofParams {
@@ -430,7 +489,7 @@ fn plain(entry: &super::codec::Entry, params: &ProofParams) -> PlainHeader {
 /// as the next trusted point.
 ///
 /// The order of the checks: the bytes; the binding (the proof's, then the trusted point's own); the
-/// trusted point's shape; the trusted point and the target the proof names; the rules of
+/// trusted point's shape; the trusted point and the target the proof names; the settings span; the rules of
 /// [`super::rules`]; and last, a dictionary key the replay never read (`key_unreferenced`).
 pub fn verify(
     bytes: &[u8],
@@ -459,6 +518,17 @@ pub fn verify(
     }
     if (proof.target_height, proof.target_id) != (target.height, target.id) {
         return Err(RefusalCode::TargetId.into());
+    }
+    let valid = params.valid_heights.0..=params.valid_heights.1;
+    if !valid.contains(&trusted.height)
+        || !valid.contains(&target.height)
+        || proof
+            .segments
+            .iter()
+            .flatten()
+            .any(|entry| !valid.contains(&entry.header.header().height))
+    {
+        return Err(RefusalCode::CrossesMilestone.into());
     }
     let segments: Vec<Vec<PlainHeader>> = proof
         .segments

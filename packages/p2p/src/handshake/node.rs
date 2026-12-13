@@ -5,7 +5,7 @@
 //! Every function here judges values; the bytes' format is the codec's
 //! (`heartwood_p2p_wire::hello`) and the order of the refusals is [`super::check_hello`]'s.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use heartwood_p2p_wire::hello::Hello;
 use heartwood_primitives::Address;
@@ -18,6 +18,7 @@ use super::{
 use crate::attestation::{node_round, rounds_ahead};
 use crate::node_id::NodeId;
 use crate::tls::PeerKeys;
+use crate::utils::is_valid_version::is_valid_version;
 use crate::view::ChainView;
 
 /// What a node says of itself in its hello, apart from the chain: the chain's side of it
@@ -61,7 +62,7 @@ impl HelloIdentity {
     /// the identity is outside the layout (a version that is not 1 to 32 printable ASCII bytes).
     pub fn local(&self, chain: &dyn ChainView) -> Option<LocalHello> {
         let identity = chain.chain_identity()?;
-        let (protocol_version, next) = announced(chain, chain.last_block().height());
+        let (protocol_version, next) = announced(chain, chain.network_tip().0);
         let local = LocalHello {
             hello: Hello {
                 chain_id: identity.chain_id,
@@ -84,13 +85,23 @@ impl HelloIdentity {
 /// does) and the first entry above it that sets one: what a hello of a node whose tip is at `tip`
 /// states of the protocol, from the entries as the file states them, by their own heights.
 pub fn announced(chain: &dyn ChainView, tip: u32) -> (u16, Option<(u32, u16)>) {
-    let versions = (chain.milestones().entries().iter())
-        .filter_map(|entry| Some((entry.height, entry.values.protocol_version?)));
-    let (passed, ahead): (Vec<_>, Vec<_>) = versions.partition(|(height, _)| *height <= tip);
-    (
-        passed.last().map_or(1, |(_, version)| *version),
-        ahead.first().copied(),
-    )
+    let milestones = chain.milestones();
+    let next = milestones
+        .entries()
+        .iter()
+        .skip_while(|entry| entry.height <= tip)
+        .find_map(|entry| Some((entry.height, entry.values.protocol_version?)));
+    (milestones.protocol_at(tip), next)
+}
+
+/// Recheck an open session even when a peer already spoke the new protocol
+/// before this node crossed the boundary.
+pub(crate) fn current(chain: &dyn ChainView, remote: &Hello) -> bool {
+    let (tip, floor) = chain.network_tip();
+    let (protocol, next) = announced(chain, tip);
+    super::compatible_with(protocol, next, remote)
+        && (chain.milestones().protocol_upgrade(tip).is_none()
+            || is_valid_version(Some(&remote.version), floor, &[], &chain.network().name))
 }
 
 /// The registrations of `chain`, as the validator check reads them: the node keys a validator
@@ -126,6 +137,9 @@ pub fn judge_hello(
 ) -> Result<Accepted, JudgeError> {
     let local = identity.local(chain).ok_or(JudgeError::NoChain)?;
     let accepted = accept_hello(&local, bytes, authenticated).map_err(JudgeError::Refused)?;
+    if !current(chain, &accepted.remote) {
+        return Err(JudgeError::Refused(HelloRefusal::IncompatibleProtocol));
+    }
     check_validator_by_id(&accepted, kind, authenticated, &ChainKeys(chain))
         .map_err(JudgeError::Refused)?;
     Ok(accepted)
@@ -156,6 +170,24 @@ pub fn dialer_hellos(
         let keys = Arc::clone(&keys);
         let ip = address.ip();
         let expected = move || keys.dialed(ip);
-        HelloExchange::new(local, Arc::new(expected)).ok()
+        let held = Arc::new(Mutex::new(None));
+        let record = Arc::clone(&held);
+        let view = Arc::clone(&chain);
+        let mut exchange = HelloExchange::checked(local, Arc::new(expected), move |remote| {
+            if !current(&*view, remote) {
+                return Err(HelloRefusal::IncompatibleProtocol);
+            }
+            *record.lock().unwrap_or_else(PoisonError::into_inner) = Some(remote.clone());
+            Ok(())
+        })
+        .ok()?;
+        let view = Arc::clone(&chain);
+        exchange.current = Arc::new(move || {
+            held.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_none_or(|remote| current(&*view, remote))
+        });
+        Some(exchange)
     })
 }

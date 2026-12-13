@@ -103,7 +103,8 @@ fn the_configuration_lists_the_milestones_up_to_the_tip_and_names_the_next_one()
     let context = heartwood_indexer::routes::Context {
         network: Arc::clone(&chain.context.network),
         milestones: Arc::new(milestones),
-        software_version: "0.1.0".into(),
+        software_version: env!("CARGO_PKG_VERSION").into(),
+        release: None,
         reader: heartwood_indexer::reader::Reader::open(&chain.path, 2).expect("a reader"),
         wake: None,
     };
@@ -138,7 +139,8 @@ fn the_configuration_states_the_rounds_by_slot_switch_as_the_milestone_sets_it()
         let context = heartwood_indexer::routes::Context {
             network: Arc::clone(&chain.context.network),
             milestones: Arc::new(milestones),
-            software_version: "0.1.0".into(),
+            software_version: env!("CARGO_PKG_VERSION").into(),
+            release: None,
             reader: heartwood_indexer::reader::Reader::open(&chain.path, 2).expect("a reader"),
             wake: None,
         };
@@ -182,6 +184,20 @@ fn the_status_is_the_example_with_the_differences_of_the_indexer() {
         "invalid_request",
         "bad_json",
     );
+}
+
+#[test]
+fn both_status_routes_report_the_indexers_own_release_only_when_stamped() {
+    let mut chain = example_chain("status-release", false);
+    for release in [None, Some("v0.2.0-testnet.1")] {
+        chain.context.release = release;
+        let network = chain.ask("/network/status", json!({}));
+        let indexer = chain.ask("/indexer/status", json!({}));
+        for version in [&answered(&network)["metadata"], answered(&indexer)] {
+            assert_eq!(version["software_version"], "0.2.0");
+            assert_eq!(version.get("release"), release.map(Value::from).as_ref());
+        }
+    }
 }
 
 #[test]
@@ -293,4 +309,32 @@ async fn the_calls_of_a_client_that_connects_are_served_by_the_router() {
     let (status, body) = post(&app, "/api/validator/list", &request).await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(body["details"]["served_by"], "relay");
+}
+
+#[test]
+fn restarting_at_the_same_height_waits_for_a_fresh_relay_answer() {
+    let chain = example_chain("relay-restart", false);
+    let check = |online: bool| {
+        let status = chain.ask("/indexer/status", json!({}));
+        let status = answered(&status);
+        assert_eq!(status.get("relay").is_some(), online);
+        assert_eq!(
+            status["state"],
+            if online { "following" } else { "catching_up" }
+        );
+        let network = chain.ask("/network/status", json!({}));
+        let network = answered(&network);
+        assert_eq!(network["sync_status"]["current_index"], 2);
+        assert_eq!(network["sync_status"]["synced"], online);
+        assert_eq!(network["sync_status"].get("target_index").is_some(), online);
+        assert_eq!(network["metadata"].get("indexed_lag").is_some(), online);
+    };
+    check(true);
+    let pin = chain.index.pinned().unwrap().unwrap();
+    let reopened = heartwood_indexer::follower::open(&chain.path, &pin).unwrap();
+    check(false);
+    reopened.lock().unwrap().set_relay(2, true).unwrap();
+    check(true);
+    reopened.lock().unwrap().clear_relay().unwrap();
+    check(false);
 }

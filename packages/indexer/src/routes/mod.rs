@@ -62,6 +62,8 @@ pub struct Context {
     pub milestones: Arc<Milestones>,
     /// The software version the indexer reports.
     pub software_version: String,
+    /// The optional release tag stamped into this indexer binary.
+    pub release: Option<&'static str>,
     /// Read-only connections on the index.
     pub reader: Reader,
     /// The newest event id, changed after the commit that saved it (`Index::subscribe`): what a

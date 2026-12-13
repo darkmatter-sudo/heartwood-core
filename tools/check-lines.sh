@@ -636,7 +636,8 @@ CHECKS=(
     # heartwood-state with the asset skeleton and the recovery record on one tree with the line, measured by this counter on
     # the merged head, measures 8,243 and its ceiling is set to 8,250, the measured count rounded up to the next 50 (under the asset stage's cap of 8,745 on this counter; over the FIN-4 cap of 7,945; caps are judged once on the final tree).
     # heartwood-state goes from 9,650 to 9,700 for the jail leave rule and the recovery set id bound from the security test; it measures 9,661.
-    "heartwood-state:packages/state/src:9700"
+    # Election milestone, activity records, opener transitions and restoration. Measured 9,991 lines, rounded up to 10,000.
+    "heartwood-state:packages/state/src:10000"
     "heartwood-state account keys:packages/state/src/wallets/keys.rs:"
     "heartwood-state delegate keys:packages/state/src/wallets/validator_keys.rs:"
     "heartwood-state wallets, ranking and rounds:packages/state/src/wallets packages/state/src/dpos packages/state/src/round_state.rs:"
@@ -803,7 +804,8 @@ CHECKS=(
     # measures 10,952 on the merged head and its ceiling is set to 11,000, the measured count rounded up to the next 50 (over the cap of 10,400; the cap is judged once on the final tree).
     # heartwood-blockchain goes from 11,000 to 11,100 for the bad-body paths judging the signed head first and the
     # round start planned once per block; it measures 11,005.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:11100"
+    # Election milestone, historical reads, proof boundaries and pool previews. Measured 11,204 lines, rounded up to 11,250.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:11250"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
@@ -858,7 +860,8 @@ CHECKS=(
     # replacement and the bounded height hint); it measures 14,093.
     # heartwood-p2p goes from 14,100 to 14,150 for the forger's network state read that waits only for the peers that can
     # change the quorum, and the minute retry of a lost configured seed; it measures 14,110.
-    "heartwood-p2p:packages/p2p/src !packages/p2p/src/testing:14150"
+    # Protocol and software checks across a live upgrade, including queued requests and responses (14,260).
+    "heartwood-p2p:packages/p2p/src !packages/p2p/src/testing:14300"
     "heartwood-p2p client side:packages/p2p/src/nes packages/p2p/src/transport.rs packages/p2p/src/connector.rs packages/p2p/src/rate_limiter.rs packages/p2p/src/utils packages/p2p/src/peer.rs packages/p2p/src/repository.rs packages/p2p/src/communicator.rs packages/p2p/src/attestation.rs packages/p2p/src/processor.rs packages/p2p/src/scoring.rs packages/p2p/src/verifier.rs packages/p2p/src/nsect.rs packages/p2p/src/monitor.rs packages/p2p/src/chunk_cache.rs packages/p2p/src/download.rs packages/p2p/src/broadcaster.rs packages/p2p/src/seeds.rs packages/p2p/src/diversity.rs packages/p2p/src/options.rs packages/p2p/src/view.rs packages/p2p/src/seams.rs packages/p2p/src/errors.rs packages/p2p/src/lib.rs:"
     "heartwood-p2p TLS profile (wire v2):packages/p2p/src/tls:"
     "heartwood-p2p server transport:packages/p2p/src/server !packages/p2p/src/server/controllers packages/p2p/src/node_services.rs packages/p2p/src/devnet.rs:"
@@ -870,7 +873,8 @@ CHECKS=(
     # read, the single-read lock totals and the accused remembered per evidence row, each with its test); the tree measures 6,314 with them.
     # heartwood-api goes from 6,350 to 6,700 for the per-client bounds of the security fixes (the body budget share, the
     # work places, the heavy request, the idle shed at the connection cap and the clock-step window); it measures 6,673.
-    "heartwood-api:packages/api/src:6700"
+    # Election milestone, roster eligibility and finality views. Measured 6,742 lines, rounded up to 6,750.
+    "heartwood-api:packages/api/src:6750"
     # heartwood-indexer is new: its own database, the follower and observer, the search routes, the event stream and
     # the served HTTP surface; it measures 5,515.
     # heartwood-indexer goes from 5,700 to 7,750 for the measurements (declarations, terms, shares, reliability, snapshots); it measures 7,694.
@@ -887,7 +891,8 @@ CHECKS=(
     # heartwood-indexer goes from 11,600 to 12,100 for the bounds of the public read surface (heavy reads limited to half the read
     # connections and one per client, the request clock, connection life and body budget of the guarded connection, the
     # snapshot page measured once per block, the event streams on one index connection); it measures 12,084.
-    "heartwood-indexer:packages/indexer/src:12100"
+    # Election milestone, inactivity events and historical queries. Measured 12,158 lines, rounded up to 12,200.
+    "heartwood-indexer:packages/indexer/src:12200"
     "heartwood-api in-memory listings:packages/api/src/search:"
     "heartwood-api store listings:packages/api/src/controllers/validator_history.rs packages/api/src/controllers/rounds.rs packages/api/src/controllers/votes.rs packages/api/src/controllers/blockchain.rs packages/api/src/resources/missed_block.rs packages/api/src/resources/round.rs packages/api/src/resources/fee_statistics.rs:"
     # heartwood-core goes from 5,050 to 5,100: the relay builds the TLS side of its listener and its
@@ -987,7 +992,8 @@ CHECKS=(
     # to the next 50, nothing trimmed.
     # Allow the forger service first-start option and installation diagnostics.
     # Key-file errors, forger start refusals, and relay and service messages (12,465 lines).
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:12670"
+    # The election upgrade check, committed tip and peer refresh at activation (12,686).
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:12700"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"

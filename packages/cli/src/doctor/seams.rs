@@ -205,6 +205,23 @@ pub struct ChainFacts {
     pub block_time_s: u32,
     /// The active validators, at the tip's milestone.
     pub active_validators: u32,
+    /// The election entry's height and minimum software version, if scheduled together.
+    pub election_upgrade: Option<(u32, String)>,
+}
+
+impl ChainFacts {
+    /// Read the election deadline from the loaded network, including private development chains.
+    pub fn election_upgrade(milestones: &heartwood_crypto::Milestones) -> Option<(u32, String)> {
+        let entry = milestones
+            .entries()
+            .iter()
+            .find(|e| e.values.inactivity_rounds.is_some())?;
+        entry.values.protocol_version?;
+        let [floor] = entry.values.minimum_versions.as_deref()? else {
+            return None;
+        };
+        Some((entry.height, floor.strip_prefix(">=")?.to_owned()))
+    }
 }
 
 /// One `remoteAccess` entry, as the relay matches it.
@@ -394,6 +411,10 @@ pub trait NodeView {
     fn relay(&self, relay: &Instance) -> Result<RelayFacts, NodeViewError>;
     /// The forger's configuration.
     fn forger(&self, forger: &Instance) -> Result<ForgerFacts, NodeViewError>;
+    /// Warnings from the indexer's profile and pinned relay checks.
+    fn indexer(&self, _instance: &Instance) -> Result<Vec<String>, NodeViewError> {
+        Err(NodeViewError::NotBuilt)
+    }
     /// Parse a per-validator record under its actual file name, returning only diagnostic facts.
     fn parse_validator_record(
         &self,
@@ -620,7 +641,7 @@ pub enum Subject {
     Forger,
     /// The combined role, which no check judges yet.
     Core,
-    /// The indexer, which no check judges yet.
+    /// The indexer.
     Indexer,
 }
 

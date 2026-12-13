@@ -173,9 +173,13 @@ fn read_stall(c: &mut Cursor<'_>) -> Result<LastAdvance, Malformed> {
 
 /// A penalty record with its checks: the bounds of its round under `params` and an evidence height
 /// at or above the lift.
-fn read_penalty(c: &mut Cursor<'_>, params: &Params) -> Result<PenaltyRecord, Malformed> {
+fn read_penalty(
+    c: &mut Cursor<'_>,
+    params_at: impl FnOnce(u32) -> Params,
+) -> Result<PenaltyRecord, Malformed> {
     let (jail_end, withheld_until) = (c.u32()?, c.u32()?);
     let (evidence_height, last_round) = (c.u32()?, c.u32()?);
+    let params = &params_at(evidence_height);
     if jail_end_round(last_round, params).ok() != Some(jail_end)
         || withheld_until_round(last_round, params).ok() != Some(withheld_until)
         || evidence_height < LIFT
@@ -275,6 +279,14 @@ impl RulesRecord {
     /// The record from its bytes, with the reader's checks of state.md under `params` (`C`, `J`
     /// and `R` of the first milestone entry). The checks across the state are the caller's.
     pub fn decode(bytes: &[u8], params: &Params) -> Result<RulesRecord, Malformed> {
+        Self::decode_with(bytes, |_| *params)
+    }
+
+    /// Check each absolute bound under the parameters of its recording block.
+    pub fn decode_with(
+        bytes: &[u8],
+        params_at: impl Fn(u32) -> Params,
+    ) -> Result<RulesRecord, Malformed> {
         let mut c = Cursor::new(bytes);
         let (set_change, stall) = (read_set_change(&mut c)?, read_stall(&mut c)?);
         if stall.height < 1 {
@@ -288,7 +300,7 @@ impl RulesRecord {
                 &accused,
                 "accused accounts out of order",
             )?;
-            penalties.insert(accused, read_penalty(&mut c, params)?);
+            penalties.insert(accused, read_penalty(&mut c, &params_at)?);
         }
         let pairs: BTreeSet<RecordedPair> = read_pairs(&mut c)?.into_iter().collect();
         let accused: BTreeSet<&Address> = pairs.iter().map(|p| &p.0).collect();
@@ -406,6 +418,15 @@ impl RulesUndoPart {
     /// The part of the undo record of the block at `height` from its bytes, with the reader's checks
     /// of state.md under `params`; every byte must be the part's.
     pub fn decode(part: &[u8], height: u32, params: &Params) -> Result<RulesUndoPart, Malformed> {
+        Self::decode_with(part, height, |_| *params)
+    }
+
+    /// Before-images can predate the entry in force for the block being undone.
+    pub fn decode_with(
+        part: &[u8],
+        height: u32,
+        params_at: impl Fn(u32) -> Params,
+    ) -> Result<RulesUndoPart, Malformed> {
         let mut c = Cursor::new(part);
         if height < LIFT || c.u8()? != PART_FORM {
             return Err(Malformed(
@@ -432,7 +453,7 @@ impl RulesUndoPart {
                 "accused accounts out of order",
             )?;
             let before = read_opt(&mut c, "a record flag other than 0 or 1", |c| {
-                read_penalty(c, params)
+                read_penalty(c, &params_at)
             })?;
             penalties.records.insert(accused, before);
         }

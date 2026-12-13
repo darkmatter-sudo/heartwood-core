@@ -49,6 +49,8 @@ coded_enum! {
     TrustShape = "trust_shape",
     /// The proof names another trusted point than the caller's.
     TrustMismatch = "trust_mismatch",
+    /// The point, the target or a proof header is outside the caller's trusted settings.
+    CrossesMilestone = "proof_crosses_milestone",
     /// Segments out of order, overlapping, empty, or a segment after the one with the target.
     SegmentOrder = "segment_order",
     /// Heights of a segment that do not follow one another.

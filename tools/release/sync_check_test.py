@@ -61,7 +61,7 @@ class Node:
                 return 400, {"code": 1001, "message": "network_mismatch", "retriable": False}
             if path == "/api/network/status":
                 self.tip += self.rate
-                meta = {"chain_id": self.chain_id, "protocol_version": 1, "software_version": "0.1.0",
+                meta = {"chain_id": self.chain_id, "protocol_version": 1, "software_version": "0.2.0",
                         "round": 1, "seats": 53}
                 if self.finalized is not None:
                     meta["finalized_height"] = self.finalized
@@ -146,6 +146,21 @@ class InSync(Case):
         code, out, err = self.check(Node(500), Node(500))
         self.assertEqual(code, 0, err)
         self.assertIn("finalized height not compared", out)
+
+    def test_one_block_of_lag_does_not_hide_a_stationary_relay(self):
+        code, out, err = self.check(Node(80), Node(79, rate=1), window="1", interval="1")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("in sync", out)
+        self.assertIn("relay not advancing (stayed at 80 while the reference moved 80 to 81)", out)
+
+    def test_one_sided_finality_is_unverified_even_when_behind(self):
+        for tip, expected in [(500, 0), (490, 2)]:
+            for missing in ("relay", "reference"):
+                relay = Node(tip, None if missing == "relay" else 480)
+                reference = Node(500, None if missing == "reference" else 480)
+                code, out, err = self.check(relay, reference, window="0")
+                self.assertEqual(code, expected, err)
+                self.assertIn(f"finality unverified ({missing} did not report", out)
 
     def test_blocks_are_compared(self):
         relay = Node(500, 480)

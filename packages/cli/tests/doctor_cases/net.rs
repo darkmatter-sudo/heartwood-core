@@ -53,6 +53,7 @@ pub fn chain(block_time_s: u32) -> ChainFacts {
         epoch_ms: EPOCH_MS,
         block_time_s,
         active_validators: 53,
+        election_upgrade: None,
     }
 }
 
@@ -86,7 +87,11 @@ pub fn forger(hosts: &[&str], local: Option<&str>) -> ForgerFacts {
 
 /// The roles present.
 pub fn presence(relay: bool, forger: bool) -> RolePresence {
-    RolePresence { relay, forger }
+    RolePresence {
+        indexer: false,
+        relay,
+        forger,
+    }
 }
 
 /// A view of a host that runs both roles, every other fact unset.

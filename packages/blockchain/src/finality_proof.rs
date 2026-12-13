@@ -42,12 +42,11 @@ use heartwood_crypto::transactions::{Transaction, TxRules};
 use heartwood_database::{BlockRow, ChainRead, DatabaseError, TransactionRow};
 use heartwood_finality::proof::codec::{Entry, Event, Proof, TxRef};
 use heartwood_finality::proof::verify::ProofParams;
+pub use heartwood_finality::proof::verify::{proof_params, proof_params_at};
 use heartwood_finality::proof::{MAX_HEADERS, MAX_SEGMENTS};
 use heartwood_finality::set_change::Pending;
-use heartwood_finality::{HeaderVotes, Params, Seat, Tally};
+use heartwood_finality::{HeaderVotes, Seat, Tally};
 use heartwood_state::finality::RulesState;
-use heartwood_state::finality::penalties::penalty_params;
-use heartwood_state::tally_glue::chain_finality;
 use heartwood_state::validators::ValidatorSet;
 
 use crate::evidence_observer::signed_of_row;
@@ -90,6 +89,8 @@ pub enum Built {
     /// A recovery record applied in this round lies above the trusted block, at or below the
     /// finalizing header.
     CrossesRecovery(u32),
+    /// Refresh the trusted point at or above this activation opener.
+    CrossesMilestone(u32),
     /// The change at this height becomes final only past the headers a proof holds, or one block's
     /// changes pass a limit of a proof (the target's height).
     SegmentOverLimit(u32),
@@ -108,6 +109,8 @@ pub enum Built {
 pub struct ProofBuilder<'a> {
     /// The store, read at the tip.
     pub read: &'a dyn ChainRead,
+    /// Schedule whose activation is resolved on this read's branch.
+    pub milestones: &'a Milestones,
     /// The chain id and the genesis block's id.
     pub chain: (u64, [u8; 32]),
     /// The parameters the verifier judges under ([`proof_params`]).
@@ -119,22 +122,6 @@ pub struct ProofBuilder<'a> {
     /// The work a build may do, a unit for each stored row read and each header counted; past it
     /// the build gives up with [`DatabaseError::Busy`].
     pub work: usize,
-}
-
-/// The parameters a verifier judges the proofs of the chain of `milestones` under, from its first
-/// entry: `None` on a chain that keeps no tally or counts no time.
-pub fn proof_params(milestones: &Milestones) -> Option<ProofParams> {
-    let first = milestones.at(1);
-    let finality = chain_finality(milestones).ok().flatten()?;
-    let election_check_rounds = penalty_params(first).election_check_rounds;
-    let finality = Params {
-        election_check_rounds,
-        ..finality
-    };
-    Some(ProofParams {
-        finality,
-        block_time: u32::from(first.block_time?),
-    })
 }
 
 /// The election `rules` hold pending, with the entrant's consensus key in force in `validators`.
@@ -203,7 +190,8 @@ struct Run<'a> {
     trusted: u32,
     /// The highest header read: the tip, or the one below the first recovery above `trusted`.
     limit: u32,
-    recovery: Option<u32>,
+    boundary: Option<Built>,
+    params: ProofParams,
     rows: BTreeMap<u32, BlockRow>,
     seats: BTreeMap<u32, Vec<Seat>>,
     history: BTreeMap<[u8; 32], Vec<Held>>,
@@ -228,7 +216,7 @@ impl ProofBuilder<'_> {
             Halt::Db(error) => Err(error),
             Halt::Spent => Err(DatabaseError::Busy),
             Halt::Cut(silent, margin) => Ok(Built::TooManySilentSeats { silent, margin }),
-            Halt::Tip => Ok(run.recovery.map_or(Built::NotFinal, Built::CrossesRecovery)),
+            Halt::Tip => Ok(run.boundary.clone().unwrap_or(Built::NotFinal)),
         };
         if run.limit < target.0 {
             return stopped(&run, Halt::Tip);
@@ -274,6 +262,23 @@ impl<'a> Run<'a> {
         let recovery = (b.read.recovery_decisions()?.into_iter())
             .filter(|r| r.applied && r.height > trusted)
             .min_by_key(|r| r.height);
+        let mut limit = recovery
+            .as_ref()
+            .map_or(u32::MAX, |r| r.height.saturating_sub(1));
+        let mut boundary = recovery.map(|r| Built::CrossesRecovery(r.round));
+        let mut params = b.params;
+        if let Some(opener) = crate::milestones::election_opener(b.milestones, b.read)? {
+            params = proof_params_at(b.milestones, trusted, Some(opener)).ok_or_else(|| {
+                DatabaseError::CorruptRow {
+                    table: "blocks",
+                    detail: "invalid election milestone opening height".into(),
+                }
+            })?;
+            if opener > trusted && opener <= limit {
+                limit = opener.saturating_sub(1);
+                boundary = Some(Built::CrossesMilestone(opener));
+            }
+        }
         let mut elections = Vec::new();
         for c in b.read.finality_changes()? {
             let entrant = Seat::from_bytes(c.entering, c.entrant_key_id);
@@ -296,8 +301,9 @@ impl<'a> Run<'a> {
         Ok(Run {
             b,
             trusted,
-            limit: recovery.map_or(u32::MAX, |r| r.height.saturating_sub(1)),
-            recovery: recovery.map(|r| r.round),
+            limit,
+            boundary,
+            params,
             rows: BTreeMap::new(),
             seats: BTreeMap::new(),
             history: BTreeMap::new(),
@@ -326,7 +332,8 @@ impl<'a> Run<'a> {
     }
 
     fn round(&mut self, h: u32) -> Result<u32, Halt> {
-        Ok(self.b.params.round_of(self.row(h)?.timestamp))
+        let timestamp = self.row(h)?.timestamp;
+        Ok(self.params.round_of(timestamp))
     }
 
     /// The seats of the round of the block at `h`, in forging order, with their consensus keys.
@@ -346,7 +353,7 @@ impl<'a> Run<'a> {
     fn open(&mut self, first: u32, done: &BTreeSet<[u8; 32]>) -> Result<Seg, Halt> {
         let members: Vec<_> = self.seats(first)?.iter().map(|s| s.validator).collect();
         let end = first.saturating_sub(1);
-        let tally = Tally::anchored(&self.b.params.finality, end, &members);
+        let tally = Tally::anchored(&self.params.finality, end, &members);
         let tally = tally.map_err(|_| corrupt("a seated set"))?;
         // An entrant whose effect the verifier has not seen (the trusted point or an earlier segment's
         // final state holds the table before it) is seated by this segment's first header.
@@ -455,12 +462,12 @@ impl<'a> Run<'a> {
     /// so the count never becomes final again. `None` where a recovery record ends the walk before
     /// the tip, or the count can still move.
     fn cut(&mut self, seg: &Seg) -> Result<Option<(u32, u32)>, Halt> {
-        if self.recovery.is_some() {
+        if self.boundary.is_some() {
             return Ok(None);
         }
         let seats = self.seats(seg.end)?;
         let n = u32::try_from(seats.len()).unwrap_or(u32::MAX);
-        let t = u32::from(self.b.params.finality.threshold);
+        let t = u32::from(self.params.finality.threshold);
         let mut silent = 0_u32;
         for seat in &seats {
             if self.silent(seg, *seat.validator.as_bytes(), seg.end)? {
@@ -566,6 +573,9 @@ impl<'a> Run<'a> {
             let last = ext.last_mut().ok_or_else(|| corrupt("a segment"))?;
             match self.extend(last, f.saturating_add(1).max(t.saturating_add(2))) {
                 Ok(true) => made = (self.assemble(target, &ext)?).map(|b| (finalizing, true, b)),
+                Err(Halt::Tip) if matches!(self.boundary, Some(Built::CrossesMilestone(_))) => {
+                    return Err(Halt::Tip);
+                }
                 Ok(false) | Err(Halt::Tip) => {}
                 Err(halt) => return Err(halt),
             }

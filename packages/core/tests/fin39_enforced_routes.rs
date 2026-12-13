@@ -31,7 +31,7 @@ mod lifted;
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{LATE, Net, Scratch};
@@ -53,6 +53,7 @@ use heartwood_crypto::{Milestones, Network};
 use heartwood_database::{ReaderPool, StoredBlock};
 use heartwood_finality::set_change::CheckOutcome;
 use heartwood_kernel::ManualClock;
+use heartwood_pool::ValidatorVersions;
 use heartwood_primitives::{Address, Hrp};
 use heartwood_state::State;
 use heartwood_state::accounts::VoteWeightRules;
@@ -76,6 +77,7 @@ const STALL_KEYS: &str = r#""finality.stallAlertRounds": 1, "finality.stallPause
 struct Served {
     node: Node,
     handle: NodeHandle,
+    online: Arc<Mutex<ValidatorVersions>>,
     context: Arc<ApiContext>,
     gateway: Gateway,
     /// The same context with a chain view that supplies no finality figures at all.
@@ -126,8 +128,9 @@ impl Served {
             journal_budget: 1 << 20,
         };
         let clock = Arc::new(ManualClock::new(10_000_000));
-        let node = Node::spawn(config, NodeParts::new(clock.clone()), BlockProcessor)
-            .expect("the node starts");
+        let parts = NodeParts::new(clock.clone());
+        let online = Arc::clone(&parts.online);
+        let node = Node::spawn(config, parts, BlockProcessor).expect("the node starts");
         let handle = node.handle();
         let readers = Arc::new(ReaderPool::open(&scratch.settings(), 2).expect("readers"));
         let start = |without_sources: bool| {
@@ -137,7 +140,7 @@ impl Served {
                     committed: handle.subscribe(),
                     node: handle.clone(),
                     readers: Arc::clone(&readers),
-                    online: Arc::default(),
+                    online: Arc::clone(&online),
                     max_per_request: 40,
                     peers: Arc::new(NoPeers),
                     announce: Arc::new(Announcements::new(clock.clone(), 40)),
@@ -146,6 +149,7 @@ impl Served {
                 milestones: Arc::new(net.milestones.clone()),
                 clock: clock.clone(),
                 software_version: "0.0.0".to_owned(),
+                release: None,
             });
             if !without_sources {
                 return context;
@@ -156,6 +160,7 @@ impl Served {
                 network: Arc::clone(&context.network),
                 milestones: Arc::clone(&context.milestones),
                 software_version: context.software_version.clone(),
+                release: context.release,
                 state: Arc::clone(&context.state),
                 pool: Arc::clone(&context.pool),
                 submitter: Arc::clone(&context.submitter),
@@ -170,6 +175,7 @@ impl Served {
             context,
             node,
             handle,
+            online,
             _scratch: scratch,
         }
     }
@@ -1169,5 +1175,122 @@ async fn the_finalized_members_appear_only_where_finality_is_enforced() {
     // A chain view that supplies no tally cannot answer them on this network.
     let (status, body) = ask(&served.base, "/network/status").await;
     assert_eq!((status, &body["message"]), (503, &json!("unavailable")));
+    served.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn both_validator_routes_distinguish_recent_production_from_an_attestation() {
+    let net = net_of(lifted::milestones_enforced(1));
+    let mut chain = Lifted::new(&net);
+    let served = Served::start(&net, "vote-offline");
+    let slot = chain.next_slot();
+    let producer = chain.scheduled(slot);
+    let attested = chain.scheduled(slot + 1);
+    assert_ne!(producer, attested);
+    served.feed(&chain.accept(slot, &[])).await;
+    served.online.lock().unwrap().set(
+        *attested.as_bytes(),
+        chain.state.round().number(),
+        "0.2.0".into(),
+    );
+
+    let (status, list) = ask(&served.gateway, "/validator/list").await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(list["block_identifier"]["index"], chain.state.height());
+    let entries = list["validators"].as_array().expect("a list");
+    assert_eq!(entries.len(), net.validators.len());
+    for validator in &net.validators {
+        let account = validator.account.address;
+        let mut request = identified();
+        request["validator_identifier"] = json!({ "address": text(&account) });
+        let (status, bytes) = ask_with(&served.gateway, "/validator", &request).await;
+        assert_eq!(status, 200);
+        let body: Value = serde_json::from_slice(&bytes).expect("a JSON answer");
+        let info = &body["validator"];
+        assert_eq!(info["address"], text(&account));
+        assert!(entries.contains(info));
+        assert_eq!(info.get("attestation").is_some(), account == attested);
+        assert_eq!(
+            info["vote_offline"],
+            account != producer && account != attested
+        );
+    }
+    served.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn inactivity_explains_an_ineligible_validator_still_holding_a_seat() {
+    let entry = heartwood_crypto::managers::config::election_milestone(3);
+    let net = net_of(lifted::milestones_enforced_released(
+        24,
+        &format!(",{entry}"),
+    ));
+    let mut chain = Lifted::new(&net);
+    let served = Served::start(&net, "fin39-inactivity");
+    let mut online: BTreeSet<_> = chain.state.round().seated().iter().copied().collect();
+    let silent = online.pop_first().expect("a seat");
+    forge_until(&served, &mut chain, 3, &online, |_| {}).await;
+    let (_, before) = ask(&served.gateway, "/finality/configuration").await;
+    assert!(chain.state.height() >= 3);
+    assert_eq!(before["election_check_rounds"], 24);
+    assert!(before.get("inactivity_rounds").is_none());
+    forge_until(&served, &mut chain, 33 * lifted::SEATS - 1, &online, |_| {}).await;
+    let (_, after) = ask(&served.gateway, "/finality/configuration").await;
+    assert_eq!(after["election_check_rounds"], 3);
+    assert_eq!(after["jail_election_checks"], 68);
+    assert_eq!(after["inactivity_rounds"], 24);
+    let (_, election) = ask(&served.gateway, "/finality/election").await;
+    assert_eq!(election["checked"], true);
+    let record = chain
+        .state
+        .ledger()
+        .validators()
+        .get(&silent)
+        .expect("registered");
+    let cause = json!({
+        "reason": "inactivity", "height": record.resigned, "last_inactive_round": 25,
+        "earliest_revoke_height": record.resigned + 6,
+    });
+    let mut request = identified();
+    request["validator_identifier"] = json!({ "address": text(&silent) });
+    let (status, bytes) = ask_with(&served.gateway, "/finality/validator", &request).await;
+    let body: Value = serde_json::from_slice(&bytes).expect("a JSON answer");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["resignation"], cause);
+    assert_eq!(body["eligible"], false);
+    assert_eq!(body["seated"], true);
+    assert_eq!(body["jailed"], Value::Null);
+    let (status, bytes) = ask_with(&served.gateway, "/validator", &request).await;
+    let body: Value = serde_json::from_slice(&bytes).expect("a JSON answer");
+    assert_eq!(status, 200, "{body}");
+    let validator = &body["validator"];
+    assert_eq!(validator["status"], "resigned_temporary");
+    assert_eq!(validator["vote_offline"], false);
+    assert_eq!(validator["resignation"], cause);
+    assert_eq!(validator["ranking"]["within_cutoff"], false);
+    assert_eq!(validator["ranking"]["seated"], false);
+    let (_, list) = ask(&served.gateway, "/validator/list").await;
+    assert!(
+        list["validators"]
+            .as_array()
+            .expect("a list")
+            .contains(validator)
+    );
+    // The fixture has a five-block delay. A signed revoke clears the reason.
+    let revoke = chain.resign(&silent, ResignKind::Revoke);
+    served
+        .feed(&chain.accept(33 * lifted::SEATS, &[revoke]))
+        .await;
+    let (status, bytes) = ask_with(&served.gateway, "/finality/validator", &request).await;
+    let body: Value = serde_json::from_slice(&bytes).expect("a JSON answer");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["eligible"], true);
+    assert_eq!(body["seated"], true);
+    assert!(body.get("resignation").is_none());
+    let (status, bytes) = ask_with(&served.gateway, "/validator", &request).await;
+    let body: Value = serde_json::from_slice(&bytes).expect("a JSON answer");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["validator"]["status"], "active");
+    assert!(body["validator"].get("resignation").is_none());
     served.stop();
 }

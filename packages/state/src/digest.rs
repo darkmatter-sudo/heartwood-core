@@ -390,7 +390,7 @@ fn put_validator(writer: &mut Writer, record: &ValidatorRecord) {
         }
         None => writer.u8(0),
     }
-    writer.u8(record.status.code());
+    record.write_status(writer);
     writer.u32_le(record.resigned);
     match &record.terms {
         Some(terms) => {

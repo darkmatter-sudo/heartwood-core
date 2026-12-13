@@ -223,3 +223,47 @@ fn surcharges_set_at_height_1_are_added_to_the_fee_table_and_a_name_it_holds_is_
         2_400_000
     );
 }
+
+#[test]
+fn an_explicit_genesis_cadence_leaves_room_for_devnet_upgrades() {
+    let text = by_slot(&[
+        setting("1:finality.fieldsFrom=true"),
+        setting("1:finality.rulesFrom=true"),
+        setting("1:finality.electionCheckRounds=1"),
+    ])
+    .unwrap();
+    let mut file = value(&text);
+    let entries = file["milestones"].as_array_mut().unwrap();
+    assert_eq!(entries.len(), 1);
+    entries.push(json!({"height": 50, "protocolVersion": 2}));
+    let chain = Milestones::load(&file.to_string(), Hrp::Tice).unwrap();
+    assert_eq!(chain.at(50).election_check_rounds, Some(1));
+    assert_eq!(chain.protocol_at(50), 2);
+}
+
+#[test]
+fn enforced_devnet_can_schedule_one_election_milestone() {
+    use heartwood_crypto::managers::config::{ELECTION_MILESTONE_HEIGHT, election_milestone};
+    let mut settings = vec![
+        setting("1:finality.fieldsFrom=true"),
+        setting("1:finality.rulesFrom=true"),
+    ];
+    let preset = by_slot(&settings).unwrap();
+    let file = Milestones::load(&preset, Hrp::Tice).unwrap();
+    assert_eq!(
+        file.entries().get(1).map(|e| e.height),
+        ELECTION_MILESTONE_HEIGHT
+    );
+    settings.extend([
+        setting("7:finality.electionCheckRounds=3"),
+        setting("7:finality.jailElectionChecks=68"),
+        setting("7:finality.inactivityRounds=24"),
+        setting(r#"7:p2p.minimumVersions=[">=0.2.0"]"#),
+        setting("7:protocolVersion=3"),
+    ]);
+    let lab = by_slot(&settings).unwrap();
+    let loaded = Milestones::load(&lab, Hrp::Tice).unwrap();
+    assert_eq!(loaded.entries().len(), 2);
+    assert_eq!(value(&lab)["milestones"][1], election_milestone(7));
+    assert_eq!(loaded.entries()[0], file.entries()[0]);
+}

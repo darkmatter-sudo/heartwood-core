@@ -30,11 +30,12 @@ ADDON_KEYS = ("transfer", "secondKeyRegister", "keyRotate", "multiSignature", "v
               "swap", "assetExit")
 FEATURE_KEYS = ("seedbed.assets", "seedbed.timeLocks", "seedbed.htlc", "seedbed.swaps")  # booleans
 SWITCH_KEYS = ("finality.roundsBySlot", "finality.fieldsFrom", "finality.rulesFrom")  # booleans, consensus scope (the finality release)
-# the five parameter keys of enforced finality: integers from 1 to 2^32 - 1, set by the first entry only and only
-# with finality.rulesFrom, with these values when absent (config.md)
+# The five parameters with defaults. Inactivity is disabled until the election milestone.
 FINALITY_DEFAULTS = {"finality.electionCheckRounds": 24, "finality.stallAlertRounds": 4,
                      "finality.stallPauseRounds": 24, "finality.jailElectionChecks": 8, "finality.withheldRounds": 128}
-FINALITY_PARAMETERS = tuple(FINALITY_DEFAULTS)
+INACTIVITY = "finality.inactivityRounds"
+ELECTION = {"finality.electionCheckRounds": 3, "finality.jailElectionChecks": 68, INACTIVITY: 24}
+FINALITY_PARAMETERS = tuple(FINALITY_DEFAULTS) + (INACTIVITY,)
 FEATURE_PARAMETERS = ("timeLocks.maxEntries", "timeLocks.minEntryWholeUnits", "htlc.minLockBlocks")  # integers
 KEYS = ("height", "block.headerVersions", "transaction.formats", "activeValidators", "blockTime", "reward.tiers",
         "reward.secondary", "donations", "feeBasisPoints", "dynamicFees.minFee", "dynamicFees.witnessAllowance",
@@ -228,7 +229,7 @@ def check_entry(entry: Any, hrp: str = "tice", inherited: Dict[str, Any] = None)
         out["p2p.minimumVersions"] = list(v)
     if "protocolVersion" in entry:
         out["protocolVersion"] = _int(entry["protocolVersion"], 1, 65535, "protocolVersion")
-    # the finality release's three switches, then its five parameters, in the order of the key table
+    # the finality release's three switches, then its parameters, in the order of the key table
     for key in SWITCH_KEYS:
         if key in entry:
             if not isinstance(entry[key], bool):
@@ -358,26 +359,38 @@ def _check_rules_from(entries: List[Dict[str, Any]]) -> None:
 
 
 def _check_finality_parameters(entries: List[Dict[str, Any]]) -> None:
-    """The two file rules of the five parameter keys, after the rules of finality.rulesFrom and in this order:
-    an entry other than the first that sets one is refused (finality_parameter_not_at_start), and so is a first
-    entry that sets one without finality.rulesFrom true (finality_parameter_without_rules). The refusal names the
-    first key of the table that the entry sets. config.md gives this order: the rules are judged rule by rule in
-    the order of its sentence."""
+    """Only one coordinated election milestone can override finality parameters."""
     def first_key(e: Dict[str, Any]):
         return next((k for k in FINALITY_PARAMETERS if k in e), None)
+
+    first = entries[0]
+    enforced = first.get("finality.rulesFrom") is True
+    activated = INACTIVITY in first
     for e in entries[1:]:
         key = first_key(e)
-        if key is not None:
+        if key is None:
+            continue
+        settings = {k: v for k, v in e.items() if k not in NETWORK_SCOPE and k != "height"}
+        if activated or settings != ELECTION:
             raise Refusal("finality_parameter_not_at_start", "%s at height %d" % (key, e["height"]))
-    key = first_key(entries[0])
-    if key is not None and entries[0].get("finality.rulesFrom") is not True:
-        raise Refusal("finality_parameter_without_rules", "%s at height %d" % (key, entries[0]["height"]))
+        if not enforced:
+            raise Refusal("finality_parameter_without_rules", "%s at height %d" % (key, e["height"]))
+        activated = True
+    key = first_key(first)
+    if key is not None and not enforced:
+        raise Refusal("finality_parameter_without_rules", "%s at height %d" % (key, first["height"]))
+    if INACTIVITY in first and any(first.get(k) != v for k, v in ELECTION.items()):
+        raise Refusal("bad_value", "finality.inactivityRounds: expected the complete election milestone")
 
 
-def finality_parameters(entries: List[Dict[str, Any]]) -> Dict[str, int]:
-    """The parameters of enforced finality of a loaded file: the first entry's values, each absent one at its
-    default."""
-    return {k: entries[0].get(k, v) for k, v in FINALITY_DEFAULTS.items()}
+def finality_parameters(entries: List[Dict[str, Any]], opened: int = 1) -> Dict[str, int]:
+    """Merged parameters at the actual opening height, or genesis when omitted."""
+    params = dict(FINALITY_DEFAULTS)
+    for entry in entries:
+        if entry["height"] > opened:
+            break
+        params.update((key, entry[key]) for key in FINALITY_PARAMETERS if key in entry)
+    return params
 
 
 def canonical(raw_entry: Dict[str, Any], hrp: str = "tice") -> bytes:

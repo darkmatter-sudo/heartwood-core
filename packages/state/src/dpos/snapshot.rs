@@ -105,6 +105,7 @@ mod tests {
             },
             status,
             resigned: 0,
+            activity: Default::default(),
             terms: None,
             registered: 1,
             production: Default::default(),

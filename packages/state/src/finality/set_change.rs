@@ -46,6 +46,8 @@ pub type SetChangeState = heartwood_finality::rules_record::SetChangePart;
 /// What the round start of a block that opened a round of an enforced chain did to the set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetChangeOutcome {
+    /// Automatic resignations in account order with their last silent round.
+    pub inactive: Vec<(Address, u32)>,
     /// The change that took effect at this round start.
     pub effect: Option<Pending>,
     /// The election check of this round start; a change it records is pending from this block.
@@ -184,7 +186,7 @@ pub(crate) type Recoveries<'a> = (&'a [Recovery], &'a Crossing);
 
 /// Step 0 and the effect: the set-change state and the seated set after a recovery record applied
 /// at this round start (none when no record is due), then the effect of the change that is due.
-fn recover_then_effect(
+pub(crate) fn recover_then_effect(
     ledger: &Ledger,
     rules: &RulesState,
     finalized_at_parent: u32,
@@ -218,10 +220,11 @@ pub(crate) fn open_gated(
     values: &Gate,
     (number, opener_height): (u32, u32),
     parent: &Parent,
-    (previous, recoveries): (&[Address], Recoveries<'_>),
+    (prior, tip, recoveries): (&RoundState, &crate::machine::Tip, Recoveries<'_>),
     params: &Params,
     tally: &Tally,
 ) -> Result<GatedOpen, StateError> {
+    let previous = prior.seated();
     let (zero, seated, mut after, applied) = recover_then_effect(
         ledger,
         rules,
@@ -232,6 +235,15 @@ pub(crate) fn open_gated(
     )?;
     let ranked = rank_all_validators(ledger, &VoteWeightRules::from_params(params)?)?;
     let round = seat_round(&ranked, number, &seated)?;
+    let inactive = super::inactivity::Observation {
+        tip,
+        previous: prior,
+        number,
+        seated: round.seated(),
+        recovery: zero.applied(),
+        finalized: values.finalized_at_parent,
+    }
+    .apply(ledger, params)?;
     let between = rank_seated(&ranked, previous)?;
     let enacted = enact_due_keys(ledger, parent, number)?;
     record_enacted(rules.penalties(), delta, enacted, number)?;
@@ -250,6 +262,7 @@ pub(crate) fn open_gated(
         opened: OpenedRound { round, keys },
         set_change: after,
         outcome: SetChangeOutcome {
+            inactive,
             effect: applied,
             check: outcome,
         },
@@ -326,6 +339,7 @@ mod tests {
                 },
                 status,
                 resigned: 0,
+                activity: Default::default(),
                 terms: None,
                 registered: 1,
                 production: Default::default(),

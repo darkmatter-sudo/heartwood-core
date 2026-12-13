@@ -323,9 +323,15 @@ impl Ingest {
             terms,
             registrations,
             keys,
-            statuses,
+            mut statuses,
             assets: asset_rows,
         } = derive_transactions(self.chain, layer, &transactions, lookups)?;
+        if let Some(opening) = applied.and_then(|block| block.set_change.as_ref()) {
+            for (at, (account, last)) in opening.inactive.iter().enumerate() {
+                let ordinal = u8::try_from(at).map_err(|_| IngestError::Range)?;
+                statuses.push(StatusRow::inactivity(ordinal, *account.as_bytes(), *last));
+            }
+        }
         credits.extend(effects::block_credits(
             count,
             &donations,
@@ -978,6 +984,7 @@ impl BlockSink for IndexerSink {
 pub fn open(path: &std::path::Path, pin: &crate::writer::ChainPin) -> Result<Shared, IndexError> {
     let mut index = Index::open(path)?;
     index.pin(pin)?;
+    index.clear_relay()?;
     Ok(Arc::new(std::sync::Mutex::new(index)))
 }
 

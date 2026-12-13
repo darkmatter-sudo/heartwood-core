@@ -319,7 +319,7 @@ code of the specification without a second table here.
 
 | Code | Message | HTTP | Retriable | When |
 |---:|---|---:|---|---|
-| 1000 | `invalid_request` | 400 | no | The body is not a valid request; `details.refusal` is one of `bad_json`, `unknown_field`, `missing_field`, `bad_number`, `bad_hex`, `bad_length`, `bad_amount_text`, `amount_overflow`, `submission_too_large`, `trusted_above_target`, `proof_crosses_recovery`, `segment_over_limit`, `too_many_silent_seats` (section 4.28), or an address code of `primitives.md`; `details.field` names the field |
+| 1000 | `invalid_request` | 400 | no | The body is not a valid request; `details.refusal` is one of `bad_json`, `unknown_field`, `missing_field`, `bad_number`, `bad_hex`, `bad_length`, `bad_amount_text`, `amount_overflow`, `submission_too_large`, `trusted_above_target`, `proof_crosses_recovery`, `proof_crosses_milestone`, `segment_over_limit`, `too_many_silent_seats` (section 4.28), or an address code of `primitives.md`; `details.field` names the field |
 | 1001 | `network_mismatch` | 400 | no | `network_identifier` is not this node's |
 | 1002 | `unsupported_media_type` | 415 | no | The request is not JSON |
 | 1003 | `payload_too_large` | 413 | no | The body is over the limit |
@@ -360,7 +360,7 @@ not rules of a block, so no block is refused for them):
 | `already_confirmed` | inside `invalid`, code 3000 | The transaction is already in the chain |
 | `pool_full` | `excess` of a submission answer | The pool is full and the transaction's fee per byte is not above the lowest fee per byte of the transactions of other senders in the pool (see below); the transaction was valid |
 | `sender_pool_limit` | `excess` of a submission answer | The sender's share of the pool is used up; the transaction was valid |
-| `validator_offline` | inside `invalid`, code 3000 | A vote for a validator that the current or the next round seats, or a revoke by a validator, that the attestations do not show online |
+| `validator_offline` | inside `invalid`, code 3000 | A vote names an active validator seated in the current or next round with neither a retained attestation nor recent block production. A revoke requires the sender's retained attestation. |
 | `holder_pending` | inside `invalid`, code 3000 | A claim of a name while the holder of the name has a transaction in the pool, or a claim that a transaction of the holder, admitted after it in the same submission, took out again |
 | `claim_pending` | inside `invalid`, code 3000 | A claim of a name while another claim for the same holder is in the pool |
 | `escrow_claim_pending` | inside `invalid`, code 3000 | A time-lock or hash-lock claim overlaps at least one pending claim by a different sender whose total fee equals or exceeds the arriving claim's total fee |
@@ -444,7 +444,12 @@ Served by relay and indexer. Request: `network_identifier`, optional `metadata`.
 | `genesis_block_identifier` | The genesis block |
 | `sync_status` | `SyncStatus` |
 | `peers` | Optional list of `Peer`; present only when the operator has switched peer disclosure on (section 8) |
-| `metadata` | `{ "chain_id": number, "protocol_version": number, "software_version": text, "round": number, "seats": number }`, and `finalized_height` (number, on a network that enforces finality) |
+| `metadata` | `{ "chain_id": number, "protocol_version": number, "software_version": text, "round": number, "seats": number }`, optional `release` (text) and `finalized_height` (number, on a network that enforces finality) |
+
+`metadata.software_version` is the answering process's software version. Its optional
+`metadata.release` is the exact build stamp, for example `v0.2.0-testnet.1`. The field is absent
+when the stamp is missing or cannot be announced under the length and character rules in
+[wire.md](wire.md#online-attestation-version-2). The stamp has no role in peer admission.
 
 `protocol_version` is the version that applies at the tip (`wire.md`); `round` is the round of the
 tip block and `seats` the `activeValidators` in force. On a network whose milestone values set `finality.rulesFrom` the metadata
@@ -459,7 +464,7 @@ at or below the highest figure the node has served (on an indexer, since it star
   "current_block_timestamp": 1767225608000,
   "genesis_block_identifier": { "index": 1, "hash": "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb" },
   "sync_status": { "current_index": 2, "target_index": 2, "stage": "idle", "synced": true },
-  "metadata": { "chain_id": 27668, "protocol_version": 1, "software_version": "0.1.0", "round": 2, "seats": 1 }
+  "metadata": { "chain_id": 27668, "protocol_version": 1, "software_version": "0.2.0", "round": 2, "seats": 1 }
 }
 ```
 
@@ -494,7 +499,7 @@ under the same rule as in `operation_types`.
 
 ```json
 {
-  "version": { "api_version": "2", "node_version": "0.1.0" },
+  "version": { "api_version": "2", "node_version": "0.2.0" },
   "allow": {
     "operation_statuses": [ { "status": "SUCCESS", "successful": true } ],
     "operation_types": [ "GENESIS_ISSUE", "SECOND_KEY_REGISTER", "VALIDATOR_REGISTER", "TRANSFER", "VALIDATOR_RESIGN", "BURN", "VOTE", "KEY_ROTATE", "VALIDATOR_UPDATE", "MULTISIG_REGISTER", "NAME_REGISTER", "NAME_CLAIM", "SHARE_DECLARE", "FEE", "REWARD", "DONATION" ],
@@ -611,6 +616,16 @@ next block; elsewhere it is an unknown field, as before.
 | `fees.burn_minimum` | The smallest ROOT `BURN` amount |
 | `fees.add_on_bytes` | An object from operation name to its add-on bytes, for every operation name of the registry (`EVIDENCE` only on a network that enforces finality, as in section 4.3; the asset group's names as in `operation_types`, each with the value of its `dynamicFees.addonBytes` name, 0 where the entry sets none). A `BURN`, a `VALIDATOR_RESIGN`, the `GENESIS_ISSUE` and the `EVIDENCE` show 0 because they have no surcharge key; the fee floor of a ROOT `BURN` and of a `VALIDATOR_RESIGN` is itself 0 (`fees.md`), not only their surcharge. The surcharge of a `TIME_LOCK_TRANSFER` is paid once per entry |
 | `estimates` | Present when requested: one `{ "operation", "size", "signatures", "fee_units": number, "fee": text }` per request entry, and `"units"` when the request entry gave it |
+
+**Burn estimates are ROOT-only.** Both the relay and the indexer interpret `BURN` as a ROOT
+burn. The request has no asset selector. For a burn of an issued asset, use the returned
+`fees.min_fee` and `fees.witness_allowance["ml-dsa-65"]` with the signed transaction size
+in bytes and signature count. Subtract the allowance per signature, clamp at zero, divide by
+two and round up to get fee units. Multiply by `min_fee` in integer arithmetic for the floor
+in ROOT base units. For example, 3,428 bytes with one signature and a 3,000-byte allowance
+cost 214 units, or 6,687,500,000,000,000 base units at the rate below. The same ROOT burn
+estimate returns zero. The Rust function `heartwood_crypto::utils::fee_floor::minimum_fee_of`
+takes the full operation and distinguishes the two assets.
 
 The values are those in force for the next block (height `tip + 1`). `fee` is the fee floor of
 `fees.md` for the operation, size and signature count; a `BURN` of ROOT floors at 0. An `operation`
@@ -1005,24 +1020,52 @@ The `Validator` object:
 |---|---|
 | `name`, `address` | The validator's name and account address |
 | `status` | `active`, `resigned_temporary` or `resigned_permanent` |
+| `resignation` | Optional details of an automatic temporary resignation, below |
 | `registration_height` | The height of its registration |
 | `keys.consensus`, `keys.node` | `{ "key_id", "since_height" }`, and `"public_key"` when `include_keys` is set |
 | `keys.pending_consensus` | Optional, while a consensus key update is pending: `{ "key_id", "since_height", "active_from_round" }` and `"public_key"` with `include_keys`. On a chain that counts its rounds by slot, `active_from_round` is worked out when the answer is made; while the block that carried the update is the tip, it is the earliest round in which the key can take effect, and it becomes exact once the next block is in |
 | `terms` | Optional: the current reward-sharing terms `{ "share_basis_points", "interval_days", "payout_address", "change_height" }` |
-| `ranking` | `{ "round", "rank", "seated", "vote_weight", "voters" }`, below |
-| `attestation` | Optional: `{ "round", "software_version" }` of the newest valid attestation this node holds |
+| `ranking` | `{ "round", "rank", "within_cutoff", "seated", "vote_weight", "voters" }`, below |
+| `attestation` | Optional object with `round`, `software_version` and optional `release` from the newest valid attestation this node holds |
+| `vote_offline` | Optional boolean. `true` means this relay would refuse a vote naming this validator under its offline rule at the reported tip. |
 
 `ranking` describes the latest round snapshot (`votes.md`): `round` is its round, `rank` the
 validator's rank among the active validators at that snapshot (absent for a validator that was not
-active), `seated` whether the rank was within the seats, `vote_weight` the validator's weight as a
-decimal string and `voters` the number of accounts that carried weight for it. The node keeps the
-ranking of the latest round snapshot as a derived table, so at the block that ends a round it is the
-table of the next round, whose snapshot that block takes; it is not part of the state digest.
-`attestation.software_version` is the software version the validator announced, as reported by the
-attestation (`wire.md`); the validators portal shows it as the announced version.
+active), `within_cutoff` whether the rank was from 1 through the seat count (false without a rank),
+`vote_weight` the validator's weight as a decimal string and `voters` the number of accounts that
+carried weight for it. The node keeps the latest ranking as a derived table outside the state digest.
+By slot, the parent of the round opener supplies the snapshot, with genesis for round 1.
+By height, the last block of each round takes the next round's snapshot.
 
-On a network that enforces finality `ranking.seated` keeps this meaning (the rank was within the seats), which is not
-whether the validator holds a seat: that is `seated` of `/finality/validator` (section 4.24).
+On both `/validator/list` and `/validator`, the version belongs to the validator's forger.
+For example, `"software_version": "0.2.0"` can appear alongside `"release": "v0.2.0-testnet.1"`.
+The validator signs both values in the [attestation](wire.md#online-attestation-version-2).
+This is a self-report. The signature does not establish which executable the validator ran.
+For display use `attestation.release` when present and `attestation.software_version` otherwise.
+An older or unstamped forger can omit the release. Never substitute the relay's own release.
+
+For vote review, read `vote_offline` on either route from the relay that will receive the vote.
+It applies the [pool rule](operations.md#77-vote-2--2) to this target alone. A value of `false`
+does not guarantee admission. Other entries and checks still apply, and a new block or attestation
+can change the answer. Older relays and views without a matching pool record omit the field.
+Treat an absent field as unknown.
+
+An absent `attestation` alone cannot predict refusal. The directory shows announcements for the
+current and previous rounds, while the pool retains them through five rounds after announcement.
+A block produced with the active consensus key in the tip's round or either of the two preceding
+rounds also counts for votes. Production never creates an `attestation` or qualifies a revoke.
+
+The required v2 field `ranking.seated` is a deprecated alias for `ranking.within_cutoff`. Older
+servers may omit `within_cutoff`. When both appear they must agree. For actual assignments use
+`/round/validators` or, on an enforced chain, `/finality/validator.seated` at the same block.
+
+An automatic resignation keeps `status: "resigned_temporary"`. While that resignation stands,
+`resignation` contains `reason: "inactivity"`, `height` (the opening block applying the status),
+`last_inactive_round` (the final round of the qualifying run) and `earliest_revoke_height`.
+This last value is the decision height plus the current revoke delay plus one, or `null` if
+unavailable or beyond the height range. A revoke still needs the usual checks. A validator can
+remain assigned while resigned, including when there is no eligible replacement. A revoke or
+permanent resignation clears the automatic details.
 
 Errors: none beyond the common ones.
 
@@ -1040,8 +1083,9 @@ Errors: none beyond the common ones.
         "consensus": { "key_id": "54ac0ee49966bc85a11d9ee2db27af5188b641448317a3ed0b851bae8b8e01d2", "since_height": 1 },
         "node": { "key_id": "8e75a64d756e57041a1b1814dc4b812da7a229b7f5708e3074d2aed9b6b78249", "since_height": 1 }
       },
-      "ranking": { "round": 2, "rank": 1, "seated": true, "vote_weight": "250000000000000000000", "voters": 2 },
-      "attestation": { "round": 2, "software_version": "0.1.0" }
+      "ranking": { "round": 2, "rank": 1, "within_cutoff": true, "seated": true, "vote_weight": "250000000000000000000", "voters": 2 },
+      "attestation": { "round": 2, "software_version": "0.2.0" },
+      "vote_offline": false
     }
   ],
   "total_count": 1
@@ -1109,8 +1153,9 @@ Served by the relay. Request: `network_identifier`, optional `round` (a number).
 "rank", "name", "address", "forging_position", "blocks_produced" }`, where `forging_position` is the
 validator's index in the round's forging order (`blocks.md`) and `blocks_produced` the number of
 blocks it has produced in the round so far. The relay holds the current round only: a `round`
-other than the current one is `round_not_found`, with `details.current_round`; the indexer serves
-earlier rounds (`/validator/rounds`). `rank` is the validator's place among the seated validators
+other than the current one is `round_not_found`, with `details.current_round`. For earlier rounds
+on an enforced network the indexer serves assignments at `/finality/rounds` and active vote
+rankings at `/validator/rounds`. Here `rank` is the validator's place among the seated validators
 at the round's start, which is the order of the list.
 On a network that counts its rounds by height, at a round-ending tip the state's round is already the next
 one: `blocks_produced` then counts the blocks of that next round, so it is 0 for every validator, and a `round` that names the round that just ended
@@ -1272,10 +1317,9 @@ A native asset on a network where the layer is in force (the values are illustra
 The one route that is a `GET`. It returns the OpenAPI 3.0 document of this version of the API as
 `application/json`: the routes of sections 4 and the indexer's, the models of section 2 and the
 errors of section 3. The document is static: it is the same for every network and every height
-and it has no request body. Only a document is served; there is no interactive page. The routes and members of
-the asset release (4.19, 4.29 and the members above) enter the document with the group of the release that
-completes the API, not before, so that the answer of a network without a seedbed key does not change; until then
-a test pins the document's hash.
+and it has no request body. Only a document is served; there is no interactive page. It includes conditional routes. Check the features for the next block
+before using asset, lock and swap routes. The relay accepts the asset list's `creator` and
+`symbol` filters once the asset layer is in the committed state.
 
 ### 4.21 Routes of Mesh that the relay does not serve
 
@@ -1353,6 +1397,7 @@ condition does not change by repeating the request).
 | `seated_rank` | Its place among the seated validators at the round's start (the `rank` of `/round/validators`), or `null` |
 | `ranking_rank` | Its place in the ranking of every registered validator at the round's start (`docs/finality.md` section 11, the ranking of the election check; the jailed and the resigned included), or `null` when it was not registered at the round's start |
 | `eligible` | Active and unjailed at the tip |
+| `resignation` | Optional automatic resignation details as in section 4.14 |
 | `jailed` | `null`, or `{ "until_round", "withheld_until_round", "evidence_height" }`: the jail bound `jail_end(r)`, the withheld bound `r + R` and the height of the block that recorded the evidence (`docs/finality.md` 9.3) |
 | `pending_change` | `null`, or `{ "election_height", "role" }`, `role` being `"leaving"` or `"entering"` |
 
@@ -1385,7 +1430,8 @@ round: `round`, `checked` (whether the block that opened the round ran a check),
 after the round start), `ranking` (when `checked`: the registered validators in the order of the check's ranking, one
 page of it, each `{ "address", "eligible", "seated" }`, `seated` as held before the check), `total_count` and
 `next_offset` of that list (section 1), and `change` (`null`, or `{ "election_height", "leaving", "entering" }`
-recorded by that block). When `checked` is false, `ranking`, `total_count` and `next_offset` are absent. The list is
+recorded by that block). Eligibility includes automatic resignations at this opener, before its
+transactions. Here `seated` means an actual seat after any due effect. When `checked` is false, `ranking`, `total_count` and `next_offset` are absent. The list is
 read at the stamp's tip; the route has no `max_block` (the relay holds one round), so a reader of several pages
 compares the stamps and reads again when the round changed (section 1). The relay holds the tip's round only; the
 indexer keeps earlier rounds (`indexer.md`, `/finality/rounds`). On every other network the answer is the stamp and
@@ -1397,7 +1443,11 @@ Served by the relay. Request: `network_identifier`. Response: the stamp and `rul
 set `finality.rulesFrom` to `true`), `rules_from_height` (the entry's height, or `null`), and, on a network that
 enforces finality, `threshold` (`T`), `implied_vote_reach` (`W`), `seats_per_change` (1), `election_check_rounds`,
 `stall_alert_rounds`, `stall_pause_rounds`, `jail_election_checks` and `withheld_rounds`, the values in force at the tip
-(`config.md`, `docs/finality.md` section 2). On every other network the eight values are absent. The `finality.*` keys
+(`config.md`, `docs/finality.md` section 2). When the inactivity rule is active the response also
+includes `inactivity_rounds`, the required run of complete rounds without production. By slot, the
+stamped tip's opening block determines the active parameters. Reaching a scheduled height within
+a round keeps the earlier values through the rest of that round. Networks without enforcement
+omit all these parameters. The `finality.*` keys
 are not listed in the `milestone` member of `/network/configuration` (section 4.4); this route is where they are read.
 
 ### 4.28 `/finality/proof`
@@ -1449,7 +1499,10 @@ number the tests hold the node to on the chains they build (9 at their 4 seats, 
 read another tip (a read caught between two commits), that supplies no builder, whose build waits too long for its
 turn, or whose build passes the node's work budget answers `unavailable` (code 6001, HTTP 503, retriable), which the client may repeat (a request
 from a later trusted block costs a node less). Errors beyond the common ones, all `invalid_request` with `details.refusal`: `trusted_above_target`
-as above; `proof_crosses_recovery`, a recovery record was applied above the trusted block and at or below the
+as above. A `proof_crosses_milestone` refusal names the effective opening block in `details.height`.
+The verifier needs an independently trusted point at or after that opening block to continue.
+This applies even to a target before activation if the proof would cross the boundary to finalize
+it or supply the successor. A `proof_crosses_recovery` refusal means a recovery record was applied above the trusted block and at or below the
 header at which the target becomes final (`details.round`, the round of the recovery: the verifier takes a trusted
 point after it from a trusted source, `docs/finality.md` section 15; a record that only the successor extension
 would cross gives the proof without the extension, and a record decided void refuses nothing); `segment_over_limit`, a change between the two blocks (or the target) is followed by more than 1,100 headers

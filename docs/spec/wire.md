@@ -235,6 +235,12 @@ hash of `README.md` and the node id of the key `alice` above.
 A node may also warn its operator when a peer announces an activation it does not know; it never
 halts or forges because of what peers claim. A separate minimum software version,
 `p2p.minimumVersions`, keeps known-bad software off the network (`config.md`).
+When the election entry is scheduled, advertise `next = (H, 3)` before H. From a local
+tip of H, require protocol 3 or a compatible announced transition and software
+`>=0.2.0`. A relay catching up on 0.2.0 with the matching announcement can still sync.
+A hello below the milestone floor is answered with `incompatible_protocol`, the same
+code as a protocol mismatch. Check existing sessions again when the protocol changes.
+A release stamp such as `v0.2.0-testnet.1` never replaces the plain `0.2.0` in the hello.
 
 ## Online attestation, version 2
 
@@ -270,6 +276,21 @@ verifier takes the validator's consensus key from its state) and the signature. 
 (38 to 69 bytes) followed by 3,316 bytes and nothing else, 3,354 to 3,385 bytes in all. Any other
 shape, a count, scheme, member or key length other than these, a signature length other than 3,309,
 a cut or longer object, or a version outside the limits, is `bad_attestation`.
+
+**Optional signed release.** The version text can carry two values as
+`software_version+hw.release`, for example `0.2.0+hw.v0.2.0-testnet.1`. The literal `+hw.`
+introduces the exact build stamp, including a leading `v` when present. The software version
+is three dot-separated decimal numbers. The release has the same three-number form, optionally
+prefixed with `v` and optionally followed by `-` and one or more dot-separated identifiers.
+Each identifier contains one or more ASCII letters, digits or hyphens. The entire version field
+still fits in 32 bytes. A forger with no stamp, an invalid stamp or a combination that would be
+too long signs the software version alone. It never truncates a stamp.
+
+The length and all version bytes are signed together. A reader verifies the original bytes before
+interpreting the text for display. Any other printable version within the existing bounds remains
+an opaque software version with no release. Earlier relays verify and forward either form unchanged
+and may display the combined text. Appending bytes after the witness would invalidate the object.
+The peer hello and the software version gate continue to use the plain software version.
 
 **Signer and validity.** The signature is made by the validator's consensus key that is active for
 `round` (a pending key signs only from the round in which it becomes active), by the forger when its
@@ -318,8 +339,9 @@ all the seated attestations its node holds, up to `activeValidators` minus the r
 the 27 that the gate needs. Seated here includes the next round's seats, so at a seat change one of
 the attestations carried can be that of a validator that leaves, and the count for the next round's
 gate is 36. A reader applies no rule to the mix of seated and unseated attestations in a reply, so a
-node that reserves four places and one that reserves sixteen read each other's replies alike. The five rounds for which an online record keeps a validator's
-entry apply to the record that the pool reads, and do not soften this for the gate. A node whose
+node that reserves four places and one that reserves sixteen read each other's replies alike. The pool retains a verified announcement through its
+round plus five. Neither this retention nor the separate production rule for vote admission
+([operations.md](operations.md#77-vote-2--2)) changes what counts toward forging reach. A node whose
 `p2p` option `minimumValidatorReach` is set above that number, and which learns of the validators from a
 single peer, can be held below it while that peer's replies reserve places.
 
@@ -455,7 +477,7 @@ events, scores and tests. A refused hello is the one refusal that is also answer
 | `bad_hello` | The hello does not parse |
 | `chain_id_mismatch` | The hello's chain id differs |
 | `genesis_mismatch` | The hello's genesis hash differs |
-| `incompatible_protocol` | The hello versions are neither equal nor related by an announced activation |
+| `incompatible_protocol` | The protocols are neither equal nor related by an announced activation, or the hello misses the active coordinated software floor |
 | `node_id_mismatch` | The hello's node id is not the id of the key the transport authenticated |
 | `validator_key_mismatch` | The claimed validator's registered node key is not the presented key |
 | `bad_attestation` | An attestation object is malformed |

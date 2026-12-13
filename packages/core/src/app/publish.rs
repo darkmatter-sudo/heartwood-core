@@ -167,10 +167,12 @@ pub async fn run(
     snapshots: watch::Sender<Arc<Published>>,
     queue_state: watch::Sender<QueueState>,
     mut stop: watch::Receiver<bool>,
+    monitor: Arc<super::relay::Monitor>,
 ) {
     let mut committed = parts.node.subscribe();
     let mut queue = parts.node.queue_status();
     let mut tick = tokio::time::interval(REFRESH);
+    let mut upgrade = None;
     loop {
         let status = *queue.borrow_and_update();
         queue_state.send_replace(QueueState {
@@ -178,6 +180,16 @@ pub async fn run(
             running: status.running,
         });
         let latest = Arc::clone(&committed.borrow_and_update());
+        // A replay can cross an activation in a single update. Remove obsolete
+        // peer records even if no further blocks or requests arrive.
+        let active = parts
+            .milestones
+            .protocol_upgrade(latest.tip.height)
+            .map(|p| p.height());
+        if active != upgrade {
+            monitor.disconnect_invalid_peers();
+            upgrade = active;
+        }
         let before = snapshots.borrow().last_blocks.clone();
         match parts.snapshot(latest, &before, status) {
             Ok(next) => {

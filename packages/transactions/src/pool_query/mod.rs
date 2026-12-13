@@ -13,19 +13,21 @@
 //!   [`judge_unsigned`] and [`verify_signatures`] has the verdict of the full order.
 //! - [`verify_signatures`]: stage 2 and stage 5, the only stages that verify a signature.
 //! - [`check_pool_entry`]: the pool's own policy: a claim only against a holder with nothing
-//!   pending, and no vote for a validator, nor revoke by one, that the attestations do not show
-//!   online.
+//!   pending and the separate online checks for votes and revocations.
 
 use heartwood_crypto::Params;
 use heartwood_crypto::assets::TimeLockBounds;
 use heartwood_crypto::transactions::types::{Operation, ResignKind};
 use heartwood_crypto::transactions::{Transaction, TxRules, VoteLimits};
 use heartwood_primitives::{Address, Name};
-use heartwood_state::validators::ValidatorStatus;
+use heartwood_state::validators::{ValidatorRecord, ValidatorStatus};
 use heartwood_state::{ApplyContext, Ledger, Refusal};
 
 use crate::errors::TxError;
 use crate::handlers::{registry, transaction};
+
+mod production;
+pub use production::VoteProduction;
 
 // The pool's views of the asset release's checks that read the slot or the swap's offer.
 pub mod swap;
@@ -207,10 +209,9 @@ pub trait PoolQuery {
     fn has_pending_claim_for(&self, holder: &[u8; 32]) -> bool;
 }
 
-/// Which validators the attestations show online: the node-local record, which never enters
-/// consensus.
+/// The node-local online record, used only for pool admission.
 pub trait OnlineValidators {
-    /// Whether the validator with account `validator` has an entry.
+    /// Whether the validator has an attestation entry. A revoke always needs this.
     fn is_online(&self, validator: &[u8; 32]) -> bool;
 
     /// Whether the pool holds the validator with account `validator` to the online rule for a
@@ -220,14 +221,37 @@ pub trait OnlineValidators {
     fn expects_online(&self, _validator: &[u8; 32]) -> bool {
         true
     }
+
+    /// Recent producers on the committed branch, if supplied by the relay.
+    fn vote_production(&self) -> Option<&VoteProduction> {
+        None
+    }
+
+    /// Whether naming this record would trigger the vote's offline refusal.
+    fn vote_offline(&self, record: &ValidatorRecord) -> bool {
+        let account = record.account.as_bytes();
+        // The pool previews inactivity at the next opener. The directory and this
+        // admission rule use the committed status until that opener actually lands.
+        let production = self.vote_production();
+        let preview = production.is_some_and(|p| record.resigned > p.tip.height)
+            && record.inactivity_round().is_some();
+        (record.status == ValidatorStatus::Active || preview)
+            && self.expects_online(account)
+            && !self.is_online(account)
+            && !production.is_some_and(|p| p.producers.contains(account))
+    }
+
+    /// Expose the same verdict only for the tip whose seat and production data we have.
+    fn vote_offline_at(&self, tip: &[u8; 32], record: &ValidatorRecord) -> Option<bool> {
+        (self.vote_production()?.tip.id.as_bytes() == tip).then(|| self.vote_offline(record))
+    }
 }
 
 /// Why the pool's own policy does not take a transaction. None of these is a failure of whoever
 /// sent it: they depend on what this node holds or has heard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryRefusal {
-    /// A vote names, or a revoke comes from, a validator the attestations do not show online
-    /// (`ERR_OFFLINE`).
+    /// The validator lacks the online evidence required for a vote or a revoke.
     Offline {
         /// The validator's account.
         validator: [u8; 32],
@@ -282,13 +306,10 @@ pub fn check_pool_entry(
                 let Some(account) = ledger.accounts().holder_of_name(&name) else {
                     continue;
                 };
-                let active = ledger
+                if ledger
                     .validators()
                     .get(account)
-                    .is_some_and(|record| record.status == ValidatorStatus::Active);
-                if active
-                    && online.expects_online(account.as_bytes())
-                    && !online.is_online(account.as_bytes())
+                    .is_some_and(|record| online.vote_offline(record))
                 {
                     return Err(EntryRefusal::Offline {
                         validator: *account.as_bytes(),

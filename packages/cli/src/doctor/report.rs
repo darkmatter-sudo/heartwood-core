@@ -508,7 +508,7 @@ mod tests {
         Report {
             created_at_ms: 0,
             tool: BuildFacts {
-                version: "0.1.0",
+                version: env!("CARGO_PKG_VERSION"),
                 features: vec![],
             },
             scope: ReportScope {

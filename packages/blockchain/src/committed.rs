@@ -30,12 +30,13 @@
 //! section 9.3).
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use heartwood_crypto::blocks::BlockId;
 use heartwood_crypto::{Milestones, Params};
 use heartwood_database::{ChainRead, DatabaseError, StoredBlock};
 use heartwood_finality::recovery::{NotApplicable, RecordId};
+use heartwood_pool::ValidatorVersions;
 use heartwood_state::accounts::VoteWeightRules;
 use heartwood_state::dpos::forging_order;
 use heartwood_state::dpos::{RankTable, RankedValidator, rank_all_validators, rank_table};
@@ -48,11 +49,13 @@ use heartwood_state::round_state::{RoundState, plan_round, round_of, starts_roun
 use heartwood_state::slot_rounds::RoundRules;
 use heartwood_state::validators::{ValidatorSet, ValidatorStatus};
 use heartwood_state::{State, StateError};
+use heartwood_transactions::pool_query::VoteProduction;
 
 use crate::chain_state::{
     params_after_tip_at, params_at_round_start, params_at_tip, params_next_either,
     params_of_header, params_of_round, round_rules,
 };
+use crate::rules::ChainRules;
 
 /// The newest blocks the view keeps, at most.
 pub const LAST_BLOCKS: usize = 100;
@@ -459,6 +462,44 @@ impl Committed {
         seats.map(|account| *account.as_bytes()).collect()
     }
 
+    /// Read the canonical suffix once per publication, outside the online lock. The view's
+    /// body cache can be shorter than three rounds. A failed read gives no production credit.
+    pub(crate) fn update_vote_view(
+        &self,
+        online: &Mutex<ValidatorVersions>,
+        database: &dyn ChainRead,
+        rules: &impl ChainRules,
+        state: &State,
+    ) {
+        let milestones = rules.milestones();
+        let count = VoteProduction::ROUNDS.saturating_mul(milestones.seats());
+        let start = self.tip.height.saturating_sub(count).max(1);
+        let rows = database
+            .block_rows(start, self.tip.height, count.saturating_add(1))
+            .unwrap_or_default();
+        let blocks = rows.iter().map(|b| {
+            (
+                b.height,
+                b.timestamp,
+                b.producer,
+                b.id,
+                b.witness.as_slice(),
+            )
+        });
+        let production = VoteProduction::new(
+            milestones,
+            self.tip,
+            state.ledger().validators(),
+            &rules.block_context(self.tip.height.max(2)),
+            blocks,
+        );
+        let seats = self.seated_now_or_next();
+        online
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_vote_view(seats, production);
+    }
+
     /// The round the block after the tip is in: the round it opens, else the state's round.
     pub fn round_of_next_block(&self) -> &RoundState {
         self.next_round.as_ref().unwrap_or(&self.round)
@@ -809,12 +850,14 @@ fn snapshot_table_by_slot(
 ) -> Option<Snapshot> {
     let number = state.round().number();
     let mut back = state.clone();
+    let mut recovery = false;
     while if number == origin_round {
         back.height() > 1
     } else {
         back.round().number() >= number
     } {
-        back.newest_undo()?;
+        let (_, undo) = back.newest_undo()?;
+        recovery = undo.tally.as_ref().is_some_and(|part| part.is_reanchor());
         back.revert_last_block().ok()?;
     }
     let opener = if number == origin_round {
@@ -824,7 +867,34 @@ fn snapshot_table_by_slot(
     };
     let params = params_at_round_start(milestones, opener);
     let table = rank_table(back.ledger(), number, params).ok()?;
-    Some((table, start_ranking(&back, number, params)))
+    let mut start = start_ranking(&back, number, params);
+    // Keep the parent vote snapshot. Only election eligibility sees
+    // automatic departures before transaction zero of the opener.
+    if number != origin_round
+        && params.inactivity_rounds.is_some()
+        && let Some(start) = &mut start
+    {
+        let tip = *back.tip();
+        let previous = back.round().clone();
+        let observation = heartwood_state::finality::inactivity::Observation {
+            tip: &tip,
+            previous: &previous,
+            number,
+            seated: state.round().seated(),
+            recovery,
+            finalized: back.finalized_height()?,
+        };
+        let inactive = back
+            .with_scratch(|ledger| observation.apply(ledger, params))
+            .ok()?
+            .ok()?;
+        for (entry, eligible) in start.ranked.iter().zip(Arc::make_mut(&mut start.eligible)) {
+            if inactive.iter().any(|(a, _)| *a == entry.account) {
+                *eligible = false;
+            }
+        }
+    }
+    Some((table, start))
 }
 
 /// The round-start ranking of round `number` on `back`, the state after the parent of the round's

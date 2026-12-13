@@ -76,8 +76,7 @@ pub struct Stage {
 }
 
 impl Stage {
-    /// The validators the stage's votes name, each once, in name order: the validators a node's
-    /// pool must show online before it takes the votes (`api.md`, `validator_offline`).
+    /// The validators the stage's votes name, each once, in name order.
     pub fn voted_names(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         for item in &self.items {

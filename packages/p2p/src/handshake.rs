@@ -25,6 +25,8 @@ mod node;
 
 pub use exchange::{HelloExchange, HelloSource};
 #[cfg(feature = "node")]
+pub(crate) use node::current;
+#[cfg(feature = "node")]
 pub use node::{ChainKeys, HelloIdentity, JudgeError, announced, dialer_hellos, judge_hello};
 
 /// Why a hello is refused: the codes of the wire specification.
@@ -139,12 +141,16 @@ pub struct Accepted {
 /// other side's protocol version (the announcing side is about to pass what the other has
 /// passed). Two sides that both announce one, with versions that differ, are not compatible.
 pub fn compatible(local: &Hello, remote: &Hello) -> bool {
-    if local.protocol_version == remote.protocol_version {
+    compatible_with(local.protocol_version, local.next, remote)
+}
+
+fn compatible_with(protocol: u16, next: Option<(u32, u16)>, remote: &Hello) -> bool {
+    if protocol == remote.protocol_version {
         return true;
     }
-    match (local.next, remote.next) {
+    match (next, remote.next) {
         (Some((_, version)), None) => version == remote.protocol_version,
-        (None, Some((_, version))) => version == local.protocol_version,
+        (None, Some((_, version))) => version == protocol,
         _ => false,
     }
 }

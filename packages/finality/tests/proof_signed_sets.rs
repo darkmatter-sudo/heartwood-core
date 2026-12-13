@@ -156,6 +156,7 @@ impl Net {
     )]
     fn build(plan: &Plan) -> Net {
         let params = ProofParams {
+            valid_heights: (1, u32::MAX),
             finality: Params {
                 election_check_rounds: plan.checks,
                 ..Params::scaled(plan.seats)

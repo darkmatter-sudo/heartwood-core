@@ -25,7 +25,7 @@ pub fn facts(status: SupervisedStatus, restarts: u32, uptime_s: u64) -> ProcessF
     let row = StatusRow {
         pid: Some(10),
         name: "node1".into(),
-        version: "0.1.0".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
         status,
         uptime: Some(Duration::from_secs(uptime_s)),
         restarts,
@@ -43,6 +43,7 @@ pub fn facts(status: SupervisedStatus, restarts: u32, uptime_s: u64) -> ProcessF
 pub fn view(relay: SupervisedStatus, forger: Option<SupervisedStatus>) -> FakeView {
     let mut view = FakeView::new();
     view.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: true,
         forger: forger.is_some(),
     });
@@ -71,6 +72,7 @@ pub fn relay_facts(p2p: u16, api: u16) -> RelayFacts {
             epoch_ms: 0,
             block_time_s: 8,
             active_validators: 53,
+            election_upgrade: None,
         },
         store_file: "/nodes/node1/data/store.db".into(),
     }
@@ -106,6 +108,7 @@ pub fn log(kinds: Vec<LineKind>) -> LogWindow {
 pub fn no_relay() -> FakeView {
     let mut view = FakeView::new();
     view.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: false,
         forger: true,
     });
@@ -190,6 +193,7 @@ pub fn cases() -> Vec<Case> {
     let none_present = {
         let mut view = FakeView::new();
         view.roles_present = Ok(RolePresence {
+            indexer: false,
             relay: false,
             forger: false,
         });
@@ -227,11 +231,13 @@ pub fn cases() -> Vec<Case> {
     let both_unread = view(SupervisedStatus::Stopped, None);
     let mut no_process = FakeView::new();
     no_process.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: true,
         forger: false,
     });
     let mut forger_only = FakeView::new();
     forger_only.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: false,
         forger: true,
     });
@@ -420,6 +426,7 @@ pub fn cases() -> Vec<Case> {
             {
                 let mut view = FakeView::new();
                 view.roles_present = Ok(RolePresence {
+                    indexer: false,
                     relay: false,
                     forger: true,
                 });

@@ -14,7 +14,7 @@ use crate::doctor_support::FakeView;
 
 const RELAY: Subject = Subject::Relay;
 const FORGER: Subject = Subject::Forger;
-const BUILD: &str = "0.1.0";
+const BUILD: &str = env!("CARGO_PKG_VERSION");
 
 /// The floor's verdict for the build at `height` 500: refused now, or from the heights.
 fn floors(refused_now: bool, refused_from: Vec<u32>) -> Result<FloorFacts, Unknown> {
@@ -45,6 +45,7 @@ fn floor(name: &'static str, view: FakeView, status: Status, advice: &'static st
 fn running(relay: Option<&str>, forger: Option<&str>) -> FakeView {
     let mut view = FakeView::new();
     view.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: relay.is_some(),
         forger: forger.is_some(),
     });
@@ -94,11 +95,32 @@ fn built(features: &[&'static str]) -> FakeView {
     view
 }
 
+/// A new doctor checking the software actually reported by a relay.
+fn election(reported: &str, height: u32, verdict: Result<FloorFacts, Unknown>) -> FakeView {
+    let mut view = view(SupervisedStatus::Online, None);
+    let mut config = relay_facts(4001, 4003);
+    config.chain.election_upgrade = Some((501, "0.2.0".into()));
+    view.relay_config = Ok(config);
+    view.api_status = Ok(ApiStatus {
+        synced: true,
+        now: height,
+        blocks_count: 0,
+    });
+    view.api_configuration = Ok(ApiConfiguration {
+        core_version: Some(reported.to_owned()),
+        block_time_s: Some(8),
+    });
+    view.floors.insert(("0.1.0".into(), height), verdict);
+    view.floors
+        .insert((BUILD.into(), height), floors(false, Vec::new()));
+    view
+}
+
 /// Every case of the area.
 pub fn cases() -> Vec<Case> {
-    let newer = Some("0.2.0");
+    let newer = Some("0.3.0");
     let same = Some(BUILD);
-    let older = Some("0.0.9");
+    let older = Some("0.1.0");
     // A node of v0.1.0-testnet.1 reports its release 0.1.0 as 4.3.1-heartwood.0.1.0.
     let testnet_1 = Some("4.3.1-heartwood.0.1.0");
     let mut api_config = floored(floors(false, vec![30_000]));
@@ -119,6 +141,7 @@ pub fn cases() -> Vec<Case> {
     });
     let mut not_here = FakeView::new();
     not_here.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: false,
         forger: true,
     });
@@ -146,7 +169,51 @@ pub fn cases() -> Vec<Case> {
     stopped
         .processes
         .insert(Role::Relay, Ok(facts(SupervisedStatus::Stopped, 0, 0)));
+    let mut no_tip = election(BUILD, 500, floors(false, vec![501]));
+    no_tip.api_status = Err(Unknown::new(Source::Api, Reason::ApiOff));
     vec![
+        floor(
+            "floor: scheduled election, relay still on the old release",
+            election("0.1.0", 500, floors(false, vec![501])),
+            Status::Warn,
+            "election-due",
+        ),
+        floor(
+            "floor: first testnet label cannot pass the protocol step",
+            election("4.3.1-heartwood.0.1.0", 500, floors(false, vec![501])),
+            Status::Warn,
+            "election-due",
+        ),
+        floor(
+            "floor: an earlier refusal takes priority over the election",
+            election("0.1.0", 480, floors(false, vec![490, 501])),
+            Status::Warn,
+            "later",
+        ),
+        floor(
+            "floor: upgrade accepted before the election height",
+            election(BUILD, 500, floors(false, vec![501])),
+            Status::Pass,
+            "election-ready",
+        ),
+        floor(
+            "floor: upgrade accepted at the election height",
+            election(BUILD, 501, floors(true, vec![])),
+            Status::Pass,
+            "ok",
+        ),
+        floor(
+            "floor: the election deadline has been reached",
+            election("0.1.0", 501, floors(true, vec![])),
+            Status::Fail,
+            "election-refused",
+        ),
+        floor(
+            "floor: election scheduled without a verifiable tip",
+            no_tip,
+            Status::Unknown,
+            "election-unverified",
+        ),
         floor(
             "floor: the version is accepted",
             floored(floors(false, Vec::new())),
@@ -242,7 +309,7 @@ pub fn cases() -> Vec<Case> {
             "restart-pending",
         ),
         installed(
-            "installed: the relay still runs the testnet.1 build of this release",
+            "installed: the relay still runs the first testnet build",
             running(testnet_1, None),
             RELAY,
             Status::Warn,
@@ -341,7 +408,7 @@ pub fn cases() -> Vec<Case> {
             "mostly-newer",
         ),
         peers(
-            "peers: testnet.1 peers of this release are not newer",
+            "peers: first testnet peers are not newer",
             peered(&[testnet_1, testnet_1, testnet_1, same]),
             Status::Pass,
             "current",
@@ -370,6 +437,7 @@ pub fn cases() -> Vec<Case> {
             {
                 let mut view = FakeView::new();
                 view.roles_present = Ok(RolePresence {
+                    indexer: false,
                     relay: false,
                     forger: true,
                 });
@@ -451,4 +519,33 @@ fn a_peer_version_that_is_not_one_is_untrusted_text_and_no_newer_release() {
             .iter()
             .all(|t| t.source == UntrustedSource::PeerVersion)
     );
+}
+
+#[test]
+fn election_deadline_and_required_version_are_reported_even_when_the_tip_is_unknown() {
+    let mut view = election("0.1.0", 500, floors(false, vec![501]));
+    for observed in [true, false] {
+        if !observed {
+            view.api_status = Err(Unknown::new(Source::Api, Reason::ApiOff));
+        }
+        let findings = run("version.floor", &view);
+        let facts = &findings[0].facts;
+        assert!(facts.contains(&("election_height", Fact::Int(501))));
+        assert!(
+            facts
+                .iter()
+                .any(|(k, v)| *k == "minimum" && matches!(v, Fact::Id(id) if id.as_str()=="0.2.0"))
+        );
+    }
+}
+
+#[test]
+fn a_testnet_counter_is_never_a_patch_number() {
+    let older = peered(&[Some("0.1.0-testnet.7"), Some("0.2.0-testnet.1")]);
+    let findings = run("version.peers", &older);
+    assert!(findings[0].facts.contains(&("newer", Fact::Int(0))));
+    let mut previous_build = peered(&[Some("0.2.0-testnet.1")]);
+    previous_build.build.version = "0.1.0-testnet.7";
+    let findings = run("version.peers", &previous_build);
+    assert_eq!(findings[0].status, Status::Warn);
 }

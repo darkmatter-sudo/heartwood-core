@@ -116,6 +116,16 @@ pub trait ChainView: Send + Sync {
         self.milestones().at(self.last_block().height())
     }
 
+    /// Height and software floor for peer traffic. A live node can read the
+    /// commit before the corresponding block snapshot is published.
+    fn network_tip(&self) -> (u32, &Params) {
+        let tip = self.last_block().height();
+        (
+            tip,
+            self.milestones().floor_at(tip, self.milestone_at_tip()),
+        )
+    }
+
     /// The block parameters a block with `header` is judged under, for the cap on what a peer posts.
     /// By height those of the header's height; a node on a chain by slot answers for the block
     /// after its tip, and for any other height with the bound that holds for every block there.

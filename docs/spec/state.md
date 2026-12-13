@@ -35,7 +35,7 @@ moves (`operations.md`).
 | Field | Meaning |
 |---|---|
 | status | 0 active, 1 resigned temporarily, 2 resigned permanently |
-| `resigned` | the height of the block that carried the validator's latest `VALIDATOR_RESIGN` transaction, of any kind (temporary, permanent or revoke); 0 if it has sent none. The revoke delay reads it (`operations.md`, RS-2) |
+| `resigned` | the height of the latest automatic temporary resignation or `VALIDATOR_RESIGN` of any kind, zero if none. The revoke delay reads it (`operations.md`, RS-2) |
 | consensus key | the key in force for the current round, with the height it was registered (`since`) |
 | node key | the key of the validator's relay, in force at once, with its `since` |
 | pending consensus key | a replacement waiting for its round: key id, `since` (the registration height) and `at_round` (the round whose start enacts it) |
@@ -136,6 +136,26 @@ section's payload:
 | 10 | `finality-rules` | Only on a network whose milestone values set `finality.rulesFrom`, from the lift (below, "The finality-rules section"): `[32] TH("heartwood/finality-rules/v1", rules record)` |
 | 11 | `assets` | Only from the block at which the entry that makes `seedbed.assets` true takes effect, written whether or not it holds a record (`assets.md` section 14): `u32 count`, then per asset except ROOT ascending by AssetID: `[32] id ‖ u8 origin (0 native) ‖ u8 name_len ‖ name ‖ u8 symbol_len ‖ symbol ‖ u8 decimals ‖ metadata ‖ slot(asset)`, where `metadata` is `00` or `01 ‖ u16 uri_len ‖ uri ‖ [32] content_hash` and a slot is `00` (protocol), `01 ‖ [32] holder ‖ (00 | 01 ‖ [32] pending)` (held) or `02` (renounced) |
 | 12 | `escrow` | Only from the block at which the entry that makes `seedbed.timeLocks` true takes effect, written whether or not it holds an entry (`assets.md` section 14): `u32 count`, then per open entry ascending by id: `[32] id ‖ u8 kind (0 time lock, 1 hash lock) ‖ [32] asset ‖ u128 amount ‖ [32] sender ‖ [32] recipient ‖` for a time lock `u32 unlock_slot`, for a hash lock `[32] hash_lock ‖ u32 expiry_height`; then `u32 m` and per asset ascending `[32] asset ‖ u128 total` |
+
+**Activity in validator records.** The digest, store and undo images use identical status
+encoding. Codes 0, 1 and 2 have no activity data and retain their original bytes. From the election
+milestone the following extensions replace the status byte immediately before `resigned`.
+All integers following a tag are u32.
+
+| Tag | Logical status | Data |
+|---|---|---|
+| 128 | active | consecutive silent rounds before this round, initially zero |
+| 129 | active | last round of the first complete silent run, then height of its first covering block |
+| 130 | temporarily resigned for inactivity | last round of that run |
+| 131 | active at genesis or after revoke | no data, skip this partial round |
+
+At an opener update continuing seats from the preceding round's production counts, adding any
+intervening empty rounds arithmetically. For a run reaching the threshold, the first covering
+block is the parent if it produced the last slot of the threshold round, otherwise the opener
+that proves the gap. Save that height until it is at or below the parent tally's finalized
+height. Each branch thus needs only one bounded observation per seat. The opener's undo log
+restores these records with its other validator changes. Retain a temporary cause through seat
+loss until a voluntary status change replaces it.
 
 Field forms: `name` is `u8 len ‖ bytes`, with `00` for none. `auth` is `00` (no authentication record),
 `01 ‖ kid`, `02 ‖ kid ‖ kid` (account key, second key) or `03 ‖ u8 threshold ‖ u8 n ‖ n × kid`
@@ -331,8 +351,9 @@ key-history part = u32 v ‖ v × ([32] account ‖ u32 since_round ‖ u32 k �
   finality"). A validator that never replaced a key has `k = 0`; a validator registered in a later block of round
   1 is written as a validator of the genesis block is.
 
-`C` (`finality.electionCheckRounds`), `J` and `R` and the two stall thresholds are values of the first milestone
-entry and are never stored. The empty forms, written at the lift when nothing has been recorded:
+Read `C` and `J` at the original evidence height when checking a penalty, including an undo
+image. The first produced round opener at or above H separates the two regimes. `R` and both
+stall thresholds remain fixed. The empty forms, written at the lift when nothing has been recorded:
 
 | Part | Empty form | Bytes |
 |---|---|---|

@@ -527,21 +527,22 @@ fn the_round_history_lists_the_rank_and_weight_at_each_snapshot() {
     assert_eq!(rounds[0]["snapshot_block_identifier"]["index"], 3);
     assert_eq!(rounds[0]["snapshot_time_seconds"], 16);
     assert_eq!(rounds[0]["snapshot_time_ms"], (EPOCH + 16) * 1000);
+    assert_eq!(rounds[0]["within_cutoff"], false);
     assert_eq!(rounds[0]["seated"], false);
     assert_eq!(rounds[0]["vote_weight"], "2000");
     assert_eq!(rounds[0]["voters"], 3);
     assert_eq!(rounds[1]["round"], 1);
+    assert_eq!(rounds[1]["within_cutoff"], true);
     assert_eq!(rounds[1]["seated"], true);
     assert_eq!(rounds[1]["snapshot_block_identifier"]["index"], 1);
-    // A chain by height answers the entry with the fields it always had: those of the
-    // specification's first example, and neither of the two a chain by slot adds.
+    // A chain by height includes both cutoff aliases and omits the two fields by slot.
     let names = |row: &Value| {
         let mut names: Vec<String> = row.as_object().unwrap().keys().cloned().collect();
         names.sort();
         names
     };
     assert_eq!(names(&rounds[0]), names(&rounds[1]));
-    assert_eq!(names(&rounds[0]).len(), 8);
+    assert_eq!(names(&rounds[0]).len(), 9);
     assert!(rounds[0].get("ranking_rank").is_none() && rounds[0].get("consensus_key_id").is_none());
     let spec = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -580,7 +581,7 @@ fn the_status_and_the_block_event_log_are_read_from_the_index() {
     assert_eq!(body["ceremony_id"], "55".repeat(32));
     assert_eq!(body["indexed_block_identifier"]["index"], 4);
     assert_eq!(body["state"], "catching_up");
-    assert_eq!(body["software_version"], "0.1.0");
+    assert_eq!(body["software_version"], "0.2.0");
     assert_eq!(body["events"]["oldest_id"], 1);
     c.fixture.index.set_relay(4, true).expect("a relay tip");
     let status = c.fixture.ask("/indexer/status", json!({}));
@@ -901,4 +902,37 @@ fn a_read_that_spends_its_time_is_stopped_and_the_connection_serves_the_next_rea
         .read(|snapshot| Ok(snapshot.tip.map(|tip| tip.height)))
         .expect("a read");
     assert_eq!(next, Some(Some(4)));
+}
+
+#[test]
+fn indexer_requests_built_from_required_schema_fields_reach_the_controller() {
+    let c = chain("schema");
+    let document: Value =
+        serde_json::from_str(include_str!("../../api/assets/api.json")).expect("schema");
+    for (path, list) in [("/account/keys", "events"), ("/validator/rounds", "rounds")] {
+        let reference =
+            document["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"]
+                ["$ref"]
+                .as_str()
+                .expect("request reference");
+        let model = document
+            .pointer(reference.strip_prefix('#').expect("local"))
+            .expect("request");
+        let mut body = json!({});
+        for field in model["required"].as_array().expect("required fields") {
+            let key = field.as_str().expect("field");
+            body[key] = match model["properties"][key]["$ref"].as_str() {
+                Some("#/components/schemas/NetworkIdentifier") => {
+                    json!({"blockchain":"iceroot", "network": NETWORK})
+                }
+                Some("#/components/schemas/AccountIdentifier") => {
+                    json!({"address":text(&c.alice.address)})
+                }
+                Some("#/components/schemas/ValidatorIdentifier") => json!({"name":"alpha"}),
+                other => panic!("unexpected request member {other:?}"),
+            };
+        }
+        let reply = c.fixture.call(path, &body);
+        assert!(!listed(&reply, list).is_empty(), "{path}");
+    }
 }

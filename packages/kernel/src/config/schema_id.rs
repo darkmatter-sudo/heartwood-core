@@ -92,7 +92,7 @@ const ENTRY: &[(&str, Rule)] = &[
     ("p2p.minimumVersions", List(&Any)), ("protocolVersion", Any),
     ("finality.roundsBySlot", Any), ("finality.fieldsFrom", Any), ("finality.rulesFrom", Any),
     ("finality.electionCheckRounds", Any), ("finality.stallAlertRounds", Any), ("finality.stallPauseRounds", Any),
-    ("finality.jailElectionChecks", Any), ("finality.withheldRounds", Any),
+    ("finality.jailElectionChecks", Any), ("finality.withheldRounds", Any), ("finality.inactivityRounds", Any),
     ("finality.recovery", Object(&[("round", Any), ("setId", Any),
                                    ("anchor", Object(&[("height", Any), ("blockId", Any)])),
                                    ("validators", List(&Any))])),

@@ -67,6 +67,54 @@ mod tests {
     }
 
     #[test]
+    fn a_release_in_build_metadata_keeps_the_plain_versions_precedence() {
+        let floor = first(Some(&[">=0.1.0"]));
+        let plain = "0.1.0";
+        let tagged = "0.1.0+hw.v0.1.0-testnet.7";
+        assert_eq!(
+            npm_semver::compare(plain, tagged),
+            Some(std::cmp::Ordering::Equal)
+        );
+        for network in ["testnet", "mainnet"] {
+            let admitted = |version| is_valid_version(Some(version), floor.at(1), &[], network);
+            assert!(admitted(plain));
+            assert!(admitted(tagged));
+            assert!(!admitted("0.1.0-testnet.7"));
+        }
+    }
+
+    #[test]
+    fn the_election_gate_uses_the_plain_version_at_the_announced_height() {
+        let h = 10;
+        let step = heartwood_crypto::managers::config::election_milestone(h);
+        let doc = json!({"milestones": [{
+            "height": 1, "activeValidators": 53, "blockTime": 8,
+            "finality.roundsBySlot": true, "finality.fieldsFrom": true, "finality.rulesFrom": true,
+            "protocolVersion": 2, "p2p.minimumVersions": [">=0.1.0"],
+        }, step]});
+        let file = Milestones::load(&doc.to_string(), Hrp::Tice).unwrap();
+        let gate = |tip, version| {
+            is_valid_version(
+                Some(version),
+                file.floor_at(tip, file.at(tip)),
+                &[">=0.1.0".into()],
+                "testnet",
+            )
+        };
+        assert_eq!(file.protocol_at(h - 1), 2);
+        assert_eq!(file.protocol_at(h), 3);
+        assert!(gate(h - 1, "0.1.0"));
+        assert!(gate(h - 1, "0.2.0"));
+        assert!(!gate(h, "0.1.0"));
+        assert!(!gate(h, "0.2.0-x"));
+        assert!(!gate(h, "0.2.0-testnet.1"));
+        assert!(gate(h, "0.2.0"));
+        assert!(gate(h, "0.2.0+hw.v0.2.0-testnet.1"));
+        assert!(gate(h + 1, "0.2.1"));
+        assert_eq!(file.at(h).inactivity_rounds, None);
+    }
+
+    #[test]
     fn without_a_milestone_floor_the_configured_floor_decides() {
         let unfloored = first(None);
         let at = unfloored.at(1);

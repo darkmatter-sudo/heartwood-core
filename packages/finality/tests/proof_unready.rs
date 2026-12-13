@@ -30,6 +30,7 @@ fn a_verifier_that_has_not_passed_its_self_test_does_not_judge_a_proof() {
     let seed = |n: u8| MlDsaSeed::from_bytes(Zeroizing::new([n; 32]));
     let account = |n: u8| Address::from_bytes(address_of_key(&seed(n + 100).public_key()));
     let params = ProofParams {
+        valid_heights: (1, u32::MAX),
         finality: Params::scaled(4),
         block_time: 8,
     };

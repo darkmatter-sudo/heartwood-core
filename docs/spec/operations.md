@@ -355,10 +355,17 @@ Effects: kind 0 sets status temporary, kind 1 sets permanent, kind 2 sets active
 transaction's block is recorded in the validator's `resigned` field by every kind (`state.md`). The status changes at once; the validator keeps
 its place in the current round, and the ranking reads the new status at the next round start
 (`votes.md`). A permanently resigned validator's name stays with its account for ever, and the
-account may vote again; a temporary resignation keeps the voting restriction. From the activation of
-finality a later release changes when the seat is lost (the immediate ineligibility, the one-seat
-replacement and the revoke eligibility are written in `blocks.md` from that release on); the body, the
-statuses and the rules above are unchanged.
+account may vote again; a temporary resignation keeps the voting restriction. With enforced
+finality a resignation ends eligibility immediately. Even a permanently resigned incumbent keeps
+its assigned seat until the gated replacement takes effect (`blocks.md`).
+
+**Automatic temporary resignation.** The election milestone enables the opener transition in
+`docs/finality.md` section 11. It sets the same temporary status and records the decision height
+h in `resigned`. RS-3 still applies to submitted resignations. It does not limit this system
+transition. A revoke at h + 106 is too early and h + 107 is the earliest possible inclusion
+with the 106-block delay. Pool admission still requires the sender's attestation even after
+a replacement takes the seat. Revoke clears the inactivity cause and restores active status,
+subject to jail for election purposes. It cannot cancel a pending change.
 
 ### 7.6 `BURN` (2 / 0)
 
@@ -394,12 +401,24 @@ Effects: the sender's vote is replaced by the entries (removed when `n` = 0). Th
 neither locked nor bonded. A vote for a validator that has resigned is valid; a resigned validator is
 not ranked (`votes.md`).
 
-Pool policy (not consensus; a block's validity never depends on it): a node's pool refuses a vote
-that names a validator with status active that the current round or the next seats and whose
-attestation the node does not hold, as `validator_offline`, naming the first such validator of the
-vote (`api.md`). A vote that names a validator that no round seats is not judged against the
-attestations, so a validator that waits for a seat can be voted for before its forger is known to
-this node.
+**Vote admission.** Use status at the committed tip, even when the pool previews an automatic
+resignation at the next round opener. For each active validator seated in the current or next
+round, the relay requires at least one of the following.
+
+- The relay retains a verified attestation. An announcement for round `a` counts through
+  `a + 5` under the existing pool expiry rule. The validator directory displays it only in
+  `a` and `a + 1`.
+- The validator produced a block on the relay's committed chain with the consensus key active
+  at the tip. For a tip block in round `r`, a block in round `b` counts when
+  `0 ≤ r − b < 3`. Use the chain's round scheme, including empty rounds, and exclude genesis.
+  An unfinalized block counts while it remains on that chain. Rebuild the evidence on restart
+  or a change of branch. Missing history supplies no evidence.
+
+The pool refuses the vote as `validator_offline` at the first such name with neither form of
+evidence. The submission error identifies the transaction and can omit the name. Waiting and
+resigned validators need neither form. Production provides no attestation and cannot qualify a
+revoke or count toward forging reach. This is local admission policy only. Relays may disagree
+about admission, especially during an upgrade. A block's validity never depends on this check.
 
 ### 7.8 `KEY_ROTATE` (2 / 3)
 
@@ -635,6 +654,8 @@ block's height whose round is below `r + R` (`docs/finality.md` 9.3, with `J` an
 election check sees the accused jailed (`docs/finality.md` 11). The object itself is kept by the block that carries
 it; the state keeps the pair, the two bounds and the round of the last penalty. Undoing the block restores the
 previous bounds and the previous round of the last penalty and removes the pair.
+The recording block's effective cadence and jail length determine the bounds. Keep previously
+recorded bounds across a milestone, including for pending departures.
 
 ## 8. Operations at height 1
 

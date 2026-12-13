@@ -21,6 +21,8 @@ pub struct ApiContext {
     pub milestones: Arc<Milestones>,
     /// The software version the node reports.
     pub software_version: String,
+    /// The optional release stamp of this process.
+    pub release: Option<&'static str>,
     /// The committed view of the chain.
     pub chain: Arc<dyn ChainView>,
     /// The state at the tip.

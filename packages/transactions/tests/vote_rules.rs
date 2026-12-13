@@ -64,6 +64,7 @@ fn validator_record(
         },
         status,
         resigned: 0,
+        activity: Default::default(),
         terms: None,
         registered: 1,
         production: Production::default(),

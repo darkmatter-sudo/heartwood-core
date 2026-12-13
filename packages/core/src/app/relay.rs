@@ -347,7 +347,7 @@ pub fn prepare(relay: &RelayConfig, run: &RelayRun) -> Result<Prepared, RelayErr
 }
 
 /// Stop the start between its steps when a stop was requested ([`RelayError::Stopped`]).
-fn check_stop(stop: &StopFlag) -> Result<(), RelayError> {
+pub(super) fn check_stop(stop: &StopFlag) -> Result<(), RelayError> {
     match stop.requested() {
         true => Err(RelayError::Stopped),
         false => Ok(()),
@@ -408,8 +408,13 @@ pub fn prepare_with(
     let (pinned, genesis_bytes) = pinned_genesis(&relay.crypto).map_err(config)?;
     let rules = NetworkRules::new(&relay.crypto, &pinned);
     let genesis = (pinned.clone(), genesis_bytes.clone());
-    let mut store =
-        ChainStore::open(&Settings::in_data_dir(&relay.paths.data)).map_err(component)?;
+    let mut store = heartwood_blockchain::restore::open_for_restore(
+        &Settings::in_data_dir(&relay.paths.data),
+        &rules,
+        &pinned,
+        &genesis_bytes,
+    )
+    .map_err(component)?;
     check_stop(stop)?;
     clear_saved_states(relay, &mut store)?;
     check_stop(stop)?;
@@ -732,6 +737,8 @@ pub struct Relay {
     pub server: Arc<P2pServer>,
     /// The network monitor: discovery, cleansing, downloads and broadcasts.
     pub monitor: Arc<Monitor>,
+    /// The live peer status, including the time of each successful ping.
+    pub(super) repository: Arc<PeerRepository>,
     /// The ids the node's lists give for addresses, which a fetched seed list adds to.
     pub known: Arc<KnownIds>,
     /// The forger's attestation links.
@@ -905,7 +912,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
     // The server: the peer side over the monitor, the controllers, the listener.
     let side: Arc<dyn heartwood_p2p::PeerSide> = Arc::new(MonitorSide {
         monitor: Arc::clone(&monitor),
-        repository,
+        repository: Arc::clone(&repository),
         acceptor,
         keys: Arc::clone(&keys) as Arc<dyn VerifiedKeys>,
         clock: Arc::clone(&clock),
@@ -967,6 +974,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
     Ok(Relay {
         server,
         monitor,
+        repository,
         known: known_ids,
         attestation,
         services,
@@ -1168,8 +1176,6 @@ impl Serving {
             });
             let (queue_tx, queue) = watch::channel(QueueState::default());
             let (stop_publisher, stop_signal) = watch::channel(false);
-            let publisher =
-                tokio::spawn(publish::run(published, snapshot_tx, queue_tx, stop_signal));
             let relay = assemble(AssembleParts {
                 options: Arc::new(p2p),
                 identity,
@@ -1184,15 +1190,14 @@ impl Serving {
                 clock: Arc::clone(&clock),
                 api_port,
             })
-            .await;
-            let relay = match relay {
-                Ok(relay) => relay,
-                Err(error) => {
-                    let _ = stop_publisher.send(true);
-                    let _ = publisher.await;
-                    return Err(error);
-                }
-            };
+            .await?;
+            let publisher = tokio::spawn(publish::run(
+                published,
+                snapshot_tx,
+                queue_tx,
+                stop_signal,
+                Arc::clone(&relay.monitor),
+            ));
             // The API reads the node through the committed view, the readers and the node
             // thread; it starts once the peer-to-peer parts exist and stops first.
             let served = match api {
@@ -1219,6 +1224,7 @@ impl Serving {
                         milestones: Arc::clone(&milestones),
                         clock: Arc::clone(&clock),
                         software_version: VERSION.to_owned(),
+                        release: crate::announcement().1,
                     });
                     let address = context.config.address;
                     if !address.ip().is_loopback() {
@@ -1386,15 +1392,15 @@ impl Serving {
                     fatal_of,
                 ))
             }
-            ended = followed.wait_for(Option::is_some) => {
-                // The follower ends on its own only when the network side did not start, or when
-                // the node has stopped (whose own error is the better one).
-                let error = ended.ok().and_then(|ended| ended.clone()).and_then(Result::err);
+            // A halted indexer deliberately stops only its follower. A successful stop
+            // leaves the status API serving until shutdown. A lost task is still fatal.
+            Err(error) = async {
+                followed.wait_for(Option::is_some).await.ok()
+                    .and_then(|ended| ended.clone()).unwrap_or(Err(FollowerError::NodeStopped))
+            } => {
                 Err(match error {
-                    Some(FollowerError::NodeStopped) | None => {
-                        RelayError::Fatal("the node thread ended".to_owned())
-                    }
-                    Some(error) => {
+                    FollowerError::NodeStopped => RelayError::Fatal("the node thread ended".to_owned()),
+                    error => {
                         heartwood_kernel::error!("The node stops: {error}");
                         RelayError::Fatal(error.to_string())
                     }

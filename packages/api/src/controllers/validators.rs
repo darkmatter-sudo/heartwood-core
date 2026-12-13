@@ -4,13 +4,15 @@
 
 use std::collections::HashMap;
 
-use heartwood_pool::VersionEntry;
 use heartwood_primitives::Name;
+use heartwood_state::milestone_values::params_at_tip;
 use heartwood_state::validators::{ValidatorRecord, ValidatorStatus};
 use serde_json::{Map, Value, json};
 
 use super::pending_key::pending_round;
-use super::state_read::{ValidatorKey, at_one_tip, key_object, ranking_object, status_text};
+use super::state_read::{
+    ValidatorKey, add_resignation, at_one_tip, key_object, ranking_object, status_text,
+};
 use crate::context::ApiContext;
 use crate::errors::ApiError;
 use crate::request::Fields;
@@ -29,16 +31,15 @@ const STATUSES: [(&str, ValidatorStatus); 3] = [
 /// filter is a set, so a longer list is a request that is not worth walking.
 const MAX_STATUS_ITEMS: usize = 16;
 
-/// The `Validator` object of `record` (section 4.14); `pending_round` is the round its pending
-/// consensus key takes effect from ([`pending_round`]).
-fn validator_object(
+/// The `Validator` object shared by the list and detail routes (section 4.14).
+async fn validator_object(
     context: &ApiContext,
     record: &ValidatorRecord,
     ranking: &Ranking,
-    attestation: Option<&VersionEntry>,
-    pending_round: Option<u32>,
     include_keys: bool,
-) -> Value {
+    delay: Option<u32>,
+) -> Result<Value, ApiError> {
+    let liveness = context.state.liveness(record).await?;
     let hrp = context.network.hrp;
     let mut keys = Map::new();
     keys.insert(
@@ -51,7 +52,7 @@ fn validator_object(
     );
     if let Some((pending, stored)) = &record.keys.pending_consensus {
         let mut object = key_object(pending, include_keys);
-        let round = pending_round.unwrap_or(*stored);
+        let round = pending_round(context, record).await?.unwrap_or(*stored);
         object.insert("active_from_round".into(), Value::from(round));
         keys.insert("pending_consensus".into(), Value::Object(object));
     }
@@ -62,6 +63,7 @@ fn validator_object(
         Value::from(text::address_text(&record.account, hrp)),
     );
     object.insert("status".into(), Value::from(status_text(record.status)));
+    add_resignation(&mut object, record, delay);
     object.insert("registration_height".into(), Value::from(record.registered));
     object.insert("keys".into(), Value::Object(keys));
     if let Some(terms) = &record.terms {
@@ -79,13 +81,24 @@ fn validator_object(
         "ranking".into(),
         Value::Object(ranking_object(ranking, record)),
     );
-    if let Some(entry) = attestation {
-        object.insert(
-            "attestation".into(),
-            json!({ "round": entry.round, "software_version": entry.version }),
-        );
+    if let Some(entry) = liveness.attestation {
+        let (version, release) = entry.announced_version();
+        let mut attested = json!({ "round": entry.round, "software_version": version });
+        if let (Some(tag), Value::Object(map)) = (release, &mut attested) {
+            map.insert("release".into(), json!(tag));
+        }
+        object.insert("attestation".into(), attested);
     }
-    Value::Object(object)
+    if let Some(offline) = liveness.vote_offline {
+        object.insert("vote_offline".into(), Value::from(offline));
+    }
+    Ok(Value::Object(object))
+}
+
+/// The current delay, derived from the same tip as the rest of the response.
+fn revoke_delay(context: &ApiContext) -> Option<u32> {
+    let (tip, round) = crate::render::head(context);
+    params_at_tip(&context.milestones, &round, tip.height).revoke_delay
 }
 
 /// The statuses of the list `status` of a request; absent or empty is every status.
@@ -145,18 +158,10 @@ pub async fn list(context: &ApiContext, fields: &Fields) -> Answer {
             (None, None) => a.name.cmp(&b.name),
         });
         let (start, end) = paging.window(chosen.len());
+        let delay = revoke_delay(context);
         let mut page = Vec::new();
         for record in chosen.get(start..end).unwrap_or_default() {
-            let attestation = context.state.attestation(record.account).await?;
-            let pending = pending_round(context, record).await?;
-            page.push(validator_object(
-                context,
-                record,
-                &ranking,
-                attestation.as_ref(),
-                pending,
-                include_keys,
-            ));
+            page.push(validator_object(context, record, &ranking, include_keys, delay).await?);
         }
         let mut answer = response::stamp(context)?;
         paging.finish(&mut answer, page.len(), chosen.len());
@@ -174,20 +179,16 @@ pub async fn one(context: &ApiContext, fields: &Fields) -> Answer {
     at_one_tip(context, || async {
         let record = key.find(context)?;
         let ranking = context.state.ranking().await?;
-        let attestation = context.state.attestation(record.account).await?;
-        let pending = pending_round(context, &record).await?;
+        let validator = validator_object(
+            context,
+            &record,
+            &ranking,
+            include_keys,
+            revoke_delay(context),
+        )
+        .await?;
         let mut answer = response::stamp(context)?;
-        answer.insert(
-            "validator".into(),
-            validator_object(
-                context,
-                &record,
-                &ranking,
-                attestation.as_ref(),
-                pending,
-                include_keys,
-            ),
-        );
+        answer.insert("validator".into(), validator);
         Ok(Reply::ok(answer))
     })
     .await

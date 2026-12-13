@@ -41,10 +41,8 @@ pub struct Runner<'a> {
     pub waited: &'a dyn Fn(&AttestWait),
 }
 
-/// What a stage that votes waited for before it was posted: the node's pool refuses a vote for a
-/// validator that no attestation shows online (`validator_offline`), and a validator is online
-/// only after its first attestation, so the stage waits until the node shows every validator its
-/// votes name, and votes for all of them.
+/// Attestations the stage waits for before voting. This deliberate wait also works with older
+/// relays that cannot count recent production for a seated validator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttestWait {
     /// The stage.
@@ -118,7 +116,7 @@ impl Runner<'_> {
         Ok(account_state(self.api, self.network, address)?.tip)
     }
 
-    /// Wait until the node shows an attestation for each of `names`, asking every [`POLL`] and at
+    /// Wait until the node shows an attestation for each seated validator in `names`, asking every [`POLL`] and at
     /// most `polls` times again. The error names the validators still missing.
     fn attested(&self, stage: &'static str, names: &[String]) -> Result<AttestWait> {
         let started = Instant::now();
@@ -162,7 +160,7 @@ impl Runner<'_> {
     }
 
     /// Post `stage` in batches. A stage that votes first waits until the node shows every
-    /// validator its votes name (see [`AttestWait`]); nothing else is waited for.
+    /// seated validator its votes name (see [`AttestWait`]); nothing else is waited for.
     pub fn post(&self, dev: &Devnet, stage: &Stage) -> Result<StageReport> {
         let names = stage.voted_names();
         if !names.is_empty() {

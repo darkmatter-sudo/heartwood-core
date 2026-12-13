@@ -58,14 +58,20 @@ use std::process::ExitCode;
 /// `4.3.1-heartwood.<crate version>` ([`heartwood_kernel::utils::release`]).
 pub const VERSION: &str = heartwood_cli::supervisor::VERSION;
 
-/// The release this binary was built as (`v0.1.0-testnet.3`), stamped by the release build through
-/// the `HEARTWOOD_RELEASE` variable; `None` for a binary built without it (by hand, or a release up
-/// to `v0.1.0-testnet.2`). It is shown by `version --verbose` and read by `update`, and it never
-/// reaches [`VERSION`], the peer hello or the version gate.
+/// The release tag, for example `v0.2.0-testnet.1`, from the `HEARTWOOD_RELEASE` build stamp.
+/// Unstamped builds, including releases through `v0.1.0-testnet.2`, have `None`. The updater
+/// reads the tag shown by `version --verbose`. The peer hello and the version gate use the
+/// plain [`VERSION`].
 pub const RELEASE: Option<&str> = match option_env!("HEARTWOOD_RELEASE") {
     Some(stamp) if !stamp.is_empty() => Some(stamp),
     _ => None,
 };
+
+/// The forger's signed version text and the corresponding optional status label.
+fn announcement() -> (String, Option<&'static str>) {
+    use heartwood_p2p_wire::attestation::MAX_VERSION_LEN;
+    heartwood_pool::validator_versions::announcement(VERSION, RELEASE, MAX_VERSION_LEN)
+}
 
 /// The exit status of a command's `result`: 0, or 1 with the error printed.
 pub fn exit<E: std::fmt::Display>(result: Result<(), E>) -> ExitCode {
@@ -98,10 +104,102 @@ pub fn exit_with_status<E: std::fmt::Display + Exit>(result: Result<(), E>) -> E
 #[cfg(test)]
 mod version_tests {
     use super::VERSION;
-    use heartwood_p2p_wire::hello::MAX_VERSION_LEN;
+    use heartwood_p2p_wire::attestation::MAX_VERSION_LEN;
+    use heartwood_pool::VersionEntry;
+    use heartwood_pool::validator_versions::announcement;
+
+    #[test]
+    fn the_build_stamp_is_separate_from_the_peer_version() {
+        assert_eq!(VERSION, env!("CARGO_PKG_VERSION"));
+        let (signed, label) = super::announcement();
+        assert_eq!(label, super::RELEASE.filter(|_| signed != VERSION));
+        let entry = VersionEntry {
+            validator: [1; 32],
+            round: 7,
+            version: signed,
+        };
+        assert_eq!(entry.announced_version(), (VERSION, label));
+        assert!(heartwood_p2p_wire::attestation::version_is_valid(
+            entry.version.as_bytes()
+        ));
+    }
+
+    #[test]
+    fn signed_release_labels_round_trip_at_the_wire_limit_without_truncation() {
+        let base = "0.2.0";
+        let longest = "v0.2.0-abcdefghijklmnop";
+        for tag in ["0.2.0-testnet.1", "v0.2.0-testnet.1", "v0.2.0", longest] {
+            let (version, release) = announcement(base, Some(tag), MAX_VERSION_LEN);
+            assert_eq!(version, format!("{base}+hw.{tag}"));
+            assert_eq!(release, Some(tag));
+            if tag == longest {
+                assert_eq!(version.len(), MAX_VERSION_LEN);
+            }
+            let entry = VersionEntry {
+                validator: [1; 32],
+                round: 7,
+                version,
+            };
+            assert_eq!(entry.announced_version(), (base, release));
+        }
+        for tag in [None, Some("v0.2.0-abcdefghijklmnopq")] {
+            assert_eq!(
+                announcement(base, tag, MAX_VERSION_LEN),
+                (base.into(), None)
+            );
+        }
+        assert_eq!(
+            announcement("10.1.0", Some(longest), MAX_VERSION_LEN),
+            ("10.1.0".into(), None)
+        );
+    }
+
+    #[test]
+    fn invalid_stamps_are_omitted_and_unknown_attested_text_stays_opaque() {
+        for tag in [
+            "",
+            "v",
+            "1.2",
+            "v1..3",
+            "v1.2.3-",
+            "1.2.3-rc..1",
+            "1.2.3-/",
+            "1.2.3-rc+1",
+            "1.2.3-a_b",
+            "1.2.3-a b",
+            "1.2.3-<b>",
+            "1.2.3-é",
+            "1.2.3-rc\n",
+        ] {
+            assert_eq!(
+                announcement("0.1.0", Some(tag), MAX_VERSION_LEN),
+                ("0.1.0".into(), None)
+            );
+            let entry = VersionEntry {
+                validator: [1; 32],
+                round: 7,
+                version: format!("0.1.0+hw.{tag}"),
+            };
+            assert_eq!(entry.announced_version(), (entry.version.as_str(), None));
+        }
+        for version in [
+            "0.1.0",
+            "4.3.1-heartwood.0.1.0",
+            "0.1.0+other",
+            "old+hw.v0.1.0",
+        ] {
+            let entry = VersionEntry {
+                validator: [1; 32],
+                round: 7,
+                version: version.into(),
+            };
+            assert_eq!(entry.announced_version(), (version, None));
+        }
+    }
 
     #[test]
     fn the_version_fits_the_hellos_version_field_and_is_printable_ascii() {
+        use heartwood_p2p_wire::hello::MAX_VERSION_LEN;
         assert!(
             (1..=MAX_VERSION_LEN).contains(&VERSION.len()),
             "{VERSION} is {} bytes; the hello holds 1 to {MAX_VERSION_LEN}",

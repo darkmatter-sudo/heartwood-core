@@ -44,6 +44,7 @@ use heartwood_primitives::{
 use signed::{CHAIN, POLICY, key, seed, verifier_ready};
 
 const PARAMS: ProofParams = ProofParams {
+    valid_heights: (1, u32::MAX),
     finality: Params::scaled(4),
     block_time: 8,
 };

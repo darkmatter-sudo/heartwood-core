@@ -237,7 +237,7 @@ fn initialize_with_each_pinned_revision_and_an_unknown_one_opens_the_handshake_r
             json!({"tools": {"listChanged": false}})
         );
         assert_eq!(result["serverInfo"]["name"], "heartwood-doctor");
-        assert_eq!(result["serverInfo"]["version"], "0.1.0");
+        assert_eq!(result["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(result["instructions"], instructions);
         assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), 5);
         assert!(answers[1]["result"].get("resultType").is_none(), "{asked}");
@@ -310,7 +310,10 @@ fn tools_list_gives_exactly_five_read_only_tools_with_closed_schemas() {
         ),
         (&json!(5), &json!(1440))
     );
-    assert_eq!(run["roles"]["enum"], json!(["relay", "forger", "all"]));
+    assert_eq!(
+        run["roles"]["enum"],
+        json!(["relay", "forger", "core", "indexer", "all"])
+    );
     let explain = &tools[4]["inputSchema"]["properties"]["id"]["enum"];
     assert_eq!(explain.as_array().unwrap().len(), 47);
 }
@@ -438,7 +441,7 @@ fn closed_schemas_refuse_extra_fields_out_of_range_integers_and_unknown_ids_befo
         ("run_checks", json!({"window_minutes": -60})),
         ("run_checks", json!({"window_minutes": 60.5})),
         ("run_checks", json!({"window_minutes": "60"})),
-        ("run_checks", json!({"roles": "core"})),
+        ("run_checks", json!({"roles": "other"})),
         ("run_checks", json!({"profile": "deep"})),
         ("run_checks", json!({"checks": ["keys.file", "keys.nope"]})),
         ("run_checks", json!({"checks": ["keys.file", "keys.file"]})),

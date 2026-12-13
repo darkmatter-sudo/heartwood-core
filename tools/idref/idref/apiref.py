@@ -21,6 +21,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import address as A
@@ -130,7 +131,7 @@ def error_body(error: Refused) -> Tuple[int, dict]:
 class Harness:
     """The values of the relay that are not the chain's: software version, peers, attestations."""
 
-    software_version: str = "0.1.0"
+    software_version: str = "0.2.0"
     attestations: Dict[bytes, Tuple[int, str]] = field(default_factory=dict)  # validator account -> (round, version)
 
     def to_json(self) -> dict:
@@ -242,6 +243,29 @@ class World:
 
     def snapshot(self) -> Snapshot:
         return self.model.snapshots[self.state.round.number]
+
+    @cached_property
+    def need_vote_attestation(self) -> set[bytes]:
+        """Active seats without production credit at this fixed tip (operations.md section 7.7)."""
+        st = self.state
+        seats = set(st.round.seated)
+        # By height, the last block of a round already opened the next one in the state.
+        # By slot, plan the next round on a copy without changing the replay's snapshots.
+        if self.cfg.rounds_by_slot:
+            planned = st.copy()
+            M.ChainModel(self.cfg).start_round(planned, st.round.number + 1, (st.height, st.round.number))
+            seats.update(planned.round.seated)
+        need = {a for a in seats if st.validators[a].status == 0}
+        current = round_of(self, self.tip.height)
+        for block in self.blocks[-3 * self.cfg.active_validators:]:
+            if block.height == 1 or not 0 <= current - round_of(self, block.height) < 3:
+                continue
+            # The key that signed the block is in the state after it by slot, before it by height.
+            at = self.states[block.height - (1 if self.cfg.rounds_by_slot else 2)]
+            account = block.header.producer
+            if at.validators[account].consensus == st.validators[account].consensus:
+                need.discard(account)
+        return need
 
 
 def config_from_dict(c: dict) -> Config:
@@ -783,9 +807,20 @@ def validator_view(w: World, h: Harness, addr: bytes, include_keys: bool) -> dic
                           "vote_weight": str(e["weight"]), "voters": e["voters"]}
     else:
         out["ranking"] = {"round": snap.round, "seated": False, "vote_weight": "0", "voters": 0}
-    if addr in h.attestations:
-        r, version = h.attestations[addr]
-        out["attestation"] = {"round": r, "software_version": version}
+    out["ranking"]["within_cutoff"] = out["ranking"]["seated"]
+    entry = h.attestations.get(addr)
+    retained = entry is not None and w.state.round.number <= entry[0] + 5
+    out["vote_offline"] = addr in w.need_vote_attestation and not retained
+    if entry is not None and 0 <= w.state.round.number - entry[0] <= 1:
+        r, version = entry
+        # The harness holds the complete version text signed in the v2 object.
+        triple = r"[0-9]+\.[0-9]+\.[0-9]+"
+        label = rf"v?{triple}(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?"
+        pair = re.fullmatch(rf"({triple})\+hw\.({label})", version) if len(version) <= 32 else None
+        if pair:
+            out["attestation"] = {"round": r, "software_version": pair[1], "release": pair[2]}
+        else:
+            out["attestation"] = {"round": r, "software_version": version}
     return out
 
 

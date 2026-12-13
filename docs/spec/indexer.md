@@ -71,7 +71,7 @@ same requests and responses: `/network/list`, `/network/status`, `/network/optio
 
 | Route | Difference on the indexer |
 |---|---|
-| `/network/status` | The tip is the indexed tip. `sync_status.target_index` is the relay's tip as last seen. `metadata` gains `indexed_lag` (the relay's tip minus the indexed tip, a number). `sync_status.synced` is `true` only in the state `following` of `/indexer/status` (the follower calls itself synced and the indexed tip is not below the relay's); `stage` is `syncing` only while the indexer is catching up and `idle` otherwise (halted, wrong chain); `target_index` and `indexed_lag` are absent while the relay was never reached |
+| `/network/status` | The tip is the indexed tip. `metadata.software_version` and optional `metadata.release` describe the indexer itself (section 2.16). `sync_status.target_index` is the relay's recently verified tip in this run. `metadata` gains `indexed_lag` (the relay's tip minus the indexed tip, a number). `sync_status.synced` is `true` only in the state `following` of `/indexer/status` (the follower calls itself synced and the indexed tip is not below the relay's); `stage` is `syncing` only while the indexer is catching up and `idle` otherwise (halted, wrong chain); `target_index` and `indexed_lag` are absent whenever section 2.16 omits `relay` |
 | `/network/options` | `historical_balance_lookup` is `true`; `version.middleware_version` is the indexer's own version. Where a feature of the asset release is in force at the indexed tip, `allow.errors` lists `lock_not_found` after `round_not_found`, as the relay's does |
 | `/network/configuration` | Read at the indexed tip. Where a feature of the asset release is in force there (judged from the values for the next block, as the relay judges them), the answer has the `seedbed` member of `api.md` section 4.4 |
 | `/account/balance`, `/account/all-balances` | A `block_identifier` names any block from the genesis block to the indexed tip; the balance is the sum of the account's operations in currency `x` in blocks 1 to that block (check C3 of `api.md`). A block above the indexed tip is `indexer_behind` |
@@ -404,14 +404,15 @@ Round history of a validator. Request: `validator_identifier`, `min_round`, `max
 | `snapshot_block_identifier` | The block after which the round's snapshot was taken (the last block of the previous round; the genesis block for round 1) |
 | `snapshot_time_ms`, `snapshot_time_seconds` | Its time |
 | `rank` | The validator's rank among the active validators at the snapshot |
-| `seated` | Whether the rank was within the seats |
+| `within_cutoff` | Whether the active rank was from 1 through the seat count. Older servers may omit this field. |
+| `seated` | Deprecated v2 alias for `within_cutoff`. The two must agree. |
 | `vote_weight` | Decimal string |
 | `voters` | The number of accounts that carried weight for the validator |
-| `ranking_rank` | Rounds by slot only: the validator's rank in the round-start ranking of all validators |
+| `ranking_rank` | Rounds by slot only. A copy of `rank` on this route. |
 | `consensus_key_id` | Rounds by slot only, and only for a validator with a seat: the id of the consensus key of its seat for the round, from the round's key table; absent for a validator without a seat |
 
-Newest round first. A round at whose snapshot the validator was not active has no entry. Standby
-validators have entries with `seated` `false`. Errors: `validator_not_found`, `indexer_behind`.
+Newest round first. A round at whose snapshot the validator was inactive has no entry. Waiting
+validators can be inside the rank cutoff. Errors include `validator_not_found` and `indexer_behind`.
 
 On a network that counts its rounds by slot a round's snapshot is the state after the parent of the
 block that opened it (the block's own transactions are not in it), the round's entry is saved with
@@ -420,13 +421,9 @@ the last block of the round before that had one, as they name the last block of 
 chain that counts its rounds by height (PROVISIONAL (snapshot-by-slot)).
 A round that no block opened, because every slot of it stayed empty, has no snapshot and no entry.
 
-`rank` is the validator's place in the ranking of all active validators at the snapshot, so it is the
-`ranking_rank` of the relay's `/round/validators` (`api.md` section 4.17), which that route answers next to
-the seated rank, the place among the seated validators. Until the seated set can differ from the top of the
-ranking (the finality release's set change) a seated validator has the same number in both, and an entry
-shows `ranking_rank` as the stored `rank`; the entry then keeps one stored rank, not two.
-On a network that enforces finality the entry keeps its fields with these meanings (`seated`: the rank was within
-the seats); the seat held and the seated rank of each round are served by `/finality/rounds`.
+Here `rank` and `ranking_rank` use the same active snapshot ranking. On an enforced chain use
+`/finality/rounds` for actual seats, seated ranks and the ranking of all registrations. An incumbent
+can remain assigned outside the cutoff or after resignation.
 `ranking_rank` and `consensus_key_id` are shown on a chain that counts its rounds by slot
 only, and the key id is absent, not null, for a validator without a seat. A chain that counts its rounds by
 height answers exactly the fields above.
@@ -437,7 +434,7 @@ height answers exactly the fields above.
   "timestamp": 1767225608000,
   "rounds": [
     { "round": 2, "snapshot_block_identifier": { "index": 1, "hash": "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb" }, "snapshot_time_ms": 1767225600000, "snapshot_time_seconds": 0,
-      "rank": 1, "seated": true, "vote_weight": "0", "voters": 0 }
+      "rank": 1, "within_cutoff": true, "seated": true, "vote_weight": "0", "voters": 0 }
   ],
   "total_count": 1
 }
@@ -451,7 +448,7 @@ The same entry on a network that counts its rounds by slot:
   "timestamp": 1767225608000,
   "rounds": [
     { "round": 2, "snapshot_block_identifier": { "index": 1, "hash": "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb" }, "snapshot_time_ms": 1767225600000, "snapshot_time_seconds": 0,
-      "rank": 1, "seated": true, "vote_weight": "0", "voters": 0, "ranking_rank": 1,
+      "rank": 1, "within_cutoff": true, "seated": true, "vote_weight": "0", "voters": 0, "ranking_rank": 1,
       "consensus_key_id": "3c1f6a0e9b7d4852a1c0e6f3d97b2845e0a6c1d7f39b8e24056ad1c7f3e9b802" }
   ],
   "total_count": 1
@@ -706,15 +703,22 @@ A validator record:
 |---|---|
 | `name`, `address` | The validator |
 | `status` | `active`, `resigned_temporary` or `resigned_permanent` |
+| `resignation` | While automatically resigned, the details in `api.md` section 4.14 at the requested block |
 | `registration_height` | Number |
 | `rank` | Optional: the rank at the latest snapshot; absent when not ranked |
-| `seated` | Boolean |
+| `seated` | Boolean indicating membership in the round roster at the stamp (section 8) |
 | `seated_seconds` | Seconds the validator was seated inside the 30-day window (section 8) |
 | `vote_weight`, `voters` | At the latest snapshot |
 | `production` | `{ "forged", "assigned" }`: `produced` and `produced + missed` of the 30-day window |
 | `declarations` | `{ "operator", "host", "country", "complete" }`: the declaration that applies; the three texts are optional, `complete` is always present; absent for a validator with no declaration |
 | `payouts` | `{ "intervals", "expected", "credited", "weight_days", "per_weight_ppb" }`, section 6.7; absent when no interval closed in the window |
 | `self_funded_bp` | Section 7 |
+
+At an opener, the index saves automatic temporary resignations in ascending account order before
+transaction position zero. Each event carries the opener height and last inactive round. It has
+no transaction, sender or fee. A later change of status supersedes it. Reverting the opener removes
+its events with its other rows. Seat history follows the effective roster through replacement,
+even when no active rank remains.
 
 ```json
 {
@@ -746,9 +750,10 @@ Request: `network_identifier`. Response:
 | `chain_id`, `genesis_hash`, `ceremony_id` | The chain the indexer is bound to |
 | `indexed_block_identifier`, `indexed_timestamp` | The indexed tip |
 | `state` | `following`, `catching_up`, `chain_mismatch` (the configured relay is of another chain) or `halted` (a block was refused by the state rules) |
-| `relay` | `{ "tip_index": number, "synced": boolean }` as last seen; absent when the relay was never reached |
+| `relay` | `{ "tip_index": number, "synced": boolean }` from the configured relay in this run, absent until a fresh response and when stale |
 | `events` | `{ "oldest_id": number, "newest_id": number }`: the retained range of the event stream, absent while empty |
-| `software_version` | Text |
+| `software_version` | The indexer's software version |
+| `release` | Optional exact build stamp of the indexer, subject to the same limits as `metadata.release` in [api.md](api.md#42-networkstatus) |
 
 Errors: none beyond the common ones.
 
@@ -762,7 +767,7 @@ Errors: none beyond the common ones.
   "state": "following",
   "relay": { "tip_index": 2, "synced": true },
   "events": { "oldest_id": 1, "newest_id": 3 },
-  "software_version": "0.1.0"
+  "software_version": "0.2.0"
 }
 ```
 
@@ -788,6 +793,8 @@ opened by a block, newest first: `round`, `sequence`, `checked`, `change` (as `/
 an error). The route is read at the indexed tip and takes no `block_identifier`. `seated_rank` and `ranking_rank` count
 from 1; `vote_weight` is a decimal string, as in `/round/validators`; `change` is `null` when the round's
 opening block recorded no change, else `{ "election_height", "leaving", "entering" }`.
+A change records a pending replacement. Only the `seats` array gives the actual assignment
+for that round. When reading multiple pages, restart if the stamped height or hash changes.
 
 ### 2.19 `/asset/transactions`
 
@@ -1277,10 +1284,13 @@ For a validator, an as-of block with timestamp `T` and a window of `L` days (30,
   no validator's block: PROVISIONAL (reliability-genesis)).
 - `missed` is the number of missed slots (section 2.5) scheduled to the validator whose start time
   is in the window.
-- `seated_seconds` is the time inside the window during which the validator held a seat. A
-  validator holds a seat from the time of a round snapshot at which it is seated until the time of
-  the next snapshot (the latest snapshot extends to `T`); `seated_seconds` is the total length of
-  the overlap of those periods with the window.
+- `seated_seconds` is the total time inside the window for which the validator held a seat.
+  Each round roster applies from the timestamp of its opening block until the next opening,
+  with the current period ending at `T` for this calculation. On a network that enforces finality
+  use the rosters in `/finality/rounds` (section 2.18), the history of the relay's `/round/validators`.
+  A change in rank can precede the change of seats. The incumbent keeps earning time until
+  the entrant takes the seat. Section 2.9 reports the rank cutoff separately. On other networks
+  the top ranks at each snapshot determine that round's roster directly.
 
 The figure exists when `seated_seconds` is at least 604,800 (7 days) and `produced + missed` is
 above 0:
@@ -1328,7 +1338,7 @@ The portal replaces its own collector with these reads. Every answer carries the
 
 | The portal needs | Read |
 |---|---|
-| Registration, keys, status, rank, vote weight, voters, announced version, terms | `/validator` and `/validator/list` of the relay (`api.md`) |
+| Registration, keys, status, rank, vote weight, voters, signed software version and optional release, terms | `/validator` and `/validator/list` of the relay (`api.md`) |
 | Name record (age, transfers, last claim) | `/name` of the relay |
 | Round history of rank, seat and weight | `/validator/rounds` |
 | Blocks produced | `/search/blocks` with `validator_identifier` |

@@ -71,7 +71,7 @@ const DEFAULT_MAX_TRANSACTIONS: usize = 150;
 const DEFAULT_MAX_PAYLOAD: usize = 4_194_304;
 
 /// What admission reads: the rules of the next block, the confirmed state (the tip's) and the
-/// node-local record of the validators the attestations show online.
+/// node-local online record for votes and revocations.
 ///
 /// The ledger is lent for one call. The pool builds its views in place, inside undo scopes it
 /// restores before it returns, so the ledger is what it was when the call ends; the holder of the
@@ -88,7 +88,7 @@ pub struct PoolContext<'a> {
     pub slots: SlotBounds,
     /// The confirmed state at the tip.
     pub ledger: &'a mut Ledger,
-    /// The validators whose forgers the attestations show online (`ERR_OFFLINE`).
+    /// Verified announcements and recent producers for the offline checks.
     pub online: &'a ValidatorVersions,
     /// The pause of the stall rule for the block after the tip, judged with the round of the
     /// clock's slot (`docs/finality.md` section 13): admission and collation take only the kinds of

@@ -116,7 +116,7 @@ impl FakeView {
                 to_ms: NOW_MS,
             },
             build: BuildFacts {
-                version: "0.1.0",
+                version: env!("CARGO_PKG_VERSION"),
                 features: vec!["devnet"],
             },
             host: HostFacts::default(),
@@ -226,6 +226,9 @@ impl View for FakeView {
     }
     fn role_socket_inodes(&self, role: Role) -> Result<&[u64], Unknown> {
         keyed(&self.role_inodes, &role, Source::Sockets).map(Vec::as_slice)
+    }
+    fn indexer_config(&self) -> Result<&[String], Unknown> {
+        unset(Source::Config)
     }
     fn relay_config(&self) -> Result<&RelayFacts, Unknown> {
         get(&self.relay_config)
@@ -405,7 +408,7 @@ impl Default for FakeNode {
     fn default() -> FakeNode {
         FakeNode {
             build: BuildFacts {
-                version: "0.1.0",
+                version: env!("CARGO_PKG_VERSION"),
                 features: vec!["devnet"],
             },
             relay: Err(NodeViewError::NotBuilt),
@@ -508,7 +511,7 @@ impl FakeProcesses {
         StatusRow {
             pid: None,
             name: instance.name(),
-            version: "0.1.0".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
             status: heartwood_cli::SupervisedStatus::Stopped,
             uptime: None,
             restarts: 0,

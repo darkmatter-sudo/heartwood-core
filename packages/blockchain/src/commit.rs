@@ -84,8 +84,7 @@ impl ChainStore {
         &self,
         milestones: &heartwood_crypto::Milestones,
     ) -> Result<heartwood_state::persist::StoreForms, StoreError> {
-        let forms = heartwood_state::persist::StoreForms::of(milestones)
-            .map_err(|error| StoreError::Corrupt(error.to_string()))?;
+        let forms = crate::milestones::store_forms(milestones, self.database())?;
         let marker = self.database.layers_marker()?;
         Ok(forms.with_layers(&marker)?)
     }

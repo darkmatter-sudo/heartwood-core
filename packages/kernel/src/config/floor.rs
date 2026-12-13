@@ -36,7 +36,8 @@ pub struct FloorError {
 /// passes a milestone's minimum versions on the network). On a chain by slot `opened` is the
 /// height of the block that opened the round of the tip: an entry is in force once its height is at
 /// or below it (the entry takes effect at the first round start at or after its height), and not at
-/// the position by height; by height it is `None`.
+/// the position by height. By height it is `None`. A floor paired with a protocol
+/// step takes effect at its announced height in either case.
 pub fn check(
     milestones: &Milestones,
     own_version: &str,
@@ -61,7 +62,10 @@ pub fn check(
         None => Some(milestones.at(height)),
     }
     .unwrap_or_else(|| milestones.at(1));
-    let later = all.iter().filter(|p| !started(p) && !admits(p));
+    let in_force = milestones.floor_at(height, in_force);
+    let later = all
+        .iter()
+        .filter(|p| p.height() > in_force.height() && !admits(p));
     match admits(in_force) {
         true => Ok(later.map(warning).collect()),
         false => Err(FloorError {
@@ -139,6 +143,21 @@ mod tests {
             Ok(Vec::new())
         );
         assert!(check(&milestones(&[]), "4.2.9", "devnet", 1, None, &gate).is_err());
+    }
+
+    #[test]
+    fn a_floor_paired_with_a_protocol_step_moves_inside_the_round() {
+        let file = milestones(&[
+            json!({"height": 9, "protocolVersion": 2, "p2p.minimumVersions": [">=4.4.0"]}),
+            json!({"height": 10, "p2p.minimumVersions": [">=5.0.0"]}),
+        ]);
+        let at = |height, opened, version: &str| {
+            check(&file, version, "devnet", height, Some(opened), &gate)
+        };
+        assert_eq!(at(8, 8, "4.3.1").unwrap()[0].height, 9);
+        assert_eq!(at(9, 8, "4.3.1").unwrap_err().ranges, [">=4.4.0"]);
+        assert_eq!(at(10, 8, "4.4.0").unwrap()[0].height, 10);
+        assert!(at(11, 11, "4.4.0").is_err());
     }
 
     #[test]

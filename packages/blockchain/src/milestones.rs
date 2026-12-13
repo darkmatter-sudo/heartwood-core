@@ -69,6 +69,73 @@ pub fn first_changed(
     changed.chain(missing).map(|entry| entry.height).min()
 }
 
+/// Resolve the single election entry on the branch held by this read. The
+/// parent of H and the next N blocks suffice: a round has at most N blocks.
+/// An unreached entry or a tip still in the parent's round has no opener.
+pub(crate) fn election_opener(
+    milestones: &Milestones,
+    read: &dyn heartwood_database::ChainRead,
+) -> Result<Option<u32>, heartwood_database::DatabaseError> {
+    let Some(entry) = milestones
+        .all()
+        .iter()
+        .find(|p| p.inactivity_rounds.is_some())
+    else {
+        return Ok(None);
+    };
+    if entry.height() == 1 {
+        return Ok(Some(1));
+    }
+    let start = entry.height().saturating_sub(1);
+    let n = milestones.seats();
+    let end = read.tip_height()?.unwrap_or(0).min(start.saturating_add(n));
+    if end <= start {
+        return Ok(None);
+    }
+    let rows = read.block_rows(start, end, n.saturating_add(1))?;
+    let mut parent = None;
+    let mut expected = start;
+    let mut last = None;
+    for row in rows {
+        let round = crate::chain_state::round_of_timestamp(milestones, row.timestamp);
+        if row.height != expected || round.is_none() || round < parent {
+            return Err(heartwood_database::DatabaseError::CorruptRow {
+                table: "blocks",
+                detail: "missing or invalid block at the election boundary".into(),
+            });
+        }
+        if parent.is_some() && parent != round {
+            return Ok(Some(row.height));
+        }
+        parent = round;
+        last = Some(row.height);
+        expected = expected.saturating_add(1);
+    }
+    if last != Some(end) || start.checked_add(n) == Some(end) {
+        return Err(heartwood_database::DatabaseError::CorruptRow {
+            table: "blocks",
+            detail: "incomplete election boundary".into(),
+        });
+    }
+    Ok(None)
+}
+
+/// A reader of penalty rows and undo records uses the same opening height as a proof.
+pub(crate) fn store_forms(
+    milestones: &Milestones,
+    read: &dyn heartwood_database::ChainRead,
+) -> Result<heartwood_state::persist::StoreForms, crate::errors::StoreError> {
+    let mut forms = heartwood_state::persist::StoreForms::of(milestones)?;
+    if let Some(height) = election_opener(milestones, read)? {
+        let params = crate::chain_state::params_of_round(milestones, height);
+        forms.election = Some((
+            height,
+            heartwood_state::finality::penalties::penalty_params(params),
+        ));
+    }
+    Ok(forms)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
