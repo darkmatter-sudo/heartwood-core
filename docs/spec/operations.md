@@ -401,12 +401,24 @@ Effects: the sender's vote is replaced by the entries (removed when `n` = 0). Th
 neither locked nor bonded. A vote for a validator that has resigned is valid; a resigned validator is
 not ranked (`votes.md`).
 
-Pool policy (not consensus; a block's validity never depends on it): a node's pool refuses a vote
-that names a validator with status active that the current round or the next seats and whose
-attestation the node does not hold, as `validator_offline`, naming the first such validator of the
-vote (`api.md`). A vote that names a validator that no round seats is not judged against the
-attestations, so a validator that waits for a seat can be voted for before its forger is known to
-this node.
+**Vote admission.** Use status at the committed tip, even when the pool previews an automatic
+resignation at the next round opener. For each active validator seated in the current or next
+round, the relay requires at least one of the following.
+
+- The relay retains a verified attestation. An announcement for round `a` counts through
+  `a + 5` under the existing pool expiry rule. The validator directory displays it only in
+  `a` and `a + 1`.
+- The validator produced a block on the relay's committed chain with the consensus key active
+  at the tip. For a tip block in round `r`, a block in round `b` counts when
+  `0 ≤ r − b < 3`. Use the chain's round scheme, including empty rounds, and exclude genesis.
+  An unfinalized block counts while it remains on that chain. Rebuild the evidence on restart
+  or a change of branch. Missing history supplies no evidence.
+
+The pool refuses the vote as `validator_offline` at the first such name with neither form of
+evidence. The submission error identifies the transaction and can omit the name. Waiting and
+resigned validators need neither form. Production provides no attestation and cannot qualify a
+revoke or count toward forging reach. This is local admission policy only. Relays may disagree
+about admission, especially during an upgrade. A block's validity never depends on this check.
 
 ### 7.8 `KEY_ROTATE` (2 / 3)
 

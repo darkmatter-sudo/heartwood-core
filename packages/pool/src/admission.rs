@@ -283,7 +283,7 @@ fn of_entry(refusal: EntryRefusal) -> Refusal {
         EntryRefusal::Offline { .. } => Refusal::new(
             PoolCode::Offline,
             "validator_offline",
-            "validator_offline: a validator named is not shown online by the attestations",
+            "validator_offline: a validator lacks the required online evidence",
         ),
         EntryRefusal::HolderPending { .. } => Refusal::new(
             PoolCode::Apply,

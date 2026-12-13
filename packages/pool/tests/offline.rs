@@ -1,6 +1,5 @@
-//! `ERR_OFFLINE` (attestation v2, S-ID-L13): a vote for a validator that has not resigned, and a
-//! revoke by a validator, enter the pool only while the node-local record shows the validator
-//! online; the record is fed by attestations and expires after five rounds.
+//! Vote and revoke admission use the same attestation record. Only a vote can also
+//! use recent production by the validator with its active key.
 
 mod common;
 
@@ -200,4 +199,200 @@ fn a_revoke_needs_the_senders_attestation_whether_or_not_it_is_seated() {
     assert_eq!(refused.refusal.code, PoolCode::Offline);
     world.online.set(v.bytes(), 9, "0.1.0".to_owned());
     post(&mut pool, &mut world, &revoke).expect("vera is online");
+}
+
+#[test]
+fn a_recent_producer_cannot_revoke_without_an_attestation() {
+    use heartwood_crypto::blocks::BlockId;
+    use heartwood_state::machine::Tip;
+    use heartwood_transactions::pool_query::{OnlineValidators, VoteProduction};
+
+    let mut world = World::new();
+    let validator = Actor::new();
+    world.register_validator(&validator, "vera", &key(), &key());
+    world.register_validator(&Actor::new(), "wolf", &key(), &key());
+    let resign = world.tx(&validator, 2, &|b| {
+        b.validator_resign(ResignKind::Temporary).unwrap()
+    });
+    world.confirm(&resign).unwrap();
+    world.advance(6);
+    let tip = Tip {
+        height: world.tip,
+        timestamp: 144,
+        id: BlockId::from_bytes([3; 32]),
+    };
+    world
+        .ledger
+        .modify_validator(validator.address, |v| {
+            v.production.last_block = Some(*tip.id.as_bytes());
+            Ok(())
+        })
+        .unwrap();
+    let proof = VoteProduction::new(
+        world.milestones,
+        tip,
+        world.ledger.validators(),
+        &world.apply_ctx(),
+        [
+            (tip.height - 1, tip.timestamp - 8, [1; 32], [2; 32], &[][..]),
+            (
+                tip.height,
+                tip.timestamp,
+                validator.bytes(),
+                *tip.id.as_bytes(),
+                &[][..],
+            ),
+        ],
+    );
+    world
+        .online
+        .set_vote_view(BTreeSet::from([validator.bytes()]), proof);
+    assert!(world.online.entries().is_empty());
+    assert!(!world.online.is_online(&validator.bytes()));
+    let dir = TempDir::new("revoke-producer");
+    let mut pool = pool_in(&dir, |_| {});
+    let revoke = world.tx(&validator, 3, &|b| {
+        b.validator_resign(ResignKind::Revoke).unwrap()
+    });
+    assert_eq!(
+        reason(&post(&mut pool, &mut world, &revoke)),
+        Some("validator_offline")
+    );
+    world
+        .online
+        .set(validator.bytes(), tip.height, "0.2.0".into());
+    post(&mut pool, &mut world, &revoke).unwrap();
+}
+
+#[test]
+fn slot_gaps_age_production_and_a_rotation_must_have_taken_effect() {
+    use heartwood_crypto::{Milestones, blocks::BlockId};
+    use heartwood_primitives::Hrp;
+    use heartwood_state::machine::Tip;
+    use heartwood_transactions::pool_query::{OnlineValidators, VoteProduction};
+
+    let mut world = World::new();
+    let validator = Actor::new();
+    world.register_validator(&validator, "vera", &key(), &key());
+    let text = MILESTONES.replace(
+        "\"activeValidators\": 1",
+        "\"activeValidators\": 4, \"finality.roundsBySlot\": true, \"finality.fieldsFrom\": true",
+    );
+    let settings = Milestones::load(&text, Hrp::Tice).unwrap();
+    let mut check = |since, produced: u32, current: u32, id, want_offline| {
+        world
+            .ledger
+            .modify_validator(validator.address, |v| {
+                v.production.last_block = Some([9; 32]);
+                v.keys.consensus.since = since;
+                Ok(())
+            })
+            .unwrap();
+        let tip = Tip {
+            height: 16,
+            timestamp: current * 8,
+            id: BlockId::from_bytes([10; 32]),
+        };
+        let rows = [
+            (14, 15 * 8, [1; 32], [8; 32], &[][..]),
+            (15, produced * 8, validator.bytes(), [id; 32], &[][..]),
+            (16, tip.timestamp, [2; 32], *tip.id.as_bytes(), &[][..]),
+        ];
+        let records = world.ledger.validators();
+        let v = records.get(&validator.address).unwrap();
+        let production = VoteProduction::new(&settings, tip, records, &world.apply_ctx(), rows);
+        world
+            .online
+            .set_vote_view(BTreeSet::from([validator.bytes()]), production);
+        assert!(world.online.entry(&validator.bytes()).is_none());
+        assert_eq!(
+            world.online.vote_offline_at(tip.id.as_bytes(), v),
+            Some(want_offline)
+        );
+    };
+    // The parent at slot 15 ends round 4. Slots 16, 20, 24 and 28 open rounds 5 through 8.
+    check(11, 16, 24, 9, false);
+    check(11, 16, 28, 9, true);
+    check(11, 16, 24, 7, true); // another branch's block
+    check(13, 16, 24, 9, false); // update before the parent
+    check(14, 16, 24, 9, true); // last-block update still pending in round 5
+    check(14, 20, 24, 9, false); // a whole empty round passed before production
+    check(15, 16, 24, 9, true); // block carrying the update used the old key
+}
+
+#[test]
+fn a_registration_and_an_update_in_the_same_block_use_the_actual_signer() {
+    use heartwood_crypto::blocks::{BlockId, BlockWitness, encode_block_witness};
+    use heartwood_primitives::{SigningTag, sign};
+    use heartwood_state::machine::Tip;
+    use heartwood_transactions::pool_query::{OnlineValidators, VoteProduction};
+
+    let mut world = World::new();
+    let actor = Actor::new();
+    let active = key();
+    world.register_validator(&actor, "vera", &active, &key());
+    let h = world.tip;
+    world
+        .ledger
+        .modify_validator(actor.address, |v| {
+            v.production.last_block = Some([4; 32]);
+            Ok(())
+        })
+        .unwrap();
+    let tip = Tip {
+        height: h + 2,
+        timestamp: 104,
+        id: BlockId::from_bytes([5; 32]),
+    };
+    let records = world.ledger.validators();
+    let v = records.get(&actor.address).unwrap();
+    assert_eq!(v.registered, h);
+    assert_eq!(v.keys.consensus.since, h);
+    // One seat per round. A replacement requested at h activates at h + 2. Its
+    // registration height alone cannot identify the signer of block h + 1.
+    for (signer, offline) in [(&active, false), (&key(), true)] {
+        let message = world.scope.message(SigningTag::Block, &[4; 32]);
+        let witness =
+            encode_block_witness(&BlockWitness::Signature(sign(signer, &message).unwrap()));
+        let blocks = [
+            (h, 88, [1; 32], [3; 32], &[][..]),
+            (h + 1, 96, actor.bytes(), [4; 32], witness.as_slice()),
+            (h + 2, 104, [1; 32], [5; 32], &[][..]),
+        ];
+        let proof = VoteProduction::new(world.milestones, tip, records, &world.apply_ctx(), blocks);
+        world
+            .online
+            .set_vote_view(BTreeSet::from([actor.bytes()]), proof);
+        assert_eq!(world.online.vote_offline(v), offline);
+    }
+}
+
+#[test]
+fn an_inactivity_preview_does_not_change_the_offline_check_before_commit() {
+    use heartwood_crypto::blocks::BlockId;
+    use heartwood_state::machine::Tip;
+    use heartwood_state::validators::{Activity, ValidatorStatus};
+    use heartwood_transactions::pool_query::{OnlineValidators, VoteProduction};
+
+    let mut world = World::new();
+    let actor = Actor::new();
+    world.register_validator(&actor, "vera", &key(), &key());
+    let records = world.ledger.validators();
+    let tip = Tip {
+        height: 40,
+        timestamp: 320,
+        id: BlockId::from_bytes([7; 32]),
+    };
+    let proof = VoteProduction::new(world.milestones, tip, records, &world.apply_ctx(), []);
+    world
+        .online
+        .set_vote_view(BTreeSet::from([actor.bytes()]), proof);
+    let mut v = records.get(&actor.address).unwrap().clone();
+    assert!(world.online.vote_offline(&v));
+    v.status = ValidatorStatus::ResignedTemporarily;
+    v.activity = Activity::Inactive(35);
+    v.resigned = 41;
+    assert!(world.online.vote_offline(&v));
+    v.resigned = 40;
+    assert!(!world.online.vote_offline(&v));
 }

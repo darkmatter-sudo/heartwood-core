@@ -1432,9 +1432,12 @@ temporarily is admitted on purpose, because it has to attest before it can be re
 its forger before it has a seat. From the release that carries this rule, its relay needs no
 `validators.json`: the forger links, the relay asks it for an attestation once a round, and the
 attestation travels in the relay's status replies (up to 16 waiting validators in a reply, first the
-ones the relay hosts). A vote that names a validator that no round seats is not refused as
-`validator_offline`; a vote that names a validator that the current round or the next seats and whose
-attestation the node does not hold still is. On an earlier release a relay with no list refuses the
+ones the relay hosts). A vote for a waiting validator needs no attestation.
+For an active validator seated now or in the next round, the relay accepts either a retained
+attestation or a block produced with its current consensus key in the tip round or either of the
+two preceding rounds. Check `vote_offline` on the submitting relay's `/validator` response.
+Older relays can require the attestation even for a recent producer. A revoke still needs the
+attestation. On an earlier release a relay with no list refuses the
 link of a validator that no round seats: put `validators.json` in that relay's configuration directory
 until the relay is upgraded. The refusal is logged once a request as "A forger link from ... was
 refused: the key is not the consensus key of a registered validator that has not resigned for good".

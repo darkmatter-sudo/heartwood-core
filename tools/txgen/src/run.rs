@@ -41,10 +41,8 @@ pub struct Runner<'a> {
     pub waited: &'a dyn Fn(&AttestWait),
 }
 
-/// What a stage that votes waited for before it was posted: the node's pool refuses a vote for a
-/// seated validator that no attestation shows online (`validator_offline`), and a validator is online
-/// only after its first attestation, so the stage waits until the node shows every seated validator its
-/// votes name, and votes for all of them.
+/// Attestations the stage waits for before voting. This deliberate wait also works with older
+/// relays that cannot count recent production for a seated validator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttestWait {
     /// The stage.

@@ -3061,6 +3061,10 @@
           "attestation": {
             "$ref": "#/components/schemas/ValidatorAttestation"
           },
+          "vote_offline": {
+            "type": "boolean",
+            "description": "True if this relay's offline rule would refuse a vote naming this validator at the reported tip. Absence means unknown."
+          },
           "resignation": {
             "$ref": "#/components/schemas/AutomaticResignation"
           }
