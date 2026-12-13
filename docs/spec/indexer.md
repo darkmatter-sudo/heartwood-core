@@ -755,6 +755,15 @@ Request: `network_identifier`. Response:
 | `software_version` | The indexer's software version |
 | `release` | Optional exact build stamp of the indexer, subject to the same limits as `metadata.release` in [api.md](api.md#42-networkstatus) |
 
+While following, the indexer checks its configured relay on each 30-second peer discovery round,
+even if the relay answered recently. If the relay is missing, the indexer retries its configured
+seed even when it has other peers. If an inbound connection closes, the indexer can still
+reach the relay on its own connection. It gives a previously fresh relay up to 2.5 seconds to
+pass a full check. The indexer omits `relay` if the peer disappears, remains stale, has an
+outstanding request error or has no successful ping in the last 120 seconds.
+The state `following` requires a fresh relay answer, a synced follower and an indexed tip at
+least as high as the relay's reported tip.
+
 Errors: none beyond the common ones.
 
 ```json

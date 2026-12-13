@@ -679,6 +679,93 @@ async fn the_network_height_is_the_median_of_the_known_heights() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn only_the_indexers_configured_relay_gets_a_forced_ping_on_routine_checks() {
+    let options = P2pOptions {
+        indexer_relay: Some(ip(1)),
+        ..P2pOptions::default()
+    };
+    let net = net_with(options, Sampler::from_os().unwrap(), false, 10);
+    for last in [1, 2] {
+        net.add(last, Some(10));
+        net.answers()
+            .pings
+            .insert(ip(last), Ping::Ok(10, Vec::new(), None));
+    }
+    net.monitor.cleanse_peers(CleanseOptions::default()).await;
+    for (last, force) in [(1, true), (2, false)] {
+        assert!(net.client.calls().contains(&Call::Ping {
+            ip: ip(last),
+            timeout: P2pOptions::default().verify_timeout,
+            force,
+            skip: false,
+        }));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn discovery_retries_a_missing_indexer_relay_even_with_other_peers() {
+    let relay = address(1).ip.parse().unwrap();
+    let options = P2pOptions {
+        indexer_relay: Some(relay),
+        seeds: vec![address(1)],
+        minimum_network_reach: 1,
+        skip_discovery: true,
+        ..P2pOptions::default()
+    };
+    let net = net_with(options, Sampler::from_os().unwrap(), true, 10);
+    net.add(2, Some(10));
+    assert!(net.monitor.has_minimum_peers(true));
+    net.monitor.discover_peers(false, true, true).await;
+    assert!(net.repository.has(relay));
+    net.monitor.discover_peers(false, true, true).await;
+    assert_eq!(accepted_seeds(&net), [(1, true)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stale_relay_needs_a_new_answer_and_an_error_or_expiry_still_clears_it() {
+    use heartwood_kernel::Clock;
+    use heartwood_p2p::monitor::FAST_PING;
+    use heartwood_p2p::peer::RECENTLY_PINGED_MS;
+
+    let options = P2pOptions {
+        indexer_relay: Some(ip(1)),
+        ..P2pOptions::default()
+    };
+    let net = net_with(options, Sampler::from_os().unwrap(), false, 10);
+    let peer = net.add(1, Some(10));
+    let now = net.clock.now_ms();
+    peer.with(|p| p.last_pinged = Some(now));
+    net.answers()
+        .pings
+        .insert(ip(1), Ping::Slow(Duration::from_secs(10), 10));
+    let started = Instant::now();
+    net.monitor.recheck_stale_relay().await;
+    assert_eq!(started.elapsed(), FAST_PING);
+    assert_eq!(peer.snapshot().fresh_tip(now), None);
+
+    peer.with(|p| p.sequential_errors = 1);
+    net.monitor.recheck_stale_relay().await;
+    peer.with(|p| p.stale = false);
+    assert_eq!(peer.snapshot().fresh_tip(now), None);
+    peer.with(|p| p.sequential_errors = 0);
+    assert_eq!(peer.snapshot().fresh_tip(now), Some((now, 10)));
+    peer.with(|p| p.stale = true);
+    net.clock.advance(RECENTLY_PINGED_MS);
+    net.monitor.recheck_stale_relay().await;
+    assert_eq!(
+        net.client.calls(),
+        [Call::Ping {
+            ip: ip(1),
+            timeout: FAST_PING,
+            force: false,
+            skip: false,
+        }]
+    );
+    peer.with(|p| p.stale = false);
+    assert_eq!(peer.snapshot().fresh_tip(net.clock.now_ms()), None);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_cleanse_races_its_ping_delay_and_gives_the_peers_still_pinging_an_infraction() {
     let net = new_net();
     let quick = net.add(1, None);

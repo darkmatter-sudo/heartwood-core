@@ -790,6 +790,27 @@ where
         }
     }
 
+    /// A closed inbound socket or an unproven tip from a fast ping can mark a reachable
+    /// relay stale. Give a previously fresh relay one bounded full verification.
+    /// A concurrent successful check can make this ping unnecessary.
+    pub async fn recheck_stale_relay(&self) {
+        let Some(peer) = self
+            .p
+            .options
+            .indexer_relay
+            .and_then(|ip| self.p.repository.get(ip))
+        else {
+            return;
+        };
+        if peer.with(|p| {
+            p.stale && p.sequential_errors == 0 && p.recently_pinged(self.p.clock.now_ms())
+        }) {
+            let delay = self.p.options.verify_timeout.min(FAST_PING);
+            let ping = self.p.client.ping(&peer, delay, true, false, false);
+            let _ = timeout(delay, ping).await;
+        }
+    }
+
     /// Ping the peers as `options` asks, as a race against the ping delay (2.5 s when fast,
     /// `verifyTimeout` otherwise): the cleanse returns when every ping has finished or the delay
     /// has passed, whichever is first, and each peer still pinging then gets an infraction; the
@@ -817,8 +838,12 @@ where
             .filter_map(|peer| {
                 let (client, events) = (Arc::clone(&self.p.client), Arc::clone(&self.p.events));
                 let (tally, waits) = (Arc::clone(&tally), waited(&peer));
+                // The indexer drops its relay's status at the same age that an ordinary
+                // ping becomes due. Refresh that relay on each 30 s discovery round so
+                // the previous answer stays fresh while the next one is verified.
+                let force = options.force_ping || self.p.options.indexer_relay == Some(peer.ip());
                 let ping = self.p.runtime.spawn(async move {
-                    let (force, skip) = (options.force_ping, options.skip_common_blocks);
+                    let skip = options.skip_common_blocks;
                     let pinged = client.ping(&peer, delay, true, force, skip).await;
                     let mut counts = lock(&tally);
                     counts.pinging.retain(|other| !other.same(&peer));
@@ -864,6 +889,11 @@ where
     /// below the minimum, or knowing fewer than 3/4 as many peers as they sent, every candidate
     /// goes through acceptance (less verbose); whether it did so.
     pub async fn discover_peers(&self, ping_all: bool, add_all: bool, silent: bool) -> bool {
+        // Other peers can satisfy the follower's minimum while the indexer's one seed is
+        // missing. Retry that seed on discovery without dropping a relay we still hold.
+        if add_all && self.p.options.indexer_relay.is_some() {
+            self.accept_missing_seeds().await;
+        }
         let own = self.all();
         let mut to_try = self.sources(own.clone());
         if add_all {

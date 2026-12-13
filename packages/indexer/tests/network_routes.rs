@@ -215,6 +215,28 @@ fn the_status_states_the_target_and_the_lag_of_an_indexer_that_is_behind() {
 }
 
 #[test]
+fn a_fresh_relay_needs_both_a_synced_follower_and_an_index_at_the_tip() {
+    let chain = example_chain("status-fresh", false);
+    for (target, synced, expected) in [
+        (2, true, "following"),
+        (3, true, "catching_up"),
+        (2, false, "catching_up"),
+        (2, true, "following"),
+    ] {
+        chain.index.set_relay(target, synced).unwrap();
+        let status = chain.ask("/indexer/status", json!({}));
+        assert_eq!(answered(&status)["state"], expected);
+        assert_eq!(answered(&status)["relay"]["tip_index"], target);
+        let network = chain.ask("/network/status", json!({}));
+        assert_eq!(
+            answered(&network)["sync_status"]["synced"],
+            expected == "following"
+        );
+        assert_eq!(answered(&network)["metadata"]["indexed_lag"], target - 2);
+    }
+}
+
+#[test]
 fn the_status_of_an_indexer_that_never_reached_its_relay_has_no_target_and_is_not_synced() {
     let mut fixture = Fixture::new("status-no-relay");
     let actor = actor();
