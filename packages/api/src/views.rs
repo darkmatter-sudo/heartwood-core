@@ -384,6 +384,10 @@ pub trait StateView: Send + Sync {
 pub struct AssetQuery {
     /// Only the assets this account created, when given.
     pub creator: Option<Address>,
+    /// Account currently holding the asset authority.
+    pub holder: Option<Address>,
+    /// Account proposed as the next asset authority.
+    pub pending: Option<Address>,
     /// Only the assets with this symbol, when given.
     pub symbol: Option<String>,
     /// The first entry of the page.

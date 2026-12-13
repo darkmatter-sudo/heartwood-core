@@ -316,12 +316,14 @@ pub const ROUTES: &[RouteSpec] = &[
         true
     ),
     post!("/name", Route::Name, [ID, "name"], [ID, "name"], true),
-    // `creator` and `symbol` are fields of the request only where the asset layer is in force:
+    // The list filters apply only where the asset layer is in force:
     // `assets::list` refuses them as unknown fields elsewhere.
     post!(
         "/asset/list",
         Route::AssetList,
-        [ID, PAGE[0], PAGE[1], "creator", "symbol"],
+        [
+            ID, PAGE[0], PAGE[1], "creator", "symbol", "holder", "pending"
+        ],
         [ID],
         true
     ),

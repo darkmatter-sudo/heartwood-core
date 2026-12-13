@@ -46,7 +46,7 @@ use heartwood_crypto::transactions::registry::OperationKind;
 use heartwood_crypto::transactions::types::Operation;
 use heartwood_crypto::transactions::{Transaction, TxRules};
 use heartwood_database::{
-    AssetFilter, AssetIndexRow, ChainRead, DatabaseError, ESCROW_CLAIMED, ESCROW_HTLC, ESCROW_OPEN,
+    AssetFilter, ChainRead, DatabaseError, ESCROW_CLAIMED, ESCROW_HTLC, ESCROW_OPEN,
     ESCROW_REFUNDED, ESCROW_TIME_LOCK, EscrowFilter, EscrowIndexRow, EscrowRole, ReaderPool,
     Snapshot, StateRead, StoredBlock,
 };
@@ -520,33 +520,37 @@ fn account_lock_rows(
 /// How many index rows one page of a scan of the open locks of an asset reads.
 const LOCK_SCAN_PAGE: u32 = 1_000;
 
-/// How many index rows one read of the assets of a creator takes when a symbol narrows them.
+/// Bound each read during a filtered count.
 const ASSET_SCAN_PAGE: u32 = 256;
 
-/// The page `(offset, limit)` of the assets `creator` made with the symbol `symbol`, in the order
-/// of the asset id, and how many there are: the store filters by one key, so the creator's rows are
-/// read a page at a time and the symbol is judged here.
-fn creator_symbol_page(
-    snapshot: &Snapshot<'_>,
-    creator: &Address,
-    symbol: &[u8],
-    (offset, limit): (u32, u32),
-) -> Result<(Vec<AssetIndexRow>, u64), DatabaseError> {
-    let filter = AssetFilter::Creator(*creator.as_bytes());
-    let (mut shown, mut seen, mut from) = (Vec::new(), 0_u64, 0_u32);
+/// Authority follows the live record, even when its holder has never received the asset.
+/// Walk records by id in a single snapshot, retaining just the requested window.
+fn authority_page(snapshot: &Snapshot<'_>, query: &AssetQuery) -> Result<AssetPage, DatabaseError> {
+    let mut page = AssetPage::default();
+    let mut after = None;
     loop {
-        let (rows, total) = snapshot.asset_index_id_page(&filter, from, ASSET_SCAN_PAGE)?;
-        for row in rows.iter().filter(|row| row.symbol == symbol) {
-            let inside =
-                seen >= u64::from(offset) && shown.len() < usize::try_from(limit).unwrap_or(0);
-            if inside {
-                shown.push(row.clone());
-            }
-            seen += 1;
+        let rows = snapshot.asset_records_page(after.as_ref(), ASSET_SCAN_PAGE)?;
+        if rows.is_empty() {
+            return Ok(page);
         }
-        from = from.saturating_add(ASSET_SCAN_PAGE);
-        if rows.is_empty() || u64::from(from) >= total {
-            return Ok((shown, seen));
+        for (id, bytes) in rows {
+            after = Some(id);
+            let asset = AssetId::from_bytes(id);
+            let record = decode_asset_record(asset, &bytes).map_err(corrupt)?;
+            if !query.matches_record(&record) {
+                continue;
+            }
+            if let Some(who) = query.creator
+                && snapshot
+                    .asset_index_row(&id)?
+                    .is_none_or(|row| row.creator != *who.as_bytes())
+            {
+                continue;
+            }
+            if page.total >= query.offset && page.assets.len() < query.limit {
+                page.assets.push(asset);
+            }
+            page.total += 1;
         }
     }
 }
@@ -1001,47 +1005,38 @@ impl StateView for ApiViews {
 
     fn asset_page(&self, query: AssetQuery) -> BoxFuture<'_, Read<Option<AssetPage>>> {
         Box::pin(async move {
-            // ROOT has no index row and leads the order of the asset id; it is listed where no
-            // creator is asked for and its symbol passes.
-            let root =
-                query.creator.is_none() && query.symbol.as_deref().is_none_or(|s| s == "ROOT");
-            let at = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-            let (offset, limit) = match (root, query.offset) {
-                (false, _) => (at(query.offset), at(query.limit)),
-                (true, 0) => (0, at(query.limit.saturating_sub(1))),
-                (true, offset) => (at(offset - 1), at(query.limit)),
-            };
-            let with_root = root && query.offset == 0 && query.limit > 0;
-            let (creator, symbol) = (query.creator, query.symbol);
             self.at_tip(move |snapshot| {
-                let (rows, total) = match (&creator, &symbol) {
-                    (None, None) => {
-                        snapshot.asset_index_id_page(&AssetFilter::All, offset, limit)?
-                    }
-                    (Some(who), None) => snapshot.asset_index_id_page(
-                        &AssetFilter::Creator(*who.as_bytes()),
-                        offset,
-                        limit,
-                    )?,
-                    (None, Some(name)) => snapshot.asset_index_id_page(
-                        &AssetFilter::Symbol(name.as_bytes().to_vec()),
-                        offset,
-                        limit,
-                    )?,
-                    (Some(who), Some(name)) => {
-                        creator_symbol_page(snapshot, who, name.as_bytes(), (offset, limit))?
-                    }
-                };
-                let mut assets: Vec<AssetId> = Vec::new();
-                if with_root {
-                    assets.push(AssetId::ROOT);
+                if query.filters_authority() {
+                    return authority_page(snapshot, &query).map(Some);
                 }
-                assets.extend(rows.iter().map(|row| AssetId::from_bytes(row.asset_id)));
-                let total = usize::try_from(total).unwrap_or(usize::MAX);
-                Ok(Some(AssetPage {
-                    assets,
-                    total: total.saturating_add(usize::from(root)),
-                }))
+                // ROOT has no index row and sorts first.
+                let root = usize::from(query.includes_root());
+                let first = root == 1 && query.offset == 0 && query.limit > 0;
+                let at = |n| u32::try_from(n).unwrap_or(u32::MAX);
+                let offset = at(query.offset.saturating_sub(root));
+                let limit = at(query.limit - usize::from(first));
+                let read = |filter| snapshot.asset_index_id_page(&filter, offset, limit);
+                let (rows, total) = match (&query.creator, &query.symbol) {
+                    (None, None) => read(AssetFilter::All)?,
+                    (Some(who), None) => read(AssetFilter::Creator(*who.as_bytes()))?,
+                    (None, Some(name)) => read(AssetFilter::Symbol(name.as_bytes().to_vec()))?,
+                    (Some(who), Some(name)) => read(AssetFilter::CreatorSymbol(
+                        *who.as_bytes(),
+                        name.as_bytes().to_vec(),
+                    ))?,
+                };
+                let assets = first
+                    .then_some(AssetId::ROOT)
+                    .into_iter()
+                    .chain(
+                        rows.into_iter()
+                            .map(|row| AssetId::from_bytes(row.asset_id)),
+                    )
+                    .collect();
+                let total = usize::try_from(total)
+                    .unwrap_or(usize::MAX)
+                    .saturating_add(root);
+                Ok(Some(AssetPage { assets, total }))
             })
             .await
         })

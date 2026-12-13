@@ -536,6 +536,11 @@ fn the_index_pages_in_the_order_of_the_asset_id() {
         .asset_index_id_page(&AssetFilter::Creator(b32(0x70)), 0, 10)
         .unwrap();
     assert_eq!((ids(&by_creator), total), (vec![b32(1), b32(3)], 2));
+    let both = AssetFilter::CreatorSymbol(b32(0x70), b"AAA".to_vec());
+    let (page, total) = database.asset_index_id_page(&both, 1, 1).unwrap();
+    assert_eq!((ids(&page), total), (vec![b32(3)], 2));
+    let wrong = AssetFilter::CreatorSymbol(b32(0x71), b"AAA".to_vec());
+    assert_eq!(database.asset_index_page(&wrong, 0, 10).unwrap().1, 0);
     let (by_symbol, total) = database
         .asset_index_id_page(&AssetFilter::Symbol(b"AAA".to_vec()), 1, 10)
         .unwrap();

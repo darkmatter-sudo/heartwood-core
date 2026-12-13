@@ -720,7 +720,7 @@ endif
 # compares every help page with its checked-in text.
 .PHONY: test-operator
 test-operator: ## operator commands, API contracts and local devnet helpers
-	$(TOOLCHAIN) && cargo test --locked -p heartwood-core --test colon --test config_service --test doctor_run_files --test fin4_checkpoint_cmd --test options_doc --test recovery_commands --test top_env --test openapi --test fin39_indexer --test fin38_anchor_hold --test key_command --test help_snapshots
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-core --test colon --test config_service --test doctor_run_files --test fin4_checkpoint_cmd --test options_doc --test recovery_commands --test top_env --test openapi --test ac_served_chain --test fin39_indexer --test fin38_anchor_hold --test key_command --test help_snapshots
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-core --features test-program --test cli_matrix --test update_cmd
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-api --lib --test chain_routes
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-indexer --test routes --test options_fees_routes --test network_routes --test schema_version
