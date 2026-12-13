@@ -1897,7 +1897,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "software_version": {
+                      "type": "string"
+                    },
+                    "release": {
+                      "$ref": "#/components/schemas/ReleaseLabel"
+                    }
+                  }
                 }
               }
             }
@@ -3128,6 +3136,9 @@
                 "type": "integer",
                 "minimum": 1,
                 "description": "On a network that enforces finality: the finalized height of the answering process at the tip; absent on every other network."
+              },
+              "release": {
+                "$ref": "#/components/schemas/ReleaseLabel"
               }
             },
             "required": [
@@ -5680,6 +5691,14 @@
           "voters"
         ]
       },
+      "ReleaseLabel": {
+        "type": "string",
+        "minLength": 5,
+        "maxLength": 23,
+        "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*)?$",
+        "description": "Exact build stamp, including any leading v. Present only when the software version, +hw. and the entire stamp fit in 32 bytes. Informational only.",
+        "example": "v0.1.0-testnet.7"
+      },
       "ValidatorAttestation": {
         "type": "object",
         "properties": {
@@ -5689,6 +5708,9 @@
           },
           "software_version": {
             "type": "string"
+          },
+          "release": {
+            "$ref": "#/components/schemas/ReleaseLabel"
           }
         },
         "required": [

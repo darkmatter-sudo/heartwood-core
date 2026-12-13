@@ -231,6 +231,7 @@ mod tests {
             network: Arc::clone(&base.network),
             milestones: Arc::clone(&base.milestones),
             software_version: base.software_version.clone(),
+            release: base.release,
             chain: Arc::new(chain),
             state: Arc::clone(&base.state),
             pool: Arc::clone(&base.pool),

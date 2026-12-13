@@ -7,7 +7,7 @@ chains of `vectors/id`:
 |---|---|---|
 | `tour.jsonl` | `tour` (3 seats, 18 blocks) | every operation type, names and claims, a second key, a multisig account, a validator that resigned, reward terms |
 | `devnet-53.jsonl` | `devnet-53` (53 seats, 55 blocks) | votes, a full ranking, voters above the supply threshold, paging of the validator list |
-| `donations.jsonl` | `donations` (3 seats, 11 blocks) | the block-level `DONATION` operations |
+| `donations.jsonl` | `donations` (3 seats, 11 blocks) | the block-level `DONATION` operations and an attestation with a release label |
 | `slots.jsonl`, `slots-round.jsonl` | `slots` of `vectors/fin` (53 seats, rounds counted by slot, an empty round, 149 blocks) | the rounds by slot: the round of a block and of the tip, `roundsBySlot` in the configuration, and in `slots-round.jsonl` the seats of `/round/validators` with `consensus_key_id`, `vote_weight` and `ranking_rank` |
 
 The answers are made by `tools/idref` (`idref/apiref.py`), which replays the chain with the rules model and

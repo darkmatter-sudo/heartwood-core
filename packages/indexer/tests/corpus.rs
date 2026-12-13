@@ -271,6 +271,7 @@ fn replay(name: &str) -> Replayed {
         network: Arc::new(network),
         milestones: Arc::new(Milestones::load(&milestones_text, HRP).expect("milestones")),
         software_version: "0.1.0".into(),
+        release: None,
         reader: Reader::open(&path, 2).expect("a reader"),
         wake: None,
     };

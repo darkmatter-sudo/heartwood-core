@@ -106,6 +106,7 @@ impl Indexer {
             network: Arc::new(network),
             milestones,
             software_version: "0.1.0".into(),
+            release: None,
             reader: Reader::open(&file, 2).expect("a reader"),
             wake: None,
         };

@@ -525,6 +525,8 @@ impl Components {
         };
         let (trigger, signal) = ShutdownSignal::new();
         let mut attesters = Vec::new();
+        // Only the signed attestation carries the release. The hello above uses VERSION.
+        let (version, _) = crate::announcement();
         for (index, (address, key)) in keys.into_iter().enumerate() {
             let link = client
                 .key_link(index)
@@ -534,7 +536,7 @@ impl Components {
                 address,
                 key.signer,
                 chain,
-                VERSION.to_owned(),
+                version.clone(),
                 key.schedule,
                 signal.clone(),
             );

@@ -75,6 +75,7 @@ impl Edge {
             network: Arc::clone(&base.network),
             milestones: Arc::clone(&base.milestones),
             software_version: base.software_version.clone(),
+            release: base.release,
             chain: Arc::clone(&base.chain),
             state: Arc::clone(&base.state),
             pool: Arc::clone(&base.pool),

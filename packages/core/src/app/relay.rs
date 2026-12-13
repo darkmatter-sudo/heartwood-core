@@ -1227,6 +1227,7 @@ impl Serving {
                         milestones: Arc::clone(&milestones),
                         clock: Arc::clone(&clock),
                         software_version: VERSION.to_owned(),
+                        release: crate::announcement().1,
                     });
                     let address = context.config.address;
                     if !address.ip().is_loopback() {

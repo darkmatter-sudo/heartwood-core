@@ -67,6 +67,23 @@ mod tests {
     }
 
     #[test]
+    fn a_release_in_build_metadata_keeps_the_plain_versions_precedence() {
+        let floor = first(Some(&[">=0.1.0"]));
+        let plain = "0.1.0";
+        let tagged = "0.1.0+hw.v0.1.0-testnet.7";
+        assert_eq!(
+            npm_semver::compare(plain, tagged),
+            Some(std::cmp::Ordering::Equal)
+        );
+        for network in ["testnet", "mainnet"] {
+            let admitted = |version| is_valid_version(Some(version), floor.at(1), &[], network);
+            assert!(admitted(plain));
+            assert!(admitted(tagged));
+            assert!(!admitted("0.1.0-testnet.7"));
+        }
+    }
+
+    #[test]
     fn without_a_milestone_floor_the_configured_floor_decides() {
         let unfloored = first(None);
         let at = unfloored.at(1);

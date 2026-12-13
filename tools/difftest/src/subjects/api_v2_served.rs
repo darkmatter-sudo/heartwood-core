@@ -420,6 +420,7 @@ impl Served {
                     .map_err(|e| format!("the milestone file is refused: {e:?}"))?,
             ),
             software_version: self.values.software_version.clone(),
+            release: None,
             chain: Arc::clone(self) as Arc<dyn ChainView>,
             state: Arc::clone(self) as Arc<dyn StateView>,
             pool: Arc::clone(self) as Arc<dyn PoolView>,

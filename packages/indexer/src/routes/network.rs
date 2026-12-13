@@ -96,6 +96,9 @@ pub fn status(context: &Context, fields: &Fields) -> Answer {
             "software_version".into(),
             json!(context.software_version.as_str()),
         );
+        if let Some(release) = context.release {
+            metadata.insert("release".into(), json!(release));
+        }
         metadata.insert("round".into(), json!(round));
         metadata.insert("seats".into(), json!(seats));
         if let Some(finalized) = render::finalized_at(snapshot.connection, tip.height)? {

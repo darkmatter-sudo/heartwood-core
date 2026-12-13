@@ -700,8 +700,8 @@ mod tests {
         assert_eq!(lines[0], crate::VERSION);
         let release = lines[1].strip_prefix("release: ").unwrap();
         assert_eq!(
-            release.starts_with('v'),
-            crate::RELEASE.is_some(),
+            release,
+            crate::RELEASE.unwrap_or("none (built without a release stamp)"),
             "{lines:?}"
         );
         assert!(lines[2].starts_with("target: "), "{lines:?}");

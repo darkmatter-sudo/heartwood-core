@@ -346,6 +346,7 @@ impl Indexing {
                             network: Arc::new(config.crypto.network.clone()),
                             milestones: for_context,
                             software_version: VERSION.to_owned(),
+                            release: crate::announcement().1,
                             reader,
                             wake: Some(wake),
                         });

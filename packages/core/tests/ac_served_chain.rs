@@ -218,6 +218,7 @@ impl Served {
             milestones: Arc::new(net.milestones.clone()),
             clock: clock.clone(),
             software_version: "0.0.0".to_owned(),
+            release: None,
         });
         Served {
             gateway: Gateway::new(Arc::clone(&context)),

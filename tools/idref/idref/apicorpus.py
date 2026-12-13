@@ -109,7 +109,8 @@ def build(name: str) -> tuple:
     R.check_data_model(w)
     st = w.state
     first_validator = min(st.validators)
-    h = R.Harness(attestations={first_validator: (st.round.number, "0.1.1")})
+    version = "0.1.0+hw.v0.1.0-testnet.7" if name == "donations" else "0.1.1"
+    h = R.Harness(attestations={first_validator: (st.round.number, version)})
     b = Builder(w, h)
     tip = w.tip
     bid = R.block_identifier
