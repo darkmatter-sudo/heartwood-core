@@ -34,7 +34,8 @@ use heartwood_api::views::{
     FinalityRulesSource, FinalityStatusSource, FinalityTally, LockEvent, LockKind, LockPage,
     LockQuery, LockRecord, LockRole, LockState, NetworkView, PeerRecord, PoolView, ProofOutcome,
     ProofQuery, ProofRead, RankEntry, Ranking, Read, ShadowCounters, StartRanking, StateView,
-    Submitter, SyncView, ViewError, VoterPage, VoterRow, page_of_voters, voter_row,
+    Submitter, SyncView, ValidatorLiveness, ViewError, VoterPage, VoterRow, page_of_voters,
+    voter_row,
 };
 use heartwood_blockchain::finality_proof::{Built, ProofBuilder, pending_of, proof_params};
 use heartwood_blockchain::{Committed, NodeError, NodeHandle};
@@ -64,7 +65,8 @@ use heartwood_state::persist::{
 use heartwood_state::round_state::RoundState;
 use heartwood_state::supply::SupplyCounters;
 use heartwood_state::tally_glue::ANCHOR;
-use heartwood_state::validators::ValidatorSet;
+use heartwood_state::validators::{ValidatorRecord, ValidatorSet};
+use heartwood_transactions::pool_query::OnlineValidators;
 
 use heartwood_p2p::hidden::HiddenPeers;
 use heartwood_p2p::monitor::{PeerInfo, median_height};
@@ -952,8 +954,18 @@ impl StateView for ApiViews {
         Box::pin(async move {
             let round = self.view().round.number();
             let online = self.online.lock().unwrap_or_else(PoisonError::into_inner);
-            Ok(valid_attestation(online.entries(), &account, round))
+            Ok(valid_attestation(&online, &account, round))
         })
+    }
+
+    fn liveness(&self, record: &ValidatorRecord) -> BoxFuture<'_, Read<ValidatorLiveness>> {
+        let view = self.view();
+        let online = self.online.lock().unwrap_or_else(PoisonError::into_inner);
+        let status = ValidatorLiveness {
+            attestation: valid_attestation(&online, &record.account, view.round.number()),
+            vote_offline: online.vote_offline_at(view.tip.id.as_bytes(), record),
+        };
+        Box::pin(async move { Ok(status) })
     }
 
     fn asset_layer(&self) -> BoxFuture<'_, Read<bool>> {
@@ -1563,13 +1575,12 @@ pub fn context_of(start: ApiStart) -> Arc<heartwood_api::ApiContext> {
 /// validity; `api.md`, "the newest valid attestation"). The record itself keeps an entry for five
 /// rounds, for the pool's offline rule, so an entry past its window is held but not shown.
 fn valid_attestation(
-    entries: Vec<VersionEntry>,
+    record: &ValidatorVersions,
     account: &Address,
     round: u32,
 ) -> Option<VersionEntry> {
-    entries
-        .into_iter()
-        .find(|entry| &entry.validator == account.as_bytes())
+    record
+        .entry(account.as_bytes())
         .filter(|entry| entry.round <= round && round <= entry.round.saturating_add(1))
 }
 
@@ -1982,7 +1993,7 @@ mod tests {
         record.set([7; 32], 3, "1.0.0".to_owned());
         record.set([8; 32], 6, "1.0.0".to_owned());
         let shown = |record: &ValidatorVersions, round| {
-            valid_attestation(record.entries(), &account, round).map(|entry| entry.round)
+            valid_attestation(record, &account, round).map(|entry| entry.round)
         };
         let online = |record: &ValidatorVersions| record.version(&[7; 32]).is_some();
         // The node starts each round as its tip reaches it, and expires the record then.
@@ -1999,11 +2010,11 @@ mod tests {
         }
         // Another validator's entry is not taken for this one's, and a round before the entry's is
         // not its window either.
-        assert_eq!(valid_attestation(record.entries(), &account, 9), None);
+        assert_eq!(valid_attestation(&record, &account, 9), None);
         let other = Address::from_bytes([8; 32]);
-        assert_eq!(valid_attestation(record.entries(), &other, 5), None);
+        assert_eq!(valid_attestation(&record, &other, 5), None);
         assert_eq!(
-            valid_attestation(record.entries(), &other, 7).map(|e| e.round),
+            valid_attestation(&record, &other, 7).map(|e| e.round),
             Some(6)
         );
     }

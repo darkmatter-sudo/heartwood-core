@@ -1,6 +1,6 @@
-//! The offline rule on a network of 53 validators: a vote that names a validator whose
-//! attestation the node does not hold is refused as `validator_offline`, and every forger attests
-//! in round 1, so that a vote naming any validators is admitted once they have.
+//! At genesis none of the 53 seated validators has produced a block. A vote naming one
+//! without an attestation is refused as `validator_offline`. Every forger attests in round 1,
+//! so that a vote naming any validators is admitted once they have.
 //!
 //! The first real chain (5 nodes, 53 validators, the forger of the fifth node hosting 10 of them)
 //! refused the 20-entry vote posted at tip 18 and a vote posted at tip 54, the first block of

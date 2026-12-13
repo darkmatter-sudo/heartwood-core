@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use heartwood_transactions::pool_query::OnlineValidators;
+use heartwood_transactions::pool_query::{OnlineValidators, VoteProduction};
 
 /// The rounds after which an announcement no longer counts.
 pub const EXPIRY_ROUNDS: u32 = 5;
@@ -65,7 +65,9 @@ impl VersionEntry {
 /// The announcements held, by validator.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ValidatorVersions {
-    entries: BTreeMap<[u8; 32], (u32, String)>,
+    entries: BTreeMap<[u8; 32], VersionEntry>,
+    /// Kept apart from announcements so production can never authorize a revoke.
+    production: Option<std::sync::Arc<VoteProduction>>,
     /// The validators seated in the current round or the next, when the node has told the record;
     /// not an announcement, so it is not in [`ValidatorVersions::entries`]. `None`: every
     /// validator is expected online.
@@ -80,52 +82,57 @@ impl ValidatorVersions {
 
     /// A record made of `entries`.
     pub fn from_entries(entries: impl IntoIterator<Item = VersionEntry>) -> ValidatorVersions {
-        let mut record = ValidatorVersions::new();
-        for entry in entries {
+        entries.into_iter().fold(Self::new(), |mut record, entry| {
             record.set(entry.validator, entry.round, entry.version);
-        }
-        record
+            record
+        })
     }
 
     /// Every entry, ascending by validator.
     pub fn entries(&self) -> Vec<VersionEntry> {
-        self.entries
-            .iter()
-            .map(|(validator, (round, version))| VersionEntry {
-                validator: *validator,
-                round: *round,
-                version: version.clone(),
-            })
-            .collect()
+        self.entries.values().cloned().collect()
+    }
+
+    /// The retained announcement for one account, independent of vote production.
+    pub fn entry(&self, validator: &[u8; 32]) -> Option<VersionEntry> {
+        self.entries.get(validator).cloned()
     }
 
     /// Tell the record which validators the current round and the next seat: only those are held to
     /// the online rule for a vote. A record that is never told expects every validator.
     pub fn set_seated(&mut self, seats: BTreeSet<[u8; 32]>) {
         self.seated = Some(seats);
+        self.production = None;
+    }
+
+    /// Replace the seat and production snapshots together after a commit or restart.
+    pub fn set_vote_view(&mut self, seats: BTreeSet<[u8; 32]>, production: VoteProduction) {
+        self.seated = Some(seats);
+        self.production = Some(production.into());
     }
 
     /// Record the announcement of `validator` in `round`; a later round replaces an earlier one.
     pub fn set(&mut self, validator: [u8; 32], round: u32, version: String) {
-        match self.entries.get(&validator) {
-            Some((held, _)) if *held > round => {}
-            _ => {
-                self.entries.insert(validator, (round, version));
-            }
+        let held = self.entries.get(&validator);
+        if held.is_none_or(|e| e.round <= round) {
+            let entry = VersionEntry {
+                validator,
+                round,
+                version,
+            };
+            self.entries.insert(validator, entry);
         }
     }
 
     /// The version `validator` announced last, if it is held.
     pub fn version(&self, validator: &[u8; 32]) -> Option<&str> {
-        self.entries
-            .get(validator)
-            .map(|(_, version)| version.as_str())
+        self.entries.get(validator).map(|e| e.version.as_str())
     }
 
     /// Forget the announcements older than [`EXPIRY_ROUNDS`] rounds before `round`.
     pub fn expire(&mut self, round: u32) {
         self.entries
-            .retain(|_, (held, _)| held.saturating_add(EXPIRY_ROUNDS) >= round);
+            .retain(|_, e| e.round.saturating_add(EXPIRY_ROUNDS) >= round);
     }
 }
 
@@ -136,10 +143,12 @@ impl OnlineValidators for ValidatorVersions {
         self.version(validator).is_some()
     }
 
-    fn expects_online(&self, validator: &[u8; 32]) -> bool {
-        self.seated
-            .as_ref()
-            .is_none_or(|seats| seats.contains(validator))
+    fn vote_production(&self) -> Option<&VoteProduction> {
+        self.production.as_deref()
+    }
+
+    fn expects_online(&self, account: &[u8; 32]) -> bool {
+        self.seated.as_ref().is_none_or(|s| s.contains(account))
     }
 }
 

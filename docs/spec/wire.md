@@ -339,8 +339,9 @@ all the seated attestations its node holds, up to `activeValidators` minus the r
 the 27 that the gate needs. Seated here includes the next round's seats, so at a seat change one of
 the attestations carried can be that of a validator that leaves, and the count for the next round's
 gate is 36. A reader applies no rule to the mix of seated and unseated attestations in a reply, so a
-node that reserves four places and one that reserves sixteen read each other's replies alike. The five rounds for which an online record keeps a validator's
-entry apply to the record that the pool reads, and do not soften this for the gate. A node whose
+node that reserves four places and one that reserves sixteen read each other's replies alike. The pool retains a verified announcement through its
+round plus five. Neither this retention nor the separate production rule for vote admission
+([operations.md](operations.md#77-vote-2--2)) changes what counts toward forging reach. A node whose
 `p2p` option `minimumValidatorReach` is set above that number, and which learns of the validators from a
 single peer, can be held below it while that peer's replies reserve places.
 

@@ -1169,10 +1169,8 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
                 .map_err(|error| NodeFatal::Store(StoreError::from(error)))?;
         }
         self.committed = Arc::new(next);
-        self.online
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .set_seated(self.committed.seated_now_or_next());
+        self.committed
+            .update_vote_view(&self.online, database, &self.rules, &self.state);
         self.published.send_replace(Arc::clone(&self.committed));
         Ok(())
     }

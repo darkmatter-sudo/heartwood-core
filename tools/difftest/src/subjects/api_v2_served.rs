@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use heartwood_api::views::{
     BoxFuture, ChainView, NetworkView, PeerRecord, PoolView, RankEntry, Ranking, Read, StateView,
-    Submitter, SyncView, VoterPage, voter_page,
+    Submitter, SyncView, ValidatorLiveness, VoterPage, voter_page,
 };
 use heartwood_api::{ApiConfig, ApiContext, RateLimitConfig};
 use heartwood_blockchain::{
@@ -26,7 +26,7 @@ use heartwood_blockchain::{
 use heartwood_crypto::{Milestones, Network};
 use heartwood_database::StoredBlock;
 use heartwood_kernel::Clock;
-use heartwood_pool::{BatchResult, Entry, VersionEntry};
+use heartwood_pool::{BatchResult, Entry, ValidatorVersions, VersionEntry};
 use heartwood_primitives::mldsa::{AfterAccept, CrossCheckPolicy, Sampling, selftest};
 use heartwood_primitives::{
     Address, AssetId, ChainIdentity, Hrp, Name, SigningContext, SigningScope, hex,
@@ -37,8 +37,9 @@ use heartwood_state::machine::Tip;
 use heartwood_state::names::NameRecord;
 use heartwood_state::round_state::RoundState;
 use heartwood_state::supply::SupplyCounters;
-use heartwood_state::validators::{ValidatorSet, ValidatorStatus};
+use heartwood_state::validators::{ValidatorRecord, ValidatorSet, ValidatorStatus};
 use heartwood_state::{ApplyContext, State};
+use heartwood_transactions::pool_query::{OnlineValidators, VoteProduction};
 use serde_json::{Value, json};
 
 use crate::id_model_world::milestone_text;
@@ -192,6 +193,8 @@ pub struct Served {
     pub ranking: Ranking,
     /// The harness's values.
     pub values: HarnessValues,
+    /// The vote admission view at the tip of the replay.
+    online: ValidatorVersions,
     /// Every block of the chain, from the genesis block: the store a node reads old blocks from (the
     /// committed view holds only a window of the newest).
     pub blocks: Vec<Arc<StoredBlock>>,
@@ -377,6 +380,31 @@ impl Served {
                 };
             }
         }
+        let count = VoteProduction::ROUNDS.saturating_mul(rules.milestones.seats());
+        let start = committed.tip.height.saturating_sub(count);
+        let rows = all
+            .iter()
+            .skip_while(|b| b.block.height < start)
+            .map(|block| {
+                let row = &block.block;
+                (
+                    row.height,
+                    row.timestamp,
+                    row.producer,
+                    row.id,
+                    row.witness.as_slice(),
+                )
+            });
+        let production = VoteProduction::new(
+            &rules.milestones,
+            committed.tip,
+            state.ledger().validators(),
+            &rules.block_context(committed.tip.height.max(2)),
+            rows,
+        );
+        let mut online = ValidatorVersions::from_entries(values.attestations.values().cloned());
+        online.expire(committed.round.number());
+        online.set_vote_view(committed.seated_now_or_next(), production);
         Ok(Served {
             name: chain.name.clone(),
             network_name: chain.network_name.clone(),
@@ -389,6 +417,7 @@ impl Served {
             committed,
             ranking,
             values,
+            online,
             blocks: all,
         })
     }
@@ -563,8 +592,24 @@ impl StateView for Served {
         Box::pin(async move { Ok(found) })
     }
     fn attestation(&self, account: Address) -> BoxFuture<'_, Read<Option<VersionEntry>>> {
-        let found = self.values.attestations.get(&account).cloned();
+        let round = self.committed.round.number();
+        let found = self
+            .online
+            .entry(account.as_bytes())
+            .filter(|e| e.round <= round && round <= e.round.saturating_add(1));
         Box::pin(async move { Ok(found) })
+    }
+    fn liveness(&self, record: &ValidatorRecord) -> BoxFuture<'_, Read<ValidatorLiveness>> {
+        let entry = self.attestation(record.account);
+        let vote_offline = self
+            .online
+            .vote_offline_at(self.committed.tip.id.as_bytes(), record);
+        Box::pin(async move {
+            Ok(ValidatorLiveness {
+                attestation: entry.await?,
+                vote_offline,
+            })
+        })
     }
 }
 

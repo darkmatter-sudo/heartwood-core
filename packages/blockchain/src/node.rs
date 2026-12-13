@@ -15,7 +15,7 @@
 //! the status a process that stops on it exits with (70 for a conservation violation).
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use heartwood_crypto::Checkpoint;
@@ -633,10 +633,7 @@ impl Node {
             .map_err(|error| StartError::Store(StoreError::from(error)))?;
 
         let online = parts.online;
-        online
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .set_seated(committed.seated_now_or_next());
+        committed.update_vote_view(&online, store.database(), &config.rules, &state);
         let mut pool = parts.pool;
         if let Some(pool) = pool.as_mut() {
             let now = crate::runtime::now_secs(parts.clock.as_ref(), config.epoch_seconds);

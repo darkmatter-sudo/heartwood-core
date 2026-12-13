@@ -664,6 +664,8 @@ async fn the_validators_are_listed_by_rank_with_keys_terms_ranking_and_attestati
         json!({ "round": 2, "software_version": "0.2.0" })
     );
     assert!(list[1].get("attestation").is_none());
+    // This view has no pool policy. It can report the attestation but cannot predict refusal.
+    assert!(list.iter().all(|v| v.get("vote_offline").is_none()));
 }
 
 #[tokio::test]
@@ -707,6 +709,7 @@ async fn a_validator_reports_its_own_release_independently_of_the_serving_node()
     )
     .await;
     assert_eq!(one["validator"]["attestation"], tagged);
+    assert!(one["validator"].get("vote_offline").is_none());
 }
 
 #[tokio::test]

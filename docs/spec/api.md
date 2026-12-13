@@ -360,7 +360,7 @@ not rules of a block, so no block is refused for them):
 | `already_confirmed` | inside `invalid`, code 3000 | The transaction is already in the chain |
 | `pool_full` | `excess` of a submission answer | The pool is full and the transaction's fee per byte is not above the lowest fee per byte of the transactions of other senders in the pool (see below); the transaction was valid |
 | `sender_pool_limit` | `excess` of a submission answer | The sender's share of the pool is used up; the transaction was valid |
-| `validator_offline` | inside `invalid`, code 3000 | A vote for a validator that the current or the next round seats, or a revoke by a validator, that the attestations do not show online |
+| `validator_offline` | inside `invalid`, code 3000 | A vote names an active validator seated in the current or next round with neither a retained attestation nor recent block production. A revoke requires the sender's retained attestation. |
 | `holder_pending` | inside `invalid`, code 3000 | A claim of a name while the holder of the name has a transaction in the pool, or a claim that a transaction of the holder, admitted after it in the same submission, took out again |
 | `claim_pending` | inside `invalid`, code 3000 | A claim of a name while another claim for the same holder is in the pool |
 | `escrow_claim_pending` | inside `invalid`, code 3000 | A time-lock or hash-lock claim overlaps at least one pending claim by a different sender whose total fee equals or exceeds the arriving claim's total fee |
@@ -1027,6 +1027,7 @@ The `Validator` object:
 | `terms` | Optional: the current reward-sharing terms `{ "share_basis_points", "interval_days", "payout_address", "change_height" }` |
 | `ranking` | `{ "round", "rank", "within_cutoff", "seated", "vote_weight", "voters" }`, below |
 | `attestation` | Optional object with `round`, `software_version` and optional `release` from the newest valid attestation this node holds |
+| `vote_offline` | Optional boolean. `true` means this relay would refuse a vote naming this validator under its offline rule at the reported tip. |
 
 `ranking` describes the latest round snapshot (`votes.md`): `round` is its round, `rank` the
 validator's rank among the active validators at that snapshot (absent for a validator that was not
@@ -1042,6 +1043,17 @@ The validator signs both values in the [attestation](wire.md#online-attestation-
 This is a self-report. The signature does not establish which executable the validator ran.
 For display use `attestation.release` when present and `attestation.software_version` otherwise.
 An older or unstamped forger can omit the release. Never substitute the relay's own release.
+
+For vote review, read `vote_offline` on either route from the relay that will receive the vote.
+It applies the [pool rule](operations.md#77-vote-2--2) to this target alone. A value of `false`
+does not guarantee admission. Other entries and checks still apply, and a new block or attestation
+can change the answer. Older relays and views without a matching pool record omit the field.
+Treat an absent field as unknown.
+
+An absent `attestation` alone cannot predict refusal. The directory shows announcements for the
+current and previous rounds, while the pool retains them through five rounds after announcement.
+A block produced with the active consensus key in the tip's round or either of the two preceding
+rounds also counts for votes. Production never creates an `attestation` or qualifies a revoke.
 
 The required v2 field `ranking.seated` is a deprecated alias for `ranking.within_cutoff`. Older
 servers may omit `within_cutoff`. When both appear they must agree. For actual assignments use
@@ -1072,7 +1084,8 @@ Errors: none beyond the common ones.
         "node": { "key_id": "8e75a64d756e57041a1b1814dc4b812da7a229b7f5708e3074d2aed9b6b78249", "since_height": 1 }
       },
       "ranking": { "round": 2, "rank": 1, "within_cutoff": true, "seated": true, "vote_weight": "250000000000000000000", "voters": 2 },
-      "attestation": { "round": 2, "software_version": "0.2.0" }
+      "attestation": { "round": 2, "software_version": "0.2.0" },
+      "vote_offline": false
     }
   ],
   "total_count": 1

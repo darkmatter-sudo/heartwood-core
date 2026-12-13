@@ -1239,6 +1239,182 @@ fn the_online_record_learns_the_seats_at_the_start_and_at_each_commit() {
     node.stop().expect("a clean stop");
 }
 
+#[test]
+fn vote_admission_follows_the_producer_on_the_committed_branch() {
+    use heartwood_transactions::pool_query::OnlineValidators;
+
+    let fixture = Fixture::with_net("vote-branch", Net::new(20, 2, Limits::default()));
+    let net = &fixture.net;
+    let state = net.genesis_state();
+    let mut parts = fixture.parts();
+    let online = Arc::clone(&parts.online);
+    let pool = Pool::open(
+        Options::defaults(&fixture.scratch.dir.join("node"), 2),
+        None,
+    )
+    .expect("a pool");
+    parts.pool = Some(Box::new(pool));
+    let node = fixture.spawn_with(parts, BlockProcessor);
+    let handle = node.handle();
+
+    // A vote for all twenty seats. Only the first lacks an attestation.
+    let target = net.validators[0].account.address;
+    let names: Vec<_> = (0..20).map(common::validator_name).collect();
+    let entries: Vec<_> = names.iter().map(|n| (n.as_str(), 500)).collect();
+    let vote =
+        |voter: usize| net.signed(&state, &net.others[voter], &|b| b.vote(&entries).unwrap());
+    let post = |bytes: &[u8]| {
+        handle
+            .post_transactions_blocking(vec![Entry {
+                bytes: bytes.to_vec(),
+            }])
+            .unwrap()
+    };
+    let offline = || {
+        let view = handle.committed();
+        let record = view.validators.get(&target).unwrap();
+        let online = online.lock().unwrap();
+        assert!(online.expects_online(target.as_bytes()));
+        assert!(!online.is_online(target.as_bytes()));
+        online.vote_offline_at(view.tip.id.as_bytes(), record)
+    };
+    for other in &net.validators[1..] {
+        online
+            .lock()
+            .unwrap()
+            .set(*other.account.address.as_bytes(), 1, "0.1.0".into());
+    }
+    let first = vote(0);
+    assert_eq!(offline(), Some(true));
+    let refused = post(first.bytes());
+    assert!(refused.accepted.is_empty());
+    assert_eq!(refused.refused[0].refusal.reason, "validator_offline");
+
+    let slot = net.slot_of_validator(&state, &target);
+    let block = net.forge(
+        &state,
+        &[],
+        &Knobs {
+            slot: Some(slot),
+            ..Knobs::default()
+        },
+    );
+    feed(&handle, &[block]);
+    wait_height(&handle, 2);
+    let produced = handle.committed();
+    assert_eq!(offline(), Some(false));
+    assert_eq!(post(first.bytes()).accepted, [first.id()]);
+
+    // Undo the only production credit. A different sender makes a fresh admission attempt.
+    assert_eq!(handle.remove_blocks_blocking(1), Ok(1));
+    assert_eq!(offline(), Some(true));
+    let second = vote(1);
+    assert_eq!(
+        post(second.bytes()).refused[0].refusal.reason,
+        "validator_offline"
+    );
+
+    // Another producer's valid block can include that refused vote at the same height.
+    let slot = net.slot_of_validator(&state, &net.validators[1].account.address);
+    let replacement = net.forge(
+        &state,
+        &[second],
+        &Knobs {
+            slot: Some(slot),
+            ..Knobs::default()
+        },
+    );
+    feed(&handle, &[replacement]);
+    wait_height(&handle, 2);
+    assert_eq!(offline(), Some(true));
+    let old = produced.validators.get(&target).unwrap();
+    assert_eq!(
+        online
+            .lock()
+            .unwrap()
+            .vote_offline_at(produced.tip.id.as_bytes(), old),
+        None
+    );
+    node.stop().unwrap();
+}
+
+#[test]
+fn vote_evidence_beyond_the_block_cache_survives_restart_and_expires_by_tip_round() {
+    use heartwood_transactions::pool_query::OnlineValidators;
+
+    let fixture = Fixture::with_net("vote-history", Net::new(53, 2, Limits::default()));
+    let net = &fixture.net;
+    let mut state = net.genesis_state();
+    let target = *state.round().scheduled(1).unwrap();
+    let mut blocks = Vec::new();
+    // The target produces block 2 and misses every subsequent assignment.
+    for slot in 1..=200 {
+        if slot > 1 && state.round().scheduled(slot) == Some(&target) {
+            continue;
+        }
+        let bytes = net.forge(
+            &state,
+            &[],
+            &Knobs {
+                slot: Some(slot),
+                ..Knobs::default()
+            },
+        );
+        net.process(&mut state, bytes.clone(), common::LATE)
+            .unwrap();
+        blocks.push(bytes);
+        if state.height() == 160 {
+            break;
+        }
+    }
+    let opener = blocks.pop().unwrap();
+    assert_eq!(state.height(), 160);
+    let start = || {
+        let parts = fixture.parts();
+        let online = Arc::clone(&parts.online);
+        (fixture.spawn_with(parts, BlockProcessor), online)
+    };
+    let (node, online) = start();
+    feed(&node.handle(), &blocks);
+    wait_height(&node.handle(), 159);
+    let view = node.handle().committed();
+    assert!(view.last_blocks.iter().all(|b| b.block.height > 2));
+    let record = view.validators.get(&target).unwrap();
+    let id = view.tip.id.as_bytes();
+    assert_eq!(
+        online.lock().unwrap().vote_offline_at(id, record),
+        Some(false)
+    );
+    node.stop().unwrap();
+
+    // In height rounds the state already schedules round 4 at block 159. Only block 160
+    // advances the tip to round 4, when block 2 is three rounds old.
+    let (node, online) = start();
+    assert_eq!(node.restore_path(), RestorePath::FromRecords);
+    let handle = node.handle();
+    assert_eq!(handle.committed().tip, view.tip);
+    assert_eq!(
+        online.lock().unwrap().vote_offline_at(id, record),
+        Some(false)
+    );
+    feed(&handle, &[opener]);
+    wait_height(&handle, 160);
+    let next = handle.committed();
+    assert_eq!(
+        online.lock().unwrap().vote_offline_at(
+            next.tip.id.as_bytes(),
+            next.validators.get(&target).unwrap()
+        ),
+        Some(true)
+    );
+    assert_eq!(handle.remove_blocks_blocking(1), Ok(1));
+    assert_eq!(
+        online.lock().unwrap().vote_offline_at(id, record),
+        Some(false)
+    );
+    node.stop().unwrap();
+}
+
 // ---- fix round: well-formed blocks only ----
 
 #[test]

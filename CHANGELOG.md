@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Relay pools count blocks produced in the last three rounds as online evidence for votes. The validator list and detail routes report the relay's `vote_offline` check.
 - The updater reports stopped forgers and gives the command to start an affected forger once its relay is synced.
 - An update that needs to wait for a relay with no API refuses before stopping any role and points to `--no-restart`.
 - `service install --dry-run` prints the unit. Forger signing-record warnings appear before installation writes the unit.
