@@ -427,7 +427,15 @@ pub async fn dispatch(context: &ApiContext, spec: &RouteSpec, fields: &Fields) -
     if let Route::Unsupported(served) = spec.route {
         return Err(not_supported(served));
     }
-    fields.shape(spec.allowed, spec.required)?;
+    if context.chain.history_enabled()
+        && matches!(spec.route, Route::Block | Route::BlockTransaction)
+    {
+        let mut allowed = spec.allowed.to_vec();
+        allowed.push("history_version");
+        fields.shape(&allowed, spec.required)?;
+    } else {
+        fields.shape(spec.allowed, spec.required)?;
+    }
     if spec.network {
         check_network(context, fields)?;
     }

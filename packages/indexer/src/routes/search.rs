@@ -651,6 +651,8 @@ pub fn transactions(context: &Context, fields: &Fields) -> Answer {
         // As the confirmations: the figure of the block the search is read at.
         let finalized = render::finalized_at(connection, tip.height)?;
         let mut list = Vec::new();
+        let mut transactions =
+            render::Transactions::new(context, connection, tip.height, finalized, false, fields);
         for (height, position, block_level) in found
             .into_iter()
             .skip(usize::try_from(page.offset).unwrap_or(usize::MAX))
@@ -665,7 +667,7 @@ pub fn transactions(context: &Context, fields: &Fields) -> Answer {
             let transaction = if block_level {
                 block_level_transaction(context, connection, height, &block, count)?
             } else {
-                stored_transaction(context, connection, height, position, tip.height, finalized)?
+                stored_transaction(&mut transactions, connection, height, position)?
             };
             list.push(json!({
                 "block_identifier": block_identifier(height, &block),
@@ -679,24 +681,18 @@ pub fn transactions(context: &Context, fields: &Fields) -> Answer {
 }
 
 /// The transaction at `position` of the block at `height`, decoded from the stored bytes.
-pub(super) fn stored_transaction(
-    context: &Context,
+fn stored_transaction(
+    transactions: &mut render::Transactions<'_>,
     connection: &Connection,
     height: u32,
     position: i64,
-    tip: u32,
-    finalized: Option<u32>,
 ) -> Result<Value, ApiError> {
     let bytes: Vec<u8> = connection.query_row(
         "SELECT bytes FROM transactions WHERE height = ?1 AND position = ?2",
         [i64::from(height), position],
         |row| row.get(0),
     )?;
-    let decoded = render::decode(context, connection, height, &bytes)?;
-    let position = u32::try_from(position).map_err(|_| corrupt("a position"))?;
-    render::transaction(
-        context, connection, &decoded, height, position, tip, finalized,
-    )
+    transactions.item(height, position, &bytes)
 }
 
 /// The credits of the block at `height` whose transactions number `count`, as the index stored

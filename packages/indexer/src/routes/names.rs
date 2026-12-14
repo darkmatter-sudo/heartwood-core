@@ -51,7 +51,14 @@ fn advance(
         let (name, validator) = match validator {
             Some(name) => (name, true),
             None => {
-                let tx = render::decode(context, db, height, &row.get::<_, Vec<u8>>(4)?)?;
+                let tx = if context.reader.activation.is_some() {
+                    crate::sealing::Body::read(db, height, &context.milestones)?
+                        .row(row.get(1)?)?
+                        .tx
+                        .clone()
+                } else {
+                    render::decode(context, db, height, &row.get::<_, Vec<u8>>(4)?)?
+                };
                 match &tx.unsigned().operation {
                     Operation::NameRegister(name) => (name.clone(), false),
                     Operation::NameClaim(claim) => (claim.name.clone(), false),

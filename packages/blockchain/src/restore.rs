@@ -40,7 +40,7 @@ use heartwood_crypto::blocks::{BlockHeader, BlockId, header_id};
 use heartwood_crypto::transactions::Transaction;
 use heartwood_crypto::transactions::types::Operation;
 use heartwood_database::{
-    ChainMeta, ChainRead, Database, Reader, SCHEMA_VERSION, Settings, StoredBlock, StoredState,
+    ChainMeta, ChainRead, Database, Reader, Settings, StoredBlock, StoredState,
 };
 use heartwood_state::State;
 use heartwood_state::finality::PenaltyBook;
@@ -105,6 +105,20 @@ pub fn open_for_restore(
     pinned: &PinnedGenesis,
     genesis_bytes: &[u8],
 ) -> Result<ChainStore, StartError> {
+    if let Some(height) = rules.sealing_height() {
+        if !rules.milestones().enforces_finality_rules_at(2)
+            || !rules
+                .milestones()
+                .entries()
+                .iter()
+                .any(|e| e.height == height)
+        {
+            return Err(StartError::Identity(
+                "history requires an explicit milestone and finality".into(),
+            ));
+        }
+        return Ok(ChainStore::open_sealing(settings, height)?);
+    }
     if settings.path.is_file() && db(Reader::store_version(settings))? == 3 {
         check_pin(rules, pinned, genesis_bytes)?;
         let mut reader = db(Reader::for_recovery(settings))?;
@@ -177,7 +191,70 @@ pub fn restore(
 ) -> Result<Restored, StartError> {
     let restored = restore_state(store, rules, pinned, genesis_bytes)?;
     recovery_start::check_install(store.database(), rules, &restored.state)?;
+    if store.database().activation().is_some() {
+        let mut tx = db(store.database_mut().begin())?;
+        db(tx.record_finality(restored.state.finalized_height().unwrap_or(0)))?;
+        db(tx.commit())?;
+    }
     Ok(restored)
+}
+
+/// Before consuming a state-clear marker, verify the history we would have to
+/// rebuild from. Do not rely on the very saved records that need repair.
+pub fn check_before_clear(
+    database: &Database,
+    rules: &impl ChainRules,
+    pinned: &PinnedGenesis,
+    genesis: &[u8],
+) -> Result<(), StartError> {
+    let Some(height) = database.activation() else {
+        return Ok(());
+    };
+    check_pin(rules, pinned, genesis)?;
+    let (_, tip) = check_identity(
+        database,
+        rules,
+        pinned,
+        crate::sealing::version(Some(height)),
+    )?;
+    let Some(tip) = tip else { return Ok(()) };
+    let stored = db(database.milestone_entries())?;
+    let configured = entry_rows(rules.milestones());
+    check_first(&stored, &configured)?;
+    if let Some(height) = first_changed(&stored, &configured, tip) {
+        return Err(StartError::Milestones { height });
+    }
+    recovery_start::check_restart(database, rules, tip)?;
+    verified_digest(database, rules, pinned, genesis, tip)?;
+    Ok(())
+}
+
+fn verified_digest(
+    database: &Database,
+    rules: &impl ChainRules,
+    pinned: &PinnedGenesis,
+    genesis: &[u8],
+    tip: u32,
+) -> Result<[u8; 32], StartError> {
+    let mut expected = None;
+    crate::sealing::replay_history(database, rules, pinned, genesis, |state, _, _, _| {
+        if state.height() == tip {
+            expected = Some(
+                heartwood_state::digest::csd2(state)
+                    .map_err(|e| e.to_string())?
+                    .height_digest,
+            );
+        }
+        Ok(())
+    })
+    .map_err(|detail| StartError::Replay {
+        height: tip,
+        detail,
+    })?;
+    expected.ok_or_else(|| StartError::Replay {
+        height: tip,
+        detail: "missing verified tip".into(),
+    })
 }
 
 fn restore_state(
@@ -201,7 +278,12 @@ fn restore_state(
     if !report.is_ok() {
         return Err(StartError::Integrity(report.problems));
     }
-    let (meta, tip) = check_identity(store.database(), rules, pinned, SCHEMA_VERSION)?;
+    let (meta, tip) = check_identity(
+        store.database(),
+        rules,
+        pinned,
+        crate::sealing::version(store.database().activation()),
+    )?;
     let Some(tip) = tip else {
         return first_start(store, rules, pinned, genesis_bytes, &meta);
     };
@@ -213,6 +295,13 @@ fn restore_state(
     // chain, before any replay could adopt the configured entry.
     let stored = db(store.database().milestone_entries())?;
     check_first(&stored, &configured)?;
+    if store.database().activation().is_some() {
+        let first = db(store.database().block_at(1))?
+            .ok_or_else(|| StartError::Identity("missing stored genesis".into()))?;
+        if crate::branch::stored_bytes(&first).map_err(StartError::Identity)? != genesis_bytes {
+            return Err(StartError::Identity("stored genesis bytes differ".into()));
+        }
+    }
     if db(store.database().block_id_at(1))? != Some(pinned.genesis_hash) {
         return Err(StartError::Identity(
             "block 1 of the store is not the pinned genesis block".to_owned(),
@@ -230,10 +319,32 @@ fn restore_state(
     // which the recovery commands keep at or below the tip they leave, are compared first, as the
     // entries are.
     recovery_start::check_restart(store.database(), rules, tip)?;
+    let checked = if db(store.database().seal_cursor())?.is_some_and(|c| c > 0) {
+        Some(verified_digest(
+            store.database(),
+            rules,
+            pinned,
+            genesis_bytes,
+            tip,
+        )?)
+    } else {
+        None
+    };
     let forms = crate::milestones::store_forms(rules.milestones(), store.database())?;
     let loaded = load_state(store.database(), tip, &forms);
     match loaded {
         Ok(mut state) => {
+            if let Some(digest) = checked
+                && heartwood_state::digest::csd2(&state)
+                    .map(|d| d.height_digest)
+                    .ok()
+                    != Some(digest)
+            {
+                return Err(StartError::Replay {
+                    height: tip,
+                    detail: "saved state differs from verified history".into(),
+                });
+            }
             let stored = db(store.database().milestone_entries())?;
             if let Some(height) = first_changed(&stored, &configured, tip) {
                 return Err(StartError::Milestones { height });
@@ -434,6 +545,13 @@ fn replay(
     let genesis = state_from_genesis(rules, pinned, genesis_bytes)?;
     let mut state = genesis.state;
     let fail = |height: u32, detail: String| StartError::Replay { height, detail };
+    let cursor = db(store.database().seal_cursor())?.unwrap_or(0);
+    let floor = db(store.database().history_floor())?;
+    let mut mixed = if cursor > 1 {
+        Some(crate::sealing::Stage::new(rules, pinned, genesis_bytes).map_err(|e| fail(1, e))?)
+    } else {
+        None
+    };
     let mut writer = store.begin()?;
     writer.delete_state()?;
     if !rules.milestones().enforces_finality_rules_at(2) {
@@ -446,6 +564,26 @@ fn replay(
     writer.write_genesis_state(&state)?;
     let mut in_chunk = 0_u32;
     for height in 2..=tip {
+        if let Some(stage) = mixed.as_mut() {
+            let row = writer
+                .history_at(height)?
+                .ok_or_else(|| fail(height, "missing history".into()))?;
+            let bytes = crate::branch::stored_bytes(&row.stored).map_err(|e| fail(height, e))?;
+            let (applied, txs) = stage
+                .push(rules, &bytes, row.sealed, &|at| {
+                    crate::branch::chain_block(writer.producer_at(at))
+                })
+                .map_err(|e| fail(height, e))?;
+            writer.write_applied_state_unrecorded(stage.state(), &applied, &txs)?;
+            if height == tip || height.is_multiple_of(REPLAY_CHUNK) {
+                writer.record_tip(stage.state())?;
+                if height != tip {
+                    writer.commit()?;
+                    writer = store.begin()?;
+                }
+            }
+            continue;
+        }
         let row = writer
             .block_at(height)?
             .ok_or_else(|| fail(height, "the block is missing from the store".to_owned()))?;
@@ -504,6 +642,12 @@ fn replay(
             writer = store.begin()?;
             in_chunk = 0;
         }
+    }
+    if let Some(stage) = mixed {
+        stage
+            .verify_local(cursor, floor)
+            .map_err(|e| fail(tip, e))?;
+        state = stage.into_state();
     }
     if in_chunk > 0 {
         writer.record_tip(&state)?;

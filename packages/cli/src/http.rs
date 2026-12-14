@@ -346,7 +346,11 @@ impl NodeApi for LoopbackApi {
 
     fn block_at(&self, api: SocketAddr, height: u32) -> Result<Option<ApiBlock>, HttpError> {
         let route = "/block";
-        let fields = json!({ "block_identifier": { "index": height } });
+        let fields = if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some() {
+            json!({ "block_identifier": { "index": height }, "history_version": 1 })
+        } else {
+            json!({ "block_identifier": { "index": height } })
+        };
         let answer = self.ask(api, route, fields)?;
         // Only the answer that says there is no such block is a missing block: another 404 (a
         // route the node does not have) is an error.

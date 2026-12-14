@@ -62,6 +62,7 @@ struct Fake {
     already: &'static [&'static str],
     /// Whether the replacement fails.
     swap_fails: bool,
+    incompatible: bool,
     /// Whether the previous binary is in place again.
     swapped_back: Cell<bool>,
 }
@@ -145,6 +146,9 @@ impl Lifecycle for Fake {
 }
 
 impl UpdateOps for Fake {
+    fn binary_rollback_safe(&self) -> bool {
+        !self.incompatible
+    }
     fn forger_start_command(&self, instance: &Instance) -> String {
         let unit = self.unit_scope.map(|scope| UnitNode {
             unit: format!("{}.service", instance.name()),
@@ -816,4 +820,26 @@ fn a_role_whose_recorded_program_is_another_file_is_refused_before_any_change() 
     fs::write(&target, "").unwrap();
     let error = check_program(&relay, &target).unwrap_err().to_string();
     assert!(error.starts_with("heartwood-devnet-relay"), "{error}");
+}
+
+#[test]
+fn schema_change_never_restarts_the_incompatible_binary() {
+    let steps = plan(&relay_and_forger(), &chosen(&relay_and_forger(), &all()));
+    for failed_swap in [true, false] {
+        let fake = Fake {
+            incompatible: true,
+            swap_fails: failed_swap,
+            start_fails: Some("relay"),
+            ..Fake::default()
+        };
+        let error = run(&steps, &fake).0.unwrap_err();
+        assert!(error.contains("left stopped"), "{error}");
+        let actions = fake.acts();
+        assert!(!actions.contains(&"swap back".to_owned()));
+        assert!(!actions.contains(&"start heartwood-devnet-forger".to_owned()));
+        assert_eq!(
+            actions.iter().filter(|s| s.starts_with("start ")).count(),
+            usize::from(!failed_swap)
+        );
+    }
 }

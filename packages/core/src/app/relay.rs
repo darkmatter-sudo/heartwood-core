@@ -400,6 +400,9 @@ pub fn prepare_with(
     // No key log, as the profile requires of every start.
     refuse_key_log().map_err(config)?;
     check_stop(stop)?;
+    if let Some(height) = heartwood_crypto::managers::config::SEALING_HEIGHT {
+        heartwood_database::sealing::require_ready(&relay.paths.data, height).map_err(component)?;
+    }
     // The node key, opened once.
     let key = open_node_key(&relay.paths.config, &relay.network, &relay.token, unlock)?;
     check_stop(stop)?;
@@ -416,6 +419,17 @@ pub fn prepare_with(
     )
     .map_err(component)?;
     check_stop(stop)?;
+    if store.database().activation().is_some()
+        && crate::markers::honoured(&relay.replay_marker(), &relay.paths.data)
+    {
+        heartwood_blockchain::restore::check_before_clear(
+            store.database(),
+            &rules,
+            &pinned,
+            &genesis_bytes,
+        )
+        .map_err(component)?;
+    }
     clear_saved_states(relay, &mut store)?;
     check_stop(stop)?;
     let restored = restore(&mut store, &rules, &pinned, &genesis_bytes).map_err(component)?;

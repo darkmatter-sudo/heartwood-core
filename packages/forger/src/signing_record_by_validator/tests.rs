@@ -807,3 +807,49 @@ fn files_of_the_earlier_layout_are_noticed_and_never_read() {
     assert!(records.earlier_layout_present());
     assert_eq!(records.validators().count(), 0);
 }
+
+#[test]
+fn an_authenticated_header_is_a_bound_and_never_a_resend() {
+    use heartwood_crypto::blocks::{BlockWitness, HEADER_V1_LEN, encode_block_witness};
+    use heartwood_crypto::transactions::public_key_of;
+    use heartwood_primitives::mldsa::{MlDsaSeed, selftest};
+    use heartwood_primitives::signing::sign;
+    use heartwood_primitives::{AnySecretKey, SigningContext, SigningScope, SigningTag};
+    selftest::run().unwrap();
+    let scope = SigningScope {
+        chain: CHAIN,
+        context: SigningContext::Chain,
+    };
+    let secret = AnySecretKey::MlDsa65(MlDsaSeed::generate().unwrap());
+    let mut header = vec![0; HEADER_V1_LEN];
+    header[0] = 1;
+    header[1..5].copy_from_slice(&(41_u32 * 8).to_le_bytes());
+    header[5..9].copy_from_slice(&40_u32.to_le_bytes());
+    header[HEADER_V1_LEN - 72..HEADER_V1_LEN - 40].fill(2);
+    let mut rec = record(None);
+    rec.last.id = BlockId::of_header_bytes(&header);
+    let message = scope.message(SigningTag::Block, rec.last.id.as_bytes());
+    let signature = sign(&secret, &message).unwrap();
+    header.extend(encode_block_witness(&BlockWitness::Signature(signature)));
+    assert!(crate::first_start::witness_is_held(&scope, &header, 40, &[]).is_err());
+    crate::first_start::witness_is_held(&scope, &header, 40, &[public_key_of(&secret)]).unwrap();
+    rec.last.bytes = crate::first_start::header_bound(&header).unwrap();
+    let mut value = rec.to_value();
+    value["format"] = Value::from(BOUND_FORMAT);
+    assert_eq!(
+        SigningRecordByValidator::read_record(&value, false),
+        Err(RecordRefusal::Format)
+    );
+    let recovered = SigningRecordByValidator::read_record(&value, true).unwrap();
+    assert_eq!(recovered, rec);
+    value["height"] = Value::from(39);
+    assert_eq!(
+        SigningRecordByValidator::read_record(&value, true),
+        Err(RecordRefusal::BadBytes)
+    );
+
+    let allowed = |slot| ValidatorRecords::signed_slot_decision(Some(&recovered), slot, true);
+    assert_eq!(allowed(40), Decision::Refuse { recorded_slot: 41 });
+    assert_eq!(allowed(41), Decision::Refuse { recorded_slot: 41 });
+    assert_eq!(allowed(42), Decision::SignNew);
+}

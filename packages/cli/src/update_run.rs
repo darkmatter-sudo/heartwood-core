@@ -114,6 +114,11 @@ pub fn pids(instance: &Instance) -> Vec<u32> {
 /// The operations a restart around the replacement runs on: the role operations of
 /// [`Lifecycle`], the replacement and its undoing, and the check of a started process's file.
 pub trait UpdateOps: Lifecycle {
+    /// Whether a failed replacement or start can safely reuse the previous binary.
+    fn binary_rollback_safe(&self) -> bool {
+        true
+    }
+
     /// Replace the binary with the new release.
     fn swap(&self) -> Result<(), String>;
 
@@ -232,6 +237,9 @@ pub fn execute(
     }
     if let Err(why) = ops.swap() {
         let reason = format!("the binary was not replaced: {why}");
+        if !ops.binary_rollback_safe() {
+            return Err(fail(reason, &left));
+        }
         say(format!("{reason}; starting the stopped roles again on it"));
         let again = start_phase(tail, &not_ours, ops, sync_timeout, say, &mut left);
         let reason = match again {
@@ -242,7 +250,9 @@ pub fn execute(
     }
     let failure = match start_phase(tail, &not_ours, ops, sync_timeout, say, &mut left) {
         Ok(()) => return Ok(()),
-        Err(failure) if !failure.chain => return Err(fail(failure.reason, &left)),
+        Err(failure) if !failure.chain || !ops.binary_rollback_safe() => {
+            return Err(fail(failure.reason, &left));
+        }
         Err(failure) => failure.reason,
     };
     // A relay or core did not come up on the new file: stop what this run started, put the

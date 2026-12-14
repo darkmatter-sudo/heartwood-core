@@ -603,9 +603,16 @@ fn lock_terms(snapshot: &Snapshot<'_>, row: &EscrowIndexRow) -> Result<LockKind,
             },
         });
     }
-    let block = snapshot
-        .block_at(row.opened_height)?
-        .ok_or_else(|| corrupt("a lock opened in a block the store does not hold"))?;
+    let (block, sealed) = if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some() {
+        snapshot
+            .history_at(row.opened_height)?
+            .map(|block| (block.stored, block.sealed))
+    } else {
+        snapshot
+            .block_at(row.opened_height)?
+            .map(|block| (block, false))
+    }
+    .ok_or_else(|| corrupt("a lock opened in a block the store does not hold"))?;
     let stored = block
         .transactions
         .iter()
@@ -626,7 +633,13 @@ fn lock_terms(snapshot: &Snapshot<'_>, row: &EscrowIndexRow) -> Result<LockKind,
         max_witness_entries: u8::MAX,
         ..TxRules::default()
     };
-    let transaction = Transaction::<Operation>::decode(&stored.bytes, &rules).map_err(corrupt)?;
+    let transaction = if sealed {
+        heartwood_database::sealing::decode_row(&stored.bytes, &rules)
+            .map_err(corrupt)?
+            .0
+    } else {
+        Transaction::<Operation>::decode(&stored.bytes, &rules).map_err(corrupt)?
+    };
     let id = transaction.id();
     match &transaction.unsigned().operation {
         Operation::TimeLockTransfer(lock) => lock
@@ -692,6 +705,33 @@ impl ChainView for ApiViews {
                 .at_tip(move |snapshot| snapshot.block_by_id(&id))
                 .await?;
             Ok(found.map(Arc::new))
+        })
+    }
+
+    fn history_enabled(&self) -> bool {
+        heartwood_crypto::managers::config::SEALING_HEIGHT.is_some()
+    }
+
+    fn history(
+        &self,
+        height: u32,
+        id: Option<[u8; 32]>,
+    ) -> BoxFuture<'_, Read<Option<heartwood_api::views::History>>> {
+        Box::pin(async move {
+            if !self.history_enabled() {
+                let stored = match id {
+                    Some(id) => self.block_by_id(id).await?,
+                    None => self.block_at(height).await?,
+                };
+                return Ok(stored.map(|block| (block, false)));
+            }
+            let found = self
+                .at_tip(move |snapshot| match id {
+                    Some(id) => snapshot.history_by_id(&id),
+                    None => snapshot.history_at(height),
+                })
+                .await?;
+            Ok(found.map(|block| (Arc::new(block.stored), block.sealed)))
         })
     }
 

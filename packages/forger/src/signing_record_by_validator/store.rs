@@ -158,10 +158,29 @@ impl ValidatorRecords {
                 recorded_slot: *failed,
             };
         }
-        match self.records.get(validator).map(|record| &record.last) {
-            Some(last) if slot < last.slot => Decision::Refuse {
-                recorded_slot: last.slot,
-            },
+        Self::signed_slot_decision(
+            self.records.get(validator),
+            slot,
+            heartwood_crypto::managers::config::SEALING_HEIGHT.is_some(),
+        )
+    }
+
+    pub(super) fn signed_slot_decision(
+        record: Option<&SigningRecordByValidator>,
+        slot: i64,
+        history: bool,
+    ) -> Decision {
+        match record.map(|record| &record.last) {
+            Some(last)
+                if slot < last.slot
+                    || (slot == last.slot
+                        && history
+                        && last.bytes.starts_with(crate::first_start::BOUND)) =>
+            {
+                Decision::Refuse {
+                    recorded_slot: last.slot,
+                }
+            }
             Some(last) if slot == last.slot => Decision::Resend(last.clone()),
             _ => Decision::SignNew,
         }

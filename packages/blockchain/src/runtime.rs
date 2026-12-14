@@ -570,13 +570,26 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
     /// Run until asked to stop or until a fatal error. A stop that was asked for makes an owed
     /// persisted anchor write first, and ends on the fatal error of a floor that is then recorded
     /// nowhere ([`Runtime::anchor_at_stop`]).
-    pub(crate) fn run(&mut self) -> Result<(), NodeFatal> {
+    pub(crate) fn run(
+        &mut self,
+        maintenance: Option<crate::sealing::Maintenance>,
+    ) -> Result<(), NodeFatal> {
+        let mut idle = maintenance.map(crate::sealing::Idle::new);
         let clock = Arc::clone(&self.clock);
         let epoch = self.epoch_seconds;
         let shared = Arc::clone(&self.shared);
         let now = move || now_secs(clock.as_ref(), epoch);
         loop {
-            match shared.next(&now) {
+            let next = match &idle {
+                None => shared.next(&now),
+                Some(work) => shared.next_with_idle(&now, Some(work.due)),
+            };
+            match next {
+                Next::Idle => {
+                    if let Some(work) = &mut idle {
+                        work.run(self)?;
+                    }
+                }
                 Next::Stop => return self.anchor_at_stop(),
                 Next::Own(Own::Remove { count, reply }) => {
                     // A removal can leave a pair member as the tip: the demotion looks at the new

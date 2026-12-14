@@ -598,6 +598,33 @@ impl NodeServices for RelayServices {
         super::own_latest::own_latest(&self.published(), self.view.store.as_ref(), validator)
     }
 
+    fn seal_cursor(&self) -> Result<u32, LookupError> {
+        self.view.store.seal_cursor()
+    }
+
+    fn history_page(&self, from: u32, limit: u32) -> Result<Vec<u8>, LookupError> {
+        let unavailable = || LookupError("history unavailable".into());
+        let activation =
+            heartwood_crypto::managers::config::SEALING_HEIGHT.ok_or_else(unavailable)?;
+        let published = self.published();
+        let tip = published.committed.tip;
+        let finalized = published
+            .committed
+            .finality
+            .ok_or_else(unavailable)?
+            .finalized_height;
+        let mut page = self.view.store.history_page(
+            from,
+            limit,
+            (tip.height, *tip.id.as_bytes()),
+            finalized,
+        )?;
+        page.preset =
+            heartwood_p2p_wire::codecs::history::preset(&self.view.milestones, activation);
+        let identity = self.view.chain_identity().ok_or_else(unavailable)?;
+        page.encode(&identity).ok_or_else(unavailable)
+    }
+
     fn blocks_for_download(
         &self,
         from: u32,

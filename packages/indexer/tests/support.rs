@@ -79,7 +79,7 @@ pub fn actor() -> Actor {
     }
 }
 
-fn scope() -> SigningScope {
+pub fn scope() -> SigningScope {
     SigningScope {
         chain: ChainIdentity {
             chain_id: 27_668,
@@ -234,6 +234,7 @@ pub fn block_id(height: u32) -> [u8; 32] {
 
 /// The record of `spec`, derived the way the follower derives it.
 pub fn record(spec: &BlockSpec) -> BlockRecord {
+    let previous = spec.height.checked_sub(1).expect("a block height");
     let genesis = spec.height == 1;
     let mut transactions = Vec::new();
     let (mut credits, mut votes, mut terms, mut keys) =
@@ -244,7 +245,9 @@ pub fn record(spec: &BlockSpec) -> BlockRecord {
         let at = u32::try_from(at).unwrap();
         let unsigned = transaction.unsigned();
         let (type_group, type_id) = unsigned.operation.type_pair();
-        total_fee += unsigned.fee;
+        total_fee = total_fee
+            .checked_add(unsigned.fee)
+            .expect("bounded test fees");
         credits.extend(credits_of(at, transaction));
         keys.extend(keys_of(at, transaction));
         match carried_by(at, transaction) {
@@ -280,9 +283,11 @@ pub fn record(spec: &BlockSpec) -> BlockRecord {
         previous: if genesis {
             [0x33; 32]
         } else {
-            block_id(spec.height - 1)
+            block_id(previous)
         },
-        timestamp: spec.timestamp.unwrap_or(BLOCK_TIME * (spec.height - 1)),
+        timestamp: spec
+            .timestamp
+            .unwrap_or_else(|| BLOCK_TIME.checked_mul(previous).expect("bounded test time")),
         version: 1,
         producer: spec.producer,
         round: 1,

@@ -342,6 +342,7 @@ async fn events(
     .await;
     let subscription = match opened {
         Ok(Ok(subscription)) => subscription,
+        Ok(Err(crate::IndexError::PrimaryPending)) => return Err(ApiError::unavailable()),
         Ok(Err(error)) => {
             heartwood_kernel::error!("Indexer: the event stream could not start: {error}");
             return Err(ApiError::internal());

@@ -660,6 +660,9 @@ impl Node {
         let shadow_reader = shadow.reader();
         let finalized = state.tally().map_or(0, |tally| tally.finalized_height());
         let mut floor = Floor::seeded(enforced, finalized, &standing);
+        if store.database().activation().is_some() {
+            floor.raise_to(store.database().history_floor().map_err(StoreError::from)?);
+        }
         // A marker's owed height the stored chain holds: the start writes at least that height.
         if let Some(height) = owed {
             floor.raise_to(height);
@@ -672,6 +675,18 @@ impl Node {
         let committed = Arc::new(committed);
         let (published, committed_rx) = watch::channel(Arc::clone(&committed));
         let (fatal_tx, fatal) = watch::channel(None);
+        let maintenance = store
+            .database()
+            .activation()
+            .map(|_| {
+                crate::sealing::Maintenance::new(
+                    &config.rules,
+                    &config.pinned,
+                    &config.genesis_bytes,
+                )
+            })
+            .transpose()
+            .map_err(StartError::Identity)?;
         let mut runtime = Runtime {
             rules: config.rules,
             processor,
@@ -723,7 +738,7 @@ impl Node {
         let join = std::thread::Builder::new()
             .name("node".to_owned())
             .spawn(move || {
-                let ended = runtime.run();
+                let ended = runtime.run(maintenance);
                 ending.finish(&ended);
                 ended
             })

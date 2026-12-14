@@ -31,6 +31,7 @@ pub mod relay;
 pub mod rounds;
 pub mod seed_start;
 pub mod services;
+pub mod store_upgrade;
 #[cfg(test)]
 pub(crate) mod testing;
 pub mod transport;

@@ -449,7 +449,19 @@ pub fn run(context: &Context, spec: &RouteSpec, content_type: Option<&str>, body
         return Err(ApiError::new(ApiCode::PayloadTooLarge));
     }
     let fields = Fields::from_body(body)?;
-    fields.shape(spec.allowed, spec.required)?;
+    if context.reader.activation.is_some()
+        && matches!(
+            spec.path,
+            "/block" | "/block/transaction" | "/search/transactions"
+        )
+    {
+        let mut allowed = spec.allowed.to_vec();
+        allowed.push("history_version");
+        fields.shape(&allowed, spec.required)?;
+        fields.number("history_version", 1, 1)?;
+    } else {
+        fields.shape(spec.allowed, spec.required)?;
+    }
     if spec.network {
         check_network(context, &fields)?;
     }

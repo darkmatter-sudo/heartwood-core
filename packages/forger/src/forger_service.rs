@@ -1556,7 +1556,7 @@ impl<L: RelayLink + 'static> Inner<L> {
             .ok_or_else(|| other("the relay has no block below its tip"))?;
         // The head is enough (height, timestamp, id), and it reads with the finality fields on:
         // a block that carries them must read as well as one that does not.
-        let head = decode_block_head(&bytes, |_, _| true, true)
+        let head = decode_block_head(first_start::signed_header(&bytes), |_, _| true, true)
             .map_err(|error| Failure::Other(format!("a block cannot be read: {}", error.code())))?;
         if head.header.height != height {
             return Err(other("the relay answered another block than the one asked"));
@@ -1642,18 +1642,29 @@ impl<L: RelayLink + 'static> Inner<L> {
             .iter()
             .map(|k| k.signer.public_key())
             .collect();
-        let rebuilt = first_start::rebuilt_record(
-            &self.scope.chain,
-            &validator.address,
-            key.key_id(),
-            read.facts.own_latest,
-            block,
-            block_time,
-        )
-        .and_then(|record| {
-            first_start::witness_is_held(&self.scope, block, read.facts.own_latest, &held)?;
-            Ok(record)
-        });
+        let rebuilt = if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some() {
+            first_start::authenticated_bound(
+                &self.scope,
+                &validator.address,
+                read.facts.own_latest,
+                block,
+                block_time,
+                &held,
+            )
+        } else {
+            first_start::rebuilt_record(
+                &self.scope.chain,
+                &validator.address,
+                key.key_id(),
+                read.facts.own_latest,
+                block,
+                block_time,
+            )
+            .and_then(|record| {
+                first_start::witness_is_held(&self.scope, block, read.facts.own_latest, &held)?;
+                Ok(record)
+            })
+        };
         match rebuilt {
             Ok(record) => {
                 let name = validator.address.to_text(self.scope.chain.hrp);

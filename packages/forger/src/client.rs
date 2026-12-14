@@ -842,6 +842,25 @@ impl RelayLink for Client {
         ) else {
             return Ok(None);
         };
+        if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some() {
+            use heartwood_p2p_wire::codecs::history;
+            let headers = self
+                .headers
+                .as_ref()
+                .map_err(|error| self.refused(route, None, error))?;
+            let bad = || self.refused(route, None, "invalid history response");
+            let query = history::request(height, 1, headers).ok_or_else(bad)?;
+            let answer = self.emit(route, query, deadline, None).await?;
+            let page = history::Page::decode(&answer, &self.options.facts.chain, height, 1)
+                .ok_or_else(bad)?;
+            let block = page.blocks.into_iter().next().ok_or_else(bad)?;
+            // The relay cannot authorize an identical retry. Even an ostensibly
+            // full remote block supplies a bound only. Local full records still
+            // resend the exact bytes that this forger committed.
+            return crate::first_start::header_bound(&block)
+                .map(Some)
+                .ok_or_else(bad);
+        }
         let request = ClientRequest::GetBlocks {
             last_block_height: before,
             block_limit: limit,
