@@ -139,7 +139,7 @@ need-fork = @jobs='$(FUZZ_FORK)'; case "$$jobs" in ''|*[!0-9]*) jobs=0 ;; esac; 
 need-ledger = $(if $(LEDGER_DIR),,$(error set LEDGER_DIR, the cumulative ledger's directory, in local.mk))
 need-criteria = $(if $(BASELINE_CRITERIA),,$(error set BASELINE_CRITERIA, the baseline gate's criteria file, in local.mk))
 
-.PHONY: help check check-prereqs build clippy fmt fmt-check test release-check \
+.PHONY: help check check-prereqs check-gates build clippy fmt fmt-check test release-check \
         l1 corpus-import corpus-judge corpus-verify l2 l2-synthetic l2-restart crash-test pool-bench \
         layers licences lines lines-compiled lines-if-tokei l2-processor relay-binary relay-image live live-check api-compare doc \
         test-integration rollback-replay p2p-compare await-report scenario suites live-resources \
@@ -149,7 +149,11 @@ help: ## this list
 	@grep -hE '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | awk -F'\t' '{ printf "  make %-15s %s\n", $$1, $$2 }'
 	@echo "Variables: VECTORS=$(VECTORS) TOOLCHAIN_ENV=$(TOOLCHAIN_ENV) CORPUS=$(CORPUS)"
 
-check: check-prereqs build clippy fmt-check test test-integration release-check layers licences stubs test-targets fuzz-manifest partition-tool-test testpeer-tool-test release-tool-test doc lines-if-tokei check-vendor ## build, clippy, fmt check, tests, release check, layers, licences, stubs, rustdoc, ceilings, vendored copies, fuzz manifest
+# Finish the prerequisite check before starting any parallel work, including later gates.
+check: check-prereqs ## build, clippy, fmt check, tests, release check, layers, licences, stubs, rustdoc, ceilings, vendored copies, fuzz manifest
+	$(MAKE) check-gates
+
+check-gates: build clippy fmt-check test test-integration release-check layers licences stubs test-targets fuzz-manifest partition-tool-test testpeer-tool-test release-tool-test doc lines-if-tokei check-vendor
 
 check-prereqs: ## the programs make check needs besides Rust (check-vendor, its last step, needs curl and jq)
 	@for tool in curl jq; do command -v $$tool >/dev/null 2>&1 || { echo "check: $$tool not found; install it and rerun (make check-vendor needs it)" >&2; exit 1; }; done
@@ -675,7 +679,7 @@ migration-drill: ## the migration drill in process: the state half and the node 
 
 .PHONY: test-memlock test-keystore test-forger test-cli forge-replay
 
-check: test-memlock test-keystore
+check-gates: test-memlock test-keystore
 
 test-memlock: ## heartwood-memlock alone: clippy (warnings are errors) and cargo test
 	$(TOOLCHAIN) && cargo clippy -p heartwood-memlock --all-targets --locked -- -D warnings
@@ -688,7 +692,7 @@ test-keystore: ## heartwood-keystore alone: clippy (warnings are errors) and car
 # The offline half of `heartwood update` (packages/update): its tests build fake releases in temporary
 # directories, signed with a key made in the test, and touch no network.
 .PHONY: test-update
-check: test-update
+check-gates: test-update
 test-update: ## heartwood-update alone: clippy (warnings are errors) and cargo test
 	$(TOOLCHAIN) && cargo clippy -p heartwood-update --all-targets --locked -- -D warnings
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-update
