@@ -1022,6 +1022,14 @@ fn the_indexer_is_checked_independently_of_the_relay_lock_it_holds() {
         missing
             .findings
             .iter()
+            .any(|f| f.id.as_str() == "version.installed"
+                && f.subject == Subject::Indexer
+                && f.status == Status::Skipped)
+    );
+    assert!(
+        missing
+            .findings
+            .iter()
             .any(|f| f.id.as_str() == "process.roles"
                 && f.subject == Subject::Indexer
                 && f.status == Status::Unknown)
@@ -1049,6 +1057,13 @@ fn the_indexer_is_checked_independently_of_the_relay_lock_it_holds() {
             .map(|f| (f.subject, f.status))
             .collect::<Vec<_>>();
         assert_eq!(found, [(Subject::Indexer, Status::Pass)]);
+        let versions: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.id.as_str() == "version.installed" && f.status != Status::Skipped)
+            .map(|f| (f.subject, f.status))
+            .collect();
+        assert_eq!(versions, [(Subject::Indexer, Status::Pass)]);
         if options.roles == RoleSelection::Indexer {
             assert!(report.findings.iter().all(|f| f.status == Status::Skipped
                 || matches!(f.subject, Subject::Host | Subject::Indexer)));
