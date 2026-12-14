@@ -21,16 +21,6 @@ use crate::error::At;
 use crate::record::{InstalledRecord, sync_dir};
 use crate::{ReleaseTag, UpdateError, hex, sha256_file};
 
-/// The directories of the system's package manager: a binary there is updated by it.
-const SYSTEM_DIRS: [&str; 6] = [
-    "/usr/bin",
-    "/usr/sbin",
-    "/bin",
-    "/sbin",
-    "/usr/lib",
-    "/usr/libexec",
-];
-
 /// How the old binary is kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeepOld {
@@ -44,6 +34,18 @@ pub enum KeepOld {
 /// that was deleted or replaced since it started (` (deleted)`), a path that is not a regular file,
 /// and a binary in a directory of the system's package manager.
 pub fn resolve_target(exe: &Path) -> Result<PathBuf, UpdateError> {
+    let dirs = [
+        "/usr/bin",
+        "/usr/sbin",
+        "/bin",
+        "/sbin",
+        "/usr/lib",
+        "/usr/libexec",
+    ];
+    resolve_in(exe, &dirs.map(Path::new))
+}
+
+fn resolve_in(exe: &Path, system_dirs: &[&Path]) -> Result<PathBuf, UpdateError> {
     if exe.to_string_lossy().ends_with(" (deleted)") {
         return Err(UpdateError::unsafe_path(
             exe,
@@ -54,8 +56,7 @@ pub fn resolve_target(exe: &Path) -> Result<PathBuf, UpdateError> {
     if !fs::metadata(&path).at(&path)?.is_file() {
         return Err(UpdateError::unsafe_path(&path, "not a regular file"));
     }
-    let dir = parent(&path)?;
-    if SYSTEM_DIRS.iter().any(|name| dir == Path::new(name)) {
+    if system_dirs.contains(&parent(&path)?) {
         return Err(UpdateError::unsafe_path(
             &path,
             "installed by the system's package manager: update it with that, not heartwood update",
@@ -76,9 +77,8 @@ fn sibling(target: &Path, what: &str) -> PathBuf {
 }
 
 fn parent(target: &Path) -> Result<&Path, UpdateError> {
-    target
-        .parent()
-        .ok_or_else(|| UpdateError::unsafe_path(target, "has no directory"))
+    let missing = || UpdateError::unsafe_path(target, "has no directory");
+    target.parent().ok_or_else(missing)
 }
 
 /// The refusal of a binary whose directory this user cannot write in, given the error of a write
@@ -338,4 +338,32 @@ pub fn rollback_keeping(target: &Path, update_dir: &Path, now: u64) -> Result<Ke
     replace_with_record(update_dir, &kept.after, &prev, target)?;
     sync_parent(target)?;
     Ok(kept)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_binary_in_a_package_directory_is_refused_after_resolving_links() {
+        let root = std::env::temp_dir().join(format!("managed-bin-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let bin = root.join("bin");
+        fs::create_dir(&bin).unwrap();
+        let target = bin.join("heartwood");
+        fs::write(&target, b"fixture").unwrap();
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_eq!(
+            resolve_target(&link).unwrap(),
+            target.canonicalize().unwrap()
+        );
+        let managed = bin.canonicalize().unwrap();
+        for file in [&target, &link] {
+            assert!(
+                matches!(resolve_in(file, &[&managed]), Err(UpdateError::Unsafe { reason, .. }) if reason.contains("package manager"))
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 }
