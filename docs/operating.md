@@ -288,7 +288,8 @@ save typing, put `{"token": "...", "network": "..."}` in a `config.json` one lev
 defaults when you omit `--token`. If nothing names the network and exactly one network directory under
 the token's configuration directory holds a complete `crypto` directory, that network is used by the
 commands that manage an instance (`start`, `stop`, `restart`, `status`, `log`, `env`, `config`,
-`service`). The `run` commands do not look for it: give them `--network`, or name it in `config.json`.
+`service`, `checkpoint`, `snapshot rollback`). For `run` commands, give `--network` or name it in
+`config.json`.
 The colon spellings of the earlier node (`relay:start`, `config:forger`) work for every command. This guide
 always names the network.
 

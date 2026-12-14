@@ -83,7 +83,7 @@ pub enum RoleArg {
     Forger,
     /// The core role (a relay and its forger in one process).
     Core,
-    /// The indexer.
+    /// The indexer, including its running version with --check version.installed.
     Indexer,
     /// Every role present on this host.
     #[default]
