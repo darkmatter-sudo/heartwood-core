@@ -79,35 +79,37 @@ pub fn load(
 ) -> Result<Env, EnvError> {
     // An earlier key file in the directory is refused with the name of its replacement, before the
     // start goes on to report the new file missing.
-    names::check_config_dir(config_dir).map_err(|old| EnvError {
-        path: config_dir.to_path_buf(),
+    let refused = |path: &Path, old: names::OldName| EnvError {
+        path: path.to_path_buf(),
         detail: old.to_string(),
-    })?;
-    let mut vars: IndexMap<String, String> = process.into_iter().collect();
-    let refused = |path: &Path, keys: &mut dyn Iterator<Item = &str>, file: bool| {
-        let checked = if file {
-            names::check_file_names(keys)
-        } else {
-            names::check_names(keys)
-        };
-        checked.map_err(|old| EnvError {
-            path: path.to_path_buf(),
-            detail: old.to_string(),
-        })
     };
-    refused(
-        Path::new("(environment)"),
-        &mut vars.keys().map(String::as_str),
-        false,
-    )?;
+    names::check_config_dir(config_dir).map_err(|old| refused(config_dir, old))?;
+    let mut vars: IndexMap<String, String> = process.into_iter().collect();
+    names::check_names(vars.keys().map(String::as_str))
+        .map_err(|old| refused(Path::new("(environment)"), old))?;
     let path = config_dir.join(".env");
     let fail = |detail: String| EnvError {
         path: path.clone(),
         detail,
     };
-    let text = std::fs::read(&path).map_err(|error| fail(format!("cannot be read: {error}")))?;
+    let text = std::fs::read(&path).map_err(|error| {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return fail(format!("cannot be read: {error}"));
+        }
+        let fresh = match config_dir.read_dir() {
+            Ok(mut entries) => entries.next().is_none(),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        };
+        let hint = if fresh {
+            "Run heartwood config publish --network <network> to create the configuration."
+        } else {
+            "Check the selected network and restore .env from backup. Publishing with --force also replaces peers.json, app.json and config.json."
+        };
+        fail(format!("cannot be read: {error}. {hint}"))
+    })?;
     let pairs = dot_env::parse(&String::from_utf8_lossy(&text));
-    refused(&path, &mut pairs.iter().map(|(key, _)| key.as_str()), true)?;
+    names::check_file_names(pairs.iter().map(|(key, _)| key.as_str()))
+        .map_err(|old| refused(&path, old))?;
     for (key, value) in pairs {
         let parts: Vec<&str> = key.split('.').collect();
         if parts.iter().any(|part| PROTOTYPE.contains(part)) || vars.contains_key(&key) {
@@ -144,6 +146,47 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn a_missing_env_distinguishes_a_new_configuration_from_a_partial_one() {
+        let root = scratch("missing");
+        let dir = root.join("config");
+        let error = || load(&dir, &root, "heartwood", []).unwrap_err();
+        for exists in [false, true] {
+            if exists {
+                fs::create_dir(&dir).unwrap();
+            }
+            let missing = error();
+            assert_eq!(missing.path, dir.join(".env"));
+            assert!(
+                missing
+                    .detail
+                    .contains("heartwood config publish --network")
+            );
+            assert!(!missing.detail.contains("--force"));
+        }
+        fs::write(dir.join("peers.json"), "custom").unwrap();
+        let partial = error().detail;
+        for word in [
+            "network",
+            "restore .env from backup",
+            "--force",
+            "peers.json",
+            "app.json",
+            "config.json",
+        ] {
+            assert!(partial.contains(word), "{partial}");
+        }
+        assert_eq!(
+            fs::read_to_string(dir.join("peers.json")).unwrap(),
+            "custom"
+        );
+        fs::create_dir(dir.join(".env")).unwrap();
+        let unreadable = error().detail;
+        assert!(unreadable.starts_with("cannot be read"));
+        assert!(!unreadable.contains("backup"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
