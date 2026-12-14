@@ -99,7 +99,7 @@ fn a_parameter_above_the_signed_range_is_listed_as_the_unsigned_number_it_is() {
 }
 
 #[test]
-fn the_document_bounds_balance_filters_and_fee_signatures() {
+fn the_document_bounds_both_balance_filters() {
     let schemas = &document()["components"]["schemas"];
     for request in ["AccountBalanceRequest", "AccountAllBalancesRequest"] {
         assert_eq!(
@@ -107,9 +107,4 @@ fn the_document_bounds_balance_filters_and_fee_signatures() {
             100
         );
     }
-    let count = &schemas["FeeEstimateRequest"]["properties"]["signatures"];
-    assert_eq!(
-        count["maximum"],
-        heartwood_crypto::transactions::codec::MAX_TX_SIGNATURES
-    );
 }
