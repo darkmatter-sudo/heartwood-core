@@ -1084,7 +1084,7 @@
         "tags": [
           "Assets"
         ],
-        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "The relay returns assets in asset ID order. All supplied filters must match. Page separately by holder and pending to discover current authority and proposals.",
         "requestBody": {
           "required": true,
           "content": {
@@ -5028,7 +5028,15 @@
           },
           "creator": {
             "type": "string",
-            "description": "Creator address. Requires the asset layer in the committed state."
+            "description": "Original creator address. Requires the asset layer in the committed state."
+          },
+          "holder": {
+            "type": "string",
+            "description": "Current asset authority address, independent of balance. Requires the asset layer in the committed state."
+          },
+          "pending": {
+            "type": "string",
+            "description": "Proposed asset authority address awaiting acceptance. Requires the asset layer in the committed state."
           },
           "symbol": {
             "type": "string",

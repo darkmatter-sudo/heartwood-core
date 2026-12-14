@@ -393,7 +393,7 @@ fn a_network_without_the_release_answers_as_before() {
         assert_eq!(error.code.entry().code, 5001, "{path}");
     }
     // The filters are unknown fields.
-    for filter in ["creator", "symbol"] {
+    for filter in ["creator", "symbol", "holder", "pending"] {
         let mut body = json!({});
         body[filter] = json!("x");
         let error = call(&context, "/asset/list", body).expect_err("refused");
@@ -494,6 +494,25 @@ fn the_asset_list_orders_filters_and_shows_the_members_of_the_layer() {
     )
     .expect("answers");
     assert_eq!(none["total_count"], 0);
+    let holder = address(1).to_text(hrp);
+    let pending = address(2).to_text(hrp);
+    for (filters, expected) in [
+        (json!({"holder":holder}), 1),
+        (json!({"pending":pending}), 1),
+        (json!({"holder":holder,"pending":pending,"symbol":"GLD"}), 1),
+        (json!({"holder":pending}), 0),
+        (json!({"pending":holder}), 0),
+        (json!({"holder":holder,"pending":holder}), 0),
+        (json!({"pending":pending,"creator":creator}), 0),
+        (json!({"holder":holder,"symbol":"ROOT"}), 0),
+        (json!({"holder":holder,"symbol":"SLV"}), 0),
+    ] {
+        let page = call(&context, "/asset/list", filters.clone()).expect("answers");
+        assert_eq!(page["total_count"], expected, "{filters}");
+        if expected == 1 {
+            assert_eq!(&page["assets"][0], gold);
+        }
+    }
     // A paged window.
     let page = call(&context, "/asset/list", json!({ "offset": 1, "limit": 1 })).expect("answers");
     assert_eq!(page["assets"].as_array().unwrap().len(), 1);
@@ -501,9 +520,10 @@ fn the_asset_list_orders_filters_and_shows_the_members_of_the_layer() {
     // Malformed filters.
     let bad = call(&context, "/asset/list", json!({ "symbol": "gld" })).expect_err("refused");
     assert_eq!(refusal(&bad), (1000, Some("invalid_asset_symbol".into())));
-    let bad =
-        call(&context, "/asset/list", json!({ "creator": "tice1nope" })).expect_err("refused");
-    assert_eq!(refusal(&bad).0, 1000);
+    for field in ["creator", "holder", "pending"] {
+        let bad = call(&context, "/asset/list", json!({field: "tice1nope"})).expect_err("refused");
+        assert_eq!(refusal(&bad).0, 1000);
+    }
 }
 
 #[test]
@@ -798,7 +818,7 @@ fn the_openapi_document_is_pinned() {
     let digest = heartwood_primitives::hash::sha256(text.as_bytes());
     assert_eq!(
         heartwood_primitives::hex::encode(&digest),
-        "eec4cace26ad85b54bc9b41697d04ac62a214986003c9c9dd968b6855f0bc467"
+        "46bfd3fdf660cce00b656bfcf5a4c4af6c36dc40383ecf0f121659ad0427d3bc"
     );
 }
 
@@ -1098,7 +1118,7 @@ impl StateView for Registry {
             return Box::pin(async { Ok(None) });
         }
         let mut all: Vec<AssetId> = Vec::new();
-        if query.creator.is_none() && query.symbol.is_none() {
+        if query.includes_root() {
             all.push(AssetId::ROOT);
         }
         for n in 1..=self.count {
@@ -1106,7 +1126,7 @@ impl StateView for Registry {
                 .creator
                 .is_none_or(|wanted| wanted == Registry::creator(n));
             let symbol_ok = query.symbol.as_deref().is_none_or(|wanted| wanted == "GLD");
-            if creator_ok && symbol_ok {
+            if creator_ok && symbol_ok && !query.filters_authority() {
                 all.push(Registry::id(n));
             }
         }
@@ -1143,6 +1163,8 @@ fn the_asset_list_of_a_view_with_a_paged_read_costs_the_page_and_answers_the_sam
         json!({ "creator": creator, "limit": 4 }),
         json!({ "symbol": "GLD", "offset": 10, "limit": 2 }),
         json!({ "symbol": "SLV" }),
+        json!({"holder":creator}),
+        json!({"pending":creator}),
     ];
     for query in queries {
         let (scanned, plain) = build(false);

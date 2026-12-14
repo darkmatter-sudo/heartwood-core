@@ -1217,14 +1217,28 @@ with refusal `bad_name`. Errors: `name_not_found`.
 
 Served by the relay only (`/asset/exits` by the relay alone; the indexer answers `/asset/list` and `/asset` with
 `not_supported` and `details.served_by` set to `relay`, and serves the history routes of `indexer.md`). `/asset/list` takes `network_identifier`,
-`offset`, `limit` and, where the asset layer is in force, the optional filters `creator` (an address) and
-`symbol` (text), and answers the stamp, `assets` (a list of `Asset`, ordered by asset id) and the paging fields.
-`/asset` takes `network_identifier` and `asset_id` and answers the stamp and `asset`. A `creator` that is not an
-address of the network is `invalid_request` with the address code of `primitives.md`, and a `symbol` that is not
-a symbol (1 to 12 characters from `A-Z` and `0-9`) is `invalid_request` with refusal `invalid_asset_symbol`; the
-filters are fields of the request only where the asset layer is in force, and on every other network a request
-that carries one is refused `unknown_field`, as before. A filter keeps the assets whose creator, or whose
-symbol, equals the value; ROOT has no creator and is kept by `symbol` `ROOT` only. Errors: `asset_not_found`.
+`offset`, `limit` and, where the asset layer is in force, optional filters. It answers the stamp, `assets`
+(a list of `Asset` ordered by asset id) and the paging fields. All supplied filters must match before paging.
+
+| Filter | Matches |
+|---|---|
+| `creator` | Original issuer at `created.creator`. This is issuance history. |
+| `symbol` | Exact asset symbol, including `ROOT`. |
+| `holder` | Address holding the asset authority at `authorities.asset.holder`. |
+| `pending` | Address proposed for that authority at `authorities.asset.pending` until acceptance or cancellation. |
+
+To find assets an account manages, page with `holder` set to its address. Page separately with `pending`
+set to the address to find proposals. Neither lookup requires a balance or prior issuance. During a proposal
+the current holder still matches. After acceptance the new address matches `holder` and the proposal clears.
+ROOT and renounced authorities never match either authority filter. ROOT has no creator.
+The relay scans current records in asset id order for authority matches and counts them at the same
+tip as the page. Compare block identifiers across pages and restart the lookup if the tip changes.
+
+`/asset` takes `network_identifier` and `asset_id` and answers the stamp and `asset`. An address filter
+with an invalid network address is `invalid_request` with the address code of `primitives.md`. A symbol
+outside 1 to 12 characters from `A-Z` and `0-9` is `invalid_request` with refusal `invalid_asset_symbol`.
+A network without the asset layer rejects filters with `unknown_field`. Older relays can also reject
+`holder` and `pending` this way. Report discovery as unavailable in that case. Errors include `asset_not_found`.
 
 | `Asset` field | Value |
 |---|---|
@@ -1318,8 +1332,8 @@ The one route that is a `GET`. It returns the OpenAPI 3.0 document of this versi
 `application/json`: the routes of sections 4 and the indexer's, the models of section 2 and the
 errors of section 3. The document is static: it is the same for every network and every height
 and it has no request body. Only a document is served; there is no interactive page. It includes conditional routes. Check the features for the next block
-before using asset, lock and swap routes. The relay accepts the asset list's `creator` and
-`symbol` filters once the asset layer is in the committed state.
+before using asset, lock and swap routes. The relay accepts the asset list's `creator`, `symbol`,
+`holder` and `pending` filters once the asset layer is in the committed state.
 
 ### 4.21 Routes of Mesh that the relay does not serve
 
