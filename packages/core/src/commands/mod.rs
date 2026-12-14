@@ -665,12 +665,14 @@ pub fn run(command: Command) -> ExitCode {
         Command::Supervise(command) => supervise::run(command),
         Command::Update(command) => update::run(*command),
         Command::Internal(command) => update::run_internal(command),
-        Command::Version { verbose: false } => {
-            println!("{}", crate::VERSION);
-            ExitCode::SUCCESS
-        }
-        Command::Version { verbose: true } => {
-            println!("{}", verbose_version());
+        Command::Version { verbose } => {
+            use std::io::Write;
+            let version = if verbose {
+                verbose_version()
+            } else {
+                crate::VERSION.to_owned()
+            };
+            let _ = writeln!(std::io::stdout().lock(), "{version}");
             ExitCode::SUCCESS
         }
     }
