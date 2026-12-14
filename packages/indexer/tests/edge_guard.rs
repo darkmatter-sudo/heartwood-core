@@ -198,13 +198,21 @@ async fn bodies_buffered_at_once_stay_within_the_budget() {
     )
     .expect("a server");
     let address = handle.local_addr();
-    // One client has two bodies half read (3.5 MiB of the 4 MiB each) ...
+    // One client has two partially read bodies (3.5 MiB of the 4 MiB each).
     let sent = 3_670_016;
     let mut first = stalled_body(address, "127.0.0.2", sent).await;
     let mut second = stalled_body(address, "127.0.0.2", sent).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    // ... and a third that would take it past its share of the budget is answered `unavailable`.
-    let mut third = stalled_body(address, "127.0.0.2", sent).await;
+    // Fill the 8 MiB share exactly. Send only the first excess byte so the refusal
+    // cannot close the connection while the test is still writing the rest of a large body.
+    let remaining = 8 * 1024 * 1024 - 2 * sent;
+    let mut third = stalled_body(address, "127.0.0.2", remaining).await;
+    let waiting = tokio::time::timeout(Duration::from_millis(300), answer(&mut third)).await;
+    assert!(waiting.is_err(), "a body at the share was refused");
+    third
+        .write_all(b" ")
+        .await
+        .expect("one byte over the share");
     let refused = tokio::time::timeout(Duration::from_secs(5), answer(&mut third))
         .await
         .expect("the body past the client's share of the budget to be refused");
