@@ -149,7 +149,15 @@ help: ## this list
 	@grep -hE '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | awk -F'\t' '{ printf "  make %-15s %s\n", $$1, $$2 }'
 	@echo "Variables: VECTORS=$(VECTORS) TOOLCHAIN_ENV=$(TOOLCHAIN_ENV) CORPUS=$(CORPUS)"
 
-check: check-prereqs build clippy fmt-check test test-integration release-check layers licences stubs test-targets fuzz-manifest partition-tool-test testpeer-tool-test release-tool-test doc lines-if-tokei check-vendor ## build, clippy, fmt check, tests, release check, layers, licences, stubs, rustdoc, ceilings, vendored copies, fuzz manifest
+# Keep the gates visible as direct prerequisites for CI. Only a check run needs the tools
+# before any gate starts. Standalone targets such as build remain independent.
+CHECK_GATES := build clippy fmt-check test test-integration release-check layers \
+               licences stubs test-targets fuzz-manifest partition-tool-test testpeer-tool-test release-tool-test \
+               doc lines-if-tokei check-vendor test-memlock test-keystore test-update
+check: check-prereqs $(CHECK_GATES) ## build, clippy, fmt check, tests, release check, layers, licences, stubs, rustdoc, ceilings, vendored copies, fuzz manifest
+ifneq ($(filter check,$(MAKECMDGOALS)),)
+$(CHECK_GATES) ops-doc-check ops-doc-check-paths test-cli test-operator: | check-prereqs
+endif
 
 check-prereqs: ## the programs make check needs besides Rust (check-vendor, its last step, needs curl and jq)
 	@for tool in curl jq; do command -v $$tool >/dev/null 2>&1 || { echo "check: $$tool not found; install it and rerun (make check-vendor needs it)" >&2; exit 1; }; done
@@ -675,8 +683,6 @@ migration-drill: ## the migration drill in process: the state half and the node 
 
 .PHONY: test-memlock test-keystore test-forger test-cli forge-replay
 
-check: test-memlock test-keystore
-
 test-memlock: ## heartwood-memlock alone: clippy (warnings are errors) and cargo test
 	$(TOOLCHAIN) && cargo clippy -p heartwood-memlock --all-targets --locked -- -D warnings
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-memlock
@@ -688,7 +694,6 @@ test-keystore: ## heartwood-keystore alone: clippy (warnings are errors) and car
 # The offline half of `heartwood update` (packages/update): its tests build fake releases in temporary
 # directories, signed with a key made in the test, and touch no network.
 .PHONY: test-update
-check: test-update
 test-update: ## heartwood-update alone: clippy (warnings are errors) and cargo test
 	$(TOOLCHAIN) && cargo clippy -p heartwood-update --all-targets --locked -- -D warnings
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-update
@@ -1164,6 +1169,7 @@ check-vendor: ## the vendored copies of the verifier's crates against the publis
 	tools/check-vendor.sh
 
 check-vendor-test: ## tests of check-vendor: each planted defect must make it fail for the intended reason
+	bash tools/check-prereqs-test.sh
 	tools/check-vendor-test.sh
 
 # ---- the ID checks: the specification, its reference, the vectors and the later commands ----

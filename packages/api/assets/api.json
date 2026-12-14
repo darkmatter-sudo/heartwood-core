@@ -2990,7 +2990,7 @@
           "signatures": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 5
+            "maximum": 7
           },
           "units": {
             "type": "integer",
@@ -4695,6 +4695,7 @@
           },
           "currencies": {
             "type": "array",
+            "maxItems": 100,
             "items": {
               "$ref": "#/components/schemas/Currency"
             }
@@ -4720,6 +4721,7 @@
           },
           "currencies": {
             "type": "array",
+            "maxItems": 100,
             "items": {
               "$ref": "#/components/schemas/Currency"
             }

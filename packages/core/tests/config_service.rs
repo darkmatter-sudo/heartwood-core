@@ -983,3 +983,18 @@ fn guide_role_aliases_and_log_errors_only_suggest_working_forms() {
         }
     }
 }
+
+#[test]
+fn version_exits_quietly_when_the_pipe_reader_has_already_closed() {
+    for args in [&["version"][..], &["version", "--verbose"]] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = Command::new(env!("CARGO_BIN_EXE_heartwood"))
+            .args(args)
+            .stdout(writer)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}

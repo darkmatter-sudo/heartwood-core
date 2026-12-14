@@ -1,11 +1,11 @@
 //! The relay's API, read on a loopback address only.
 //!
 //! The node API (`docs/spec/api.md`) answers `POST` of one JSON object on every route under
-//! `/api`. The doctor reads five routes of it: `/network/list` (the network's name, which every
+//! `/api`. The doctor reads six routes: `/network/list` (the network's name, which every
 //! other request names), `/network/status` (the tip, the sync status, the chain's identity and,
 //! when the operator discloses them, the peers), `/network/options` (the node's version),
-//! `/network/configuration` (the chain's identity and the block time in force) and `/block` (one
-//! block by height).
+//! `/network/configuration` (the chain's identity and the block time in force), `/block` (one
+//! block by height) and `/name` (a validator address for an explicit selector).
 //!
 //! The address rule: the configured API host when it is a loopback address (a devnet node's API
 //! listens on its own `127.0.0.x`), `127.0.0.1` or `::1` when the API binds a wildcard address,
@@ -21,6 +21,7 @@ use std::time::Duration;
 use heartwood_kernel::Clock;
 use serde_json::{Value, json};
 
+use crate::doctor::report::{Id, IdKind};
 use crate::doctor::seams::{DoctorApi, RelayFacts};
 use crate::doctor::sources::ParseError;
 use crate::doctor::view::{Budget, Reason, Source, Unknown};
@@ -262,23 +263,42 @@ fn common(network: &ApiNetwork) -> Value {
     })
 }
 
+/// Only a validator's registered name has a permanent holder.
+pub(crate) fn validator_address(
+    context: &ApiContext<'_>,
+    network: &ApiNetwork,
+    name: &str,
+) -> Option<String> {
+    let mut request = common(network);
+    request.as_object_mut()?.insert("name".into(), json!(name));
+    let answer = document(context, "/name", &request).ok()?;
+    let record = answer.get("name")?;
+    let holder = text(record, "holder")?;
+    let registered = record.get("name")? == name && record.get("validator")?.as_bool()?;
+    (registered && Id::new(IdKind::Address, &holder).is_some()).then_some(holder)
+}
+
+/// A missing field is allowed. A present field must parse, including an explicit null.
+fn optional<T>(
+    v: &Value,
+    key: &str,
+    parse: impl FnOnce(&Value, &str) -> Option<T>,
+) -> Option<Option<T>> {
+    match v.get(key) {
+        None => Some(None),
+        Some(_) => parse(v, key).map(Some),
+    }
+}
+
 /// One `Peer` of the status answer.
 fn peer(entry: &Value) -> Option<ApiPeer> {
     let metadata = entry.get("metadata")?;
     metadata.as_object()?;
-    let height = match metadata.get("height") {
-        None => None,
-        Some(_) => Some(number(metadata, "height")?),
-    };
-    let version = match metadata.get("version") {
-        None => None,
-        Some(_) => Some(text(metadata, "version")?),
-    };
     Some(ApiPeer {
         node_id: text(entry, "peer_id")?,
         ip: None,
-        height,
-        version,
+        height: optional(metadata, "height", number)?,
+        version: optional(metadata, "version", text)?,
     })
 }
 
@@ -295,29 +315,17 @@ pub fn read_network_status(
             "idle" => false,
             _ => return None,
         };
-        let target_index = match sync.get("target_index") {
-            None => None,
-            Some(_) => Some(number(sync, "target_index")?),
-        };
-        let peers = match answer.get("peers") {
-            None => None,
-            Some(list) => Some(
-                list.as_array()?
-                    .iter()
-                    .map(peer)
-                    .collect::<Option<Vec<_>>>()?,
-            ),
-        };
+        let parse_peers = |v: &Value, key: &str| v.get(key)?.as_array()?.iter().map(peer).collect();
         Some(ApiNetworkStatus {
             current_index: number(sync, "current_index")?,
-            target_index,
+            target_index: optional(sync, "target_index", number)?,
             syncing,
             synced: sync.get("synced")?.as_bool()?,
             tip_id: text(answer.get("current_block_identifier")?, "hash")?,
             tip_time_ms: answer.get("current_block_timestamp")?.as_i64()?,
             genesis_id: text(answer.get("genesis_block_identifier")?, "hash")?,
             chain_id: answer.pointer("/metadata/chain_id")?.as_u64()?,
-            peers,
+            peers: optional(answer, "peers", parse_peers)?,
         })
     })
 }

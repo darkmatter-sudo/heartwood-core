@@ -88,7 +88,7 @@ fn all_methods_paths_and_request_fields_match_the_dispatchers() {
 
 #[test]
 fn nested_request_objects_and_filter_bounds_match_the_readers() {
-    use heartwood_crypto::transactions::codec::MAX_WITNESS_ENTRIES;
+    use heartwood_crypto::transactions::codec::MAX_TX_SIGNATURES;
     let document: Value =
         serde_json::from_str(include_str!("../../api/assets/api.json")).expect("OpenAPI");
     let schemas = &document["components"]["schemas"];
@@ -115,7 +115,7 @@ fn nested_request_objects_and_filter_bounds_match_the_readers() {
         );
     }
     let estimate = &schemas["FeeEstimateRequest"]["properties"];
-    assert_eq!(estimate["signatures"]["maximum"], MAX_WITNESS_ENTRIES);
+    assert_eq!(estimate["signatures"]["maximum"], MAX_TX_SIGNATURES);
     assert_eq!(estimate["size"]["maximum"], u32::MAX);
     assert_eq!(
         schemas["AssetListRequest"]["properties"]["symbol"]["pattern"],

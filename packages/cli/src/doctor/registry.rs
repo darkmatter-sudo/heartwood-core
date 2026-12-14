@@ -202,7 +202,7 @@ pub static ENTRIES: [CheckEntry; 47] = [
     CheckEntry { id: "sync.state", area: Area::Sync, subjects: &[RELAY], sources: &[S::Api, S::RelayLog], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::sync::state },
     CheckEntry { id: "sync.forks", area: Area::Sync, subjects: &[RELAY], sources: &[S::RelayLog, S::Process], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::sync::forks },
     // Slots.
-    CheckEntry { id: "slots.active", area: Area::Slots, subjects: &[FORGER], sources: &[S::ForgerLog], statuses: &[P, U, K], profiles: DEFAULT, run: checks::slots::active },
+    CheckEntry { id: "slots.active", area: Area::Slots, subjects: &[FORGER], sources: &[S::ForgerLog, S::Api], statuses: &[P, U, K], profiles: DEFAULT, run: checks::slots::active },
     CheckEntry { id: "slots.missed", area: Area::Slots, subjects: &[FORGER], sources: &[S::Store, S::ForgerLog, S::Api, S::SigningRecord, S::Config, S::Process], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::slots::missed },
     // The forger's link and failover.
     CheckEntry { id: "forger.hosts", area: Area::Forger, subjects: &[FORGER], sources: &[S::Config], statuses: &[P, W, U, K], profiles: DEFAULT, run: checks::forger::hosts },
@@ -249,7 +249,7 @@ pub static ENTRIES: [CheckEntry; 47] = [
     CheckEntry { id: "host.memory", area: Area::Host, subjects: &[HOST], sources: &[S::Proc], statuses: &[P, W, F, U], profiles: DEFAULT, run: checks::host::memory },
     CheckEntry { id: "host.user", area: Area::Host, subjects: &[HOST], sources: &[S::Proc, S::Files], statuses: &[P, W, U], profiles: DEFAULT, run: checks::host::user },
     // Onboarding.
-    CheckEntry { id: "onboarding.sync-proof", area: Area::Onboarding, subjects: &[RELAY], sources: &[S::Api, S::Sockets], statuses: &[P, W, F, U, K], profiles: ONBOARDING, run: checks::onboarding::sync_proof },
+    CheckEntry { id: "onboarding.sync-proof", area: Area::Onboarding, subjects: &[RELAY], sources: &[S::Api, S::Sockets], statuses: &[P, F, U, K], profiles: ONBOARDING, run: checks::onboarding::sync_proof },
 ];
 
 /// The entry of `id`.

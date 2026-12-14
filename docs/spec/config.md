@@ -293,10 +293,15 @@ The fixed bounds of the API (the 4,194,304-byte body, the page bounds, the 40 tr
 submission) are not options; they are in `api.md`, section 1. The relay's own edge has three more
 fixed bounds: one client (an IPv4 address or an IPv6 /64 prefix) holds at most 16 connections, a
 connection lives at most 600 seconds (it is closed when it is idle between two requests after
-that), and the request bodies held in memory at once are at most 64 MiB in all (a request reserves
-the length its header declares, or 4,194,304 bytes when it declares none; one that does not fit is
-answered `unavailable`). A request being served is not idle: its time is bounded by the request
-time of 60 seconds, after which it is answered `unavailable`. The list `status` of `/validator/list`
+that), and the relay holds at most 64 MiB of request bodies in memory at once.
+
+A request first reserves its declared body length up to 64 KiB, or 64 KiB if the length is unknown.
+Reservations use whole KiB, at least one, and grow as bytes arrive. Each client may hold at most
+one eighth of the budget. The relay keeps one eighth available for initial reservations. If a
+reservation cannot fit, the relay answers `unavailable`. The whole body must arrive within
+`bodySeconds`. If no bytes arrive for a quarter of that time, the relay drops the body and frees
+its reservation. A request being served has a separate 60-second limit, after which the relay
+answers `unavailable`. The list `status` of `/validator/list`
 holds at most 16 items.
 
 ### heartwood-indexer

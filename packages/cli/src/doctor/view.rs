@@ -36,8 +36,8 @@ use std::time::Duration;
 use crate::doctor::checks::config::loader_gate;
 use crate::doctor::report::HostFacts;
 use crate::doctor::seams::{
-    BuildFacts, FileFacts, ForgerFacts, FsError, FsStats, NodeViewError, ProbeError, ProcFile,
-    RelayFacts, RoleState, StoreWindow, SupervisorFacts, WindowStart, World, role_state,
+    BuildFacts, FileFacts, ForgerFacts, FsError, FsStats, NodeViewError, Probe, ProbeError,
+    ProcFile, RelayFacts, RoleState, StoreWindow, SupervisorFacts, WindowStart, World, role_state,
 };
 use crate::doctor::sources::api::{
     self, ApiBlock, ApiConfiguration, ApiContext, ApiNetwork, ApiNetworkStatus, ApiPeers,
@@ -545,6 +545,8 @@ pub trait View {
     fn api_last_block(&self) -> Result<&ApiBlock, Unknown>;
     /// The block at `height`, from `POST /block`; `None` when the chain has none.
     fn api_block(&self, height: u32) -> Result<Option<ApiBlock>, Unknown>;
+    /// A registered validator's address from the local relay, when available.
+    fn validator_address(&self, name: &str) -> Option<String>;
 
     /// A role's log in the window.
     fn log(&self, role: Role) -> Result<&LogWindow, Unknown>;
@@ -671,7 +673,7 @@ impl<'w> Gathered<'w> {
     /// A probe's output, parsed.
     fn probe<T>(
         &self,
-        probe: crate::doctor::seams::Probe,
+        probe: Probe,
         parse: fn(&[u8]) -> Result<T, ParseError>,
     ) -> Result<T, Unknown> {
         self.time(Source::Probes)?;
@@ -1195,10 +1197,8 @@ impl View for Gathered<'_> {
     }
 
     fn api_configuration(&self) -> Result<&ApiConfiguration, Unknown> {
-        get(self
-            .cells
-            .configuration
-            .get_or_init(|| self.read_configuration()))
+        let read = || self.read_configuration();
+        get(self.cells.configuration.get_or_init(read))
     }
 
     fn api_peers(&self) -> Result<&ApiPeers, Unknown> {
@@ -1213,6 +1213,11 @@ impl View for Gathered<'_> {
                 .map(|status| api::tip_of(status, epoch_ms))
         };
         get(self.cells.last_block.get_or_init(read))
+    }
+
+    fn validator_address(&self, name: &str) -> Option<String> {
+        self.api_network_status().ok()?;
+        api::validator_address(&self.api_context().ok()?, self.api_network().ok()?, name)
     }
 
     fn api_block(&self, height: u32) -> Result<Option<ApiBlock>, Unknown> {
@@ -1246,30 +1251,18 @@ impl View for Gathered<'_> {
     }
 
     fn ntp(&self) -> Result<&NtpState, Unknown> {
-        get(self.cells.ntp.get_or_init(|| {
-            self.probe(
-                crate::doctor::seams::Probe::Timedatectl,
-                probes::parse_timedatectl,
-            )
-        }))
+        let read = || self.probe(Probe::Timedatectl, probes::parse_timedatectl);
+        get(self.cells.ntp.get_or_init(read))
     }
 
     fn chrony(&self) -> Result<&ChronyTracking, Unknown> {
-        get(self.cells.chrony.get_or_init(|| {
-            self.probe(
-                crate::doctor::seams::Probe::ChronyTracking,
-                probes::parse_chrony_tracking,
-            )
-        }))
+        let read = || self.probe(Probe::ChronyTracking, probes::parse_chrony_tracking);
+        get(self.cells.chrony.get_or_init(read))
     }
 
     fn firewall(&self) -> Result<&FirewallServices, Unknown> {
-        get(self.cells.firewall.get_or_init(|| {
-            self.probe(
-                crate::doctor::seams::Probe::FirewallServices,
-                probes::parse_is_active,
-            )
-        }))
+        let read = || self.probe(Probe::FirewallServices, probes::parse_is_active);
+        get(self.cells.firewall.get_or_init(read))
     }
 
     fn ufw_conf(&self) -> Result<Option<&UfwConf>, Unknown> {
