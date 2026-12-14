@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 make_path=$(command -v make)
 bin=$(mktemp -d)
 trap 'rm -r -- "$bin"' EXIT
-ln -s "$(command -v grep)" "$bin/grep"
+for tool in grep cut tr; do ln -s "$(command -v "$tool")" "$bin/$tool"; done
 ln -s "/bin/true" "$bin/curl"
 printf '%s\n' '#!/bin/bash' 'echo "$@" >> "$0.log"' > "$bin/cargo"
 chmod +x "$bin/cargo"
