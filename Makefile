@@ -156,7 +156,7 @@ CHECK_GATES := build clippy fmt-check test test-integration release-check layers
                doc lines-if-tokei check-vendor test-memlock test-keystore test-update
 check: check-prereqs $(CHECK_GATES) ## build, clippy, fmt check, tests, release check, layers, licences, stubs, rustdoc, ceilings, vendored copies, fuzz manifest
 ifneq ($(filter check,$(MAKECMDGOALS)),)
-$(CHECK_GATES) ops-doc-check-paths test-cli test-operator: | check-prereqs
+$(CHECK_GATES) ops-doc-check ops-doc-check-paths test-cli test-operator: | check-prereqs
 endif
 
 check-prereqs: ## the programs make check needs besides Rust (check-vendor, its last step, needs curl and jq)
@@ -1169,6 +1169,7 @@ check-vendor: ## the vendored copies of the verifier's crates against the publis
 	tools/check-vendor.sh
 
 check-vendor-test: ## tests of check-vendor: each planted defect must make it fail for the intended reason
+	bash tools/check-prereqs-test.sh
 	tools/check-vendor-test.sh
 
 # ---- the ID checks: the specification, its reference, the vectors and the later commands ----
