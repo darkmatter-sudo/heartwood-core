@@ -319,7 +319,7 @@ code of the specification without a second table here.
 
 | Code | Message | HTTP | Retriable | When |
 |---:|---|---:|---|---|
-| 1000 | `invalid_request` | 400 | no | The body is not a valid request; `details.refusal` is one of `bad_json`, `unknown_field`, `missing_field`, `bad_number`, `bad_hex`, `bad_length`, `bad_amount_text`, `amount_overflow`, `submission_too_large`, `trusted_above_target`, `proof_crosses_recovery`, `proof_crosses_milestone`, `segment_over_limit`, `too_many_silent_seats` (section 4.28), or an address code of `primitives.md`; `details.field` names the field |
+| 1000 | `invalid_request` | 400 | no | The body is not a valid request. Examples of `details.refusal` include `bad_json`, `unknown_field`, `missing_field`, `bad_number`, `bad_hex`, `bad_length`, `bad_amount_text`, `amount_overflow`, `submission_too_large`, `unknown_type`, `tx_too_large`, `bad_flag` and `bad_name`. See also the refusals named in each route and the address codes in `primitives.md`. `details.field` names the field |
 | 1001 | `network_mismatch` | 400 | no | `network_identifier` is not this node's |
 | 1002 | `unsupported_media_type` | 415 | no | The request is not JSON |
 | 1003 | `payload_too_large` | 413 | no | The body is over the limit |
@@ -849,7 +849,8 @@ witness), and its fee floor is 1,298 fee units, 0.0405625 ROOT:
 ### 4.10 `/account/balance`
 
 Served by relay and indexer. Request: `network_identifier`, `account_identifier`, optional
-`block_identifier` (a `PartialBlockIdentifier`), optional `currencies` (a list of `Currency`).
+`block_identifier` (a `PartialBlockIdentifier`), optional `currencies` (a list of at most 100
+`Currency` entries).
 
 | Response field | Value |
 |---|---|
