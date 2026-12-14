@@ -707,6 +707,7 @@ test-cli: ## heartwood-cli alone: clippy (warnings are errors) and cargo test, w
 	$(TOOLCHAIN) && cargo clippy -p heartwood-cli --all-targets --all-features --locked -- -D warnings
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-cli
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-cli --all-features
+	$(TOOLCHAIN) && python3 -W error -B tools/test_update_plan.py
 
 # The production workflow runs doc and test-integration in separate jobs. Run the
 # guide on the Linux runner with network namespaces, and the independent command
