@@ -199,6 +199,25 @@ pub fn restore(
     Ok(restored)
 }
 
+type Entries = Vec<heartwood_database::MilestoneEntryRow>;
+
+/// Both restart and the pre-clear rehearsal must check the same first entry
+/// before interpreting any later changes or replaying the store.
+fn checked_entries(
+    database: &Database,
+    configured: Entries,
+) -> Result<(Entries, Entries), StartError> {
+    // The first entry carries the enforcement key and the chain's base values: once blocks are
+    // stored it never changes. It is compared on every chain before anything below reads the
+    // enforcement key from the configuration, so that a file that drops the key cannot turn off the
+    // comparison that would refuse it. The genesis block writes it, so a store that holds blocks
+    // and no entry at height 1 cannot show what they were applied under: it is refused on every
+    // chain, before any replay could adopt the configured entry.
+    let stored = db(database.milestone_entries())?;
+    check_first(&stored, &configured)?;
+    Ok((stored, configured))
+}
+
 /// Before consuming a state-clear marker, verify the history we would have to
 /// rebuild from. Do not rely on the very saved records that need repair.
 pub fn check_before_clear(
@@ -218,9 +237,7 @@ pub fn check_before_clear(
         crate::sealing::version(Some(height)),
     )?;
     let Some(tip) = tip else { return Ok(()) };
-    let stored = db(database.milestone_entries())?;
-    let configured = entry_rows(rules.milestones());
-    check_first(&stored, &configured)?;
+    let (stored, configured) = checked_entries(database, entry_rows(rules.milestones()))?;
     if let Some(height) = first_changed(&stored, &configured, tip) {
         return Err(StartError::Milestones { height });
     }
@@ -287,14 +304,7 @@ fn restore_state(
     let Some(tip) = tip else {
         return first_start(store, rules, pinned, genesis_bytes, &meta);
     };
-    // The first entry carries the enforcement key and the chain's base values: once blocks are
-    // stored it never changes. It is compared on every chain before anything below reads the
-    // enforcement key from the configuration, so that a file that drops the key cannot turn off the
-    // comparison that would refuse it. The genesis block writes it, so a store that holds blocks
-    // and no entry at height 1 cannot show what they were applied under: it is refused on every
-    // chain, before any replay could adopt the configured entry.
-    let stored = db(store.database().milestone_entries())?;
-    check_first(&stored, &configured)?;
+    let (stored, configured) = checked_entries(store.database(), configured)?;
     if store.database().activation().is_some() {
         let first = db(store.database().block_at(1))?
             .ok_or_else(|| StartError::Identity("missing stored genesis".into()))?;
