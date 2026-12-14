@@ -66,7 +66,7 @@ pub fn from_proc(pid: u32) -> Result<Sample, ProcessError> {
         nix::time::ClockId::CLOCK_BOOTTIME
             .now()
             .ok()
-            .map(Duration::from)
+            .map(Into::into)
     };
     #[cfg(not(target_os = "linux"))]
     let boot_time = || None;

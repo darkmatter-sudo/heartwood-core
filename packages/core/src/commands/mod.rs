@@ -667,11 +667,8 @@ pub fn run(command: Command) -> ExitCode {
         Command::Internal(command) => update::run_internal(command),
         Command::Version { verbose } => {
             use std::io::Write;
-            let version = if verbose {
-                verbose_version()
-            } else {
-                crate::VERSION.to_owned()
-            };
+            let details = verbose.then(verbose_version);
+            let version = details.as_deref().unwrap_or(crate::VERSION);
             let _ = writeln!(std::io::stdout().lock(), "{version}");
             ExitCode::SUCCESS
         }
