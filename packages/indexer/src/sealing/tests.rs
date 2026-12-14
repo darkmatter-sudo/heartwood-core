@@ -76,19 +76,44 @@ fn pair(name: &str, legacy: bool) -> Pair {
         val,
         vec![genesis_transaction(&[(&alice, 1_000_000)])],
     ));
-    let payment = sign(&alice, &alice.secret, 1, 1, "", |builder| {
-        builder.transfer(&[(bob.address, Amount::new(9))]).unwrap()
-    });
+    // One sender, in account order. Its proof binds the same sequence as the registration.
+    let mut account = 1_u64..;
+    let payment = sign(
+        &alice,
+        &alice.secret,
+        account.next().unwrap(),
+        1,
+        "",
+        |builder| builder.transfer(&[(bob.address, Amount::new(9))]).unwrap(),
+    );
     let second = actor();
-    let later = sign(&alice, &alice.secret, 2, 1, "", |builder| {
-        builder.transfer(&[(bob.address, Amount::new(7))]).unwrap()
-    });
-    let register = sign(&alice, &alice.secret, 3, 1, "", |builder| {
-        let key = support::proven(&alice, 3, KeyRole::Second, &second.secret);
-        builder.second_key_register(key).unwrap()
-    });
+    let later = sign(
+        &alice,
+        &alice.secret,
+        account.next().unwrap(),
+        1,
+        "",
+        |builder| builder.transfer(&[(bob.address, Amount::new(7))]).unwrap(),
+    );
+    let register = sign(
+        &alice,
+        &alice.secret,
+        account.next().unwrap(),
+        1,
+        "",
+        |builder| {
+            let key = support::proven(&alice, builder.nonce(), KeyRole::Second, &second.secret);
+            builder.second_key_register(key).unwrap()
+        },
+    );
     let (scope, rules) = (support::scope(), TxRules::default());
-    let builder = Builder::new(alice.address, 4, Amount::new(1), &scope, &rules);
+    let builder = Builder::new(
+        alice.address,
+        account.next().unwrap(),
+        Amount::new(1),
+        &scope,
+        &rules,
+    );
     let tx = builder.transfer(&[(bob.address, Amount::new(5))]).unwrap();
     let two = builder
         .sign(
@@ -107,6 +132,7 @@ fn pair(name: &str, legacy: bool) -> Pair {
         .unwrap();
     let (block, mut source) =
         physical(&BlockSpec::new(2, val, vec![payment, later, register, two]));
+    assert!(block.transactions.iter().map(|tx| tx.nonce).eq(1..=4));
     let mut index = Index::open_for(&path, (!legacy).then_some(HEIGHT)).unwrap();
     index
         .pin(&ChainPin {
