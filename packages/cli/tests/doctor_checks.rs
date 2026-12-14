@@ -776,19 +776,30 @@ fn a_node_that_is_behind_is_not_ready_for_onboarding() {
 }
 
 #[test]
-fn an_api_open_on_the_loopback_only_is_a_warning_for_onboarding() {
-    let mut world = full_world(
-        API_STATUS_PEERS,
-        API_OPTIONS,
-        API_CONFIGURATION,
-        plain(API_BLOCK_2),
-    );
-    listening_at(&mut world, "127.0.0.1:6003");
-    let finding = onboarding_finding(&world);
-    assert_eq!(
-        (finding.status, finding.advice.key),
-        (Status::Warn, "loopback-only")
-    );
+fn onboarding_uses_the_local_sync_target_without_disclosing_peers() {
+    use heartwood_cli::doctor::report::Fact;
+    for (target, status) in [(18, Status::Pass), (20, Status::Pass), (21, Status::Fail)] {
+        let mut answer: serde_json::Value = serde_json::from_str(API_STATUS).unwrap();
+        assert!(answer.get("peers").is_none());
+        answer["sync_status"]["target_index"] = target.into();
+        answer["sync_status"]["synced"] = (target == 18).into();
+        let mut world = full_world(
+            &answer.to_string(),
+            API_OPTIONS,
+            API_CONFIGURATION,
+            plain(API_BLOCK_2),
+        );
+        world.node.relay.as_mut().unwrap().api = Some("127.0.0.1:6003".parse().unwrap());
+        let finding = onboarding_finding(&world);
+        assert_eq!(finding.status, status, "{finding:?}");
+        assert_eq!(fact_of(&finding, "behind"), Some(&Fact::Int(target - 18)));
+        if status == Status::Pass {
+            assert_eq!(finding.advice.key, "ready");
+            assert_eq!(fact_of(&finding, "api"), Some(&Fact::Word("loopback-only")));
+            assert!(fact_of(&finding, "tip_id").is_some());
+            assert!(fact_of(&finding, "block_2_id").is_some());
+        }
+    }
 }
 
 #[test]
@@ -1069,4 +1080,44 @@ fn the_indexer_is_checked_independently_of_the_relay_lock_it_holds() {
                 || matches!(f.subject, Subject::Host | Subject::Indexer)));
         }
     }
+}
+
+#[test]
+fn validator_lookup_checks_the_local_chain_and_the_name_record() {
+    use heartwood_cli::doctor::view::{Gathered, View};
+    let address = doctor_cases::slots::ADDRESS;
+    for (name, validator, holder, expected) in [
+        ("example", true, address, Some(address)),
+        ("wrong", true, address, None),
+        ("example", false, address, None),
+        ("example", true, "invalid", None),
+    ] {
+        let mut world = api_world(plain(API_STATUS));
+        let document =
+            serde_json::json!({"name":{"name":name, "validator":validator, "holder":holder}});
+        world
+            .api
+            .answers
+            .insert("/api/name".into(), plain(&document.to_string()));
+        let scope = scope("/nodes/node1");
+        let view = Gathered::new(&world, &scope, &DoctorOptions::default());
+        assert_eq!(view.validator_address("example").as_deref(), expected);
+        let bodies = world.api.bodies.borrow();
+        let request: serde_json::Value = serde_json::from_str(bodies.last().unwrap()).unwrap();
+        assert_eq!(request["name"], "example");
+        assert_eq!(request["network_identifier"]["blockchain"], "iceroot");
+    }
+    let mut world = api_world(plain(API_STATUS));
+    world.node.relay.as_mut().unwrap().chain.chain_id += 1;
+    let scope = scope("/nodes/node1");
+    let view = Gathered::new(&world, &scope, &DoctorOptions::default());
+    assert_eq!(view.validator_address("example"), None);
+    assert!(
+        !world
+            .api
+            .requests
+            .borrow()
+            .iter()
+            .any(|(_, path)| path == "/api/name")
+    );
 }

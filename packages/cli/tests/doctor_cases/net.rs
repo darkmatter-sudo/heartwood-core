@@ -376,8 +376,8 @@ fn api_exposure() -> Vec<Case> {
         "public api under the onboarding profile",
         view,
         DoctorProfile::Onboarding,
-        Status::Pass,
-        "exposed-onboarding",
+        Status::Warn,
+        "exposed",
     );
     let view = api_view(Some(public), &[public], false);
     add(
