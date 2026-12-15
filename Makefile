@@ -197,6 +197,9 @@ test: ## cargo test: each library crate alone, with no features and with all
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-crypto
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-crypto --all-features
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-difftest
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-api --test history_v1
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-indexer --lib history_v1_vectors
+	cd vectors/sealed-v1 && sha256sum -c SHA256SUMS
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-blockchain --features recorder-switch --test fin25_recorder_identity
 	$(TOOLCHAIN) && for package in $(NODE_CRATES); do \
 	    cargo test --locked -p "$$package" && cargo test --locked -p "$$package" --all-features || exit 1; \

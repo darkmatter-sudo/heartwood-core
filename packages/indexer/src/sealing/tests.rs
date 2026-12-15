@@ -12,6 +12,8 @@ use heartwood_primitives::{Amount, KeyRole};
 use serde_json::json;
 use support::{BlockSpec, Fixture, actor, block_id, genesis_transaction, hex, record, sign};
 
+mod history_v1;
+
 const HEIGHT: u32 = 7;
 
 struct Pair {
@@ -50,32 +52,10 @@ fn physical(spec: &BlockSpec) -> (BlockRecord, StoredBlock) {
 }
 
 fn pair(name: &str, legacy: bool) -> Pair {
-    let mut fixture = Fixture::new(name);
-    let data = fixture.path.parent().unwrap().join("instance");
-    let path = data.join("indexer/index.sqlite");
-    std::fs::create_dir_all(data.join("database")).unwrap();
-    let db = Connection::open(primary_path(&path).unwrap()).unwrap();
-    db.execute_batch("PRAGMA user_version=4; PRAGMA journal_mode=WAL;")
-        .unwrap();
-    assert!(Index::open_for(&path, Some(HEIGHT)).is_err());
-    assert!(!path.exists());
-    db.execute_batch("PRAGMA user_version=5;
-      CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-      INSERT INTO meta VALUES('chain_id','27668');
-      CREATE TABLE seal_line(singleton INTEGER PRIMARY KEY,activation INTEGER,through INTEGER,last_id BLOB);
-      CREATE TABLE blocks(height INTEGER PRIMARY KEY,id BLOB,previous_block BLOB,payload_root BLOB,
-         witness_root BLOB,payload_length INTEGER, storage_tag INTEGER);").unwrap();
-    db.execute("INSERT INTO seal_line VALUES(1,?,0,zeroblob(32))", [HEIGHT])
-        .unwrap();
-
     let alice = actor();
     let bob = actor();
     let val = *bob.address.as_bytes();
-    let (genesis, genesis_stored) = physical(&BlockSpec::new(
-        1,
-        val,
-        vec![genesis_transaction(&[(&alice, 1_000_000)])],
-    ));
+    let genesis = BlockSpec::new(1, val, vec![genesis_transaction(&[(&alice, 1_000_000)])]);
     // One sender, in account order. Its proof binds the same sequence as the registration.
     let mut account = 1_u64..;
     let payment = sign(
@@ -130,8 +110,31 @@ fn pair(name: &str, legacy: bool) -> Pair {
             ],
         )
         .unwrap();
-    let (block, mut source) =
-        physical(&BlockSpec::new(2, val, vec![payment, later, register, two]));
+    let block = BlockSpec::new(2, val, vec![payment, later, register, two]);
+    pair_for(name, legacy, genesis, block)
+}
+
+fn pair_for(name: &str, legacy: bool, first: BlockSpec, second: BlockSpec) -> Pair {
+    let mut fixture = Fixture::new(name);
+    let data = fixture.path.parent().unwrap().join("instance");
+    let path = data.join("indexer/index.sqlite");
+    std::fs::create_dir_all(data.join("database")).unwrap();
+    let db = Connection::open(primary_path(&path).unwrap()).unwrap();
+    db.execute_batch("PRAGMA user_version=4; PRAGMA journal_mode=WAL;")
+        .unwrap();
+    assert!(Index::open_for(&path, Some(HEIGHT)).is_err());
+    assert!(!path.exists());
+    db.execute_batch("PRAGMA user_version=5;
+      CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+      INSERT INTO meta VALUES('chain_id','27668');
+      CREATE TABLE seal_line(singleton INTEGER PRIMARY KEY,activation INTEGER,through INTEGER,last_id BLOB);
+      CREATE TABLE blocks(height INTEGER PRIMARY KEY,id BLOB,previous_block BLOB,payload_root BLOB,
+         witness_root BLOB,payload_length INTEGER, storage_tag INTEGER);").unwrap();
+    db.execute("INSERT INTO seal_line VALUES(1,?,0,zeroblob(32))", [HEIGHT])
+        .unwrap();
+
+    let (genesis, genesis_stored) = physical(&first);
+    let (block, mut source) = physical(&second);
     assert!(block.transactions.iter().map(|tx| tx.nonce).eq(1..=4));
     let mut index = Index::open_for(&path, (!legacy).then_some(HEIGHT)).unwrap();
     index
