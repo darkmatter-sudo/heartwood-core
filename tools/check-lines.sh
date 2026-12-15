@@ -997,7 +997,8 @@ CHECKS=(
     # Allow the forger service first-start option and installation diagnostics.
     # Key-file errors, forger start refusals, and relay and service messages (12,465 lines).
     # The election upgrade check, committed tip and peer refresh at activation (12,686).
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13200"
+    # Passphrase advice per starting command, seed flag refusals and the readers' known keys (13,221).
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13250"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
