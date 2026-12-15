@@ -126,11 +126,14 @@ pub(crate) struct Ops {
 impl Ops {
     /// The command line that starts `instance` again, with the passphrase file given for its role.
     pub(crate) fn argv(&self, instance: &Instance) -> Result<Vec<OsString>, ProcessError> {
-        let file = match instance.role {
+        lifecycle::start_argv(instance, self.file(instance))
+    }
+
+    pub(crate) fn file(&self, instance: &Instance) -> Option<&std::path::Path> {
+        match instance.role {
             Role::Forger | Role::Core => self.passphrases.passphrase_file.as_deref(),
             Role::Relay | Role::Indexer => self.passphrases.relay_passphrase_file.as_deref(),
-        };
-        lifecycle::start_argv(instance, file)
+        }
     }
 }
 

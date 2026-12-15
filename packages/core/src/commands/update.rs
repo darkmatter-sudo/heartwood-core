@@ -20,20 +20,21 @@
 //! `--rollback` puts `heartwood.prev` back with the same restart.
 
 use std::ffi::OsString;
+use std::fs;
 use std::io::IsTerminal;
+use std::io::stdin;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
-use heartwood_cli::errors::ProcessError;
 use heartwood_cli::instance::NETWORK_HELP;
 use heartwood_cli::lifecycle::{self, Known, Lifecycle, parse_duration};
-use heartwood_cli::process::Stopped;
 use heartwood_cli::recovery::Confirm;
-use heartwood_cli::seams::{Instance, Role, StatusRow};
+use heartwood_cli::seams::{Instance, Role};
 use heartwood_cli::update_run::{self, Mark, Restart, UpdateOps};
+use heartwood_crypto::managers::config::SEALING_HEIGHT;
 use heartwood_database::{Reader, Settings};
 use heartwood_kernel::{Clock, SystemClock};
 use heartwood_update::channel::Channel;
@@ -63,13 +64,13 @@ pub struct Update {
     /// Read the release's files (and the channel file) from this directory instead of downloading.
     #[arg(long, value_name = "DIR")]
     pub release_dir: Option<PathBuf>,
-    /// Confirm without asking.
+    /// Confirm the update without prompts. Never authorize a chain rollback.
     #[arg(long, short)]
     pub yes: bool,
     /// The same as --yes; it does not choose what is restarted.
     #[arg(long)]
     pub force: bool,
-    /// Restart every running role of the tokens on the new binary.
+    /// Restart running roles and start compatible stopped roles, including forgers.
     #[arg(long, conflicts_with_all = ["restart_relay", "restart_forger", "restart_core", "restart_indexer"])]
     pub restart: bool,
     /// Restart the relay (and its running forger: stopped first, started after the relay's sync).
@@ -116,6 +117,8 @@ pub struct Update {
 /// The commands an update asks of the binary it is about to install.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Internal {
+    /// Check the stopped store against this release and offer a guarded rollback.
+    OfferRollback(super::snapshot::RollbackFlags),
     /// Exit 0 when this binary parses the command line after `--` (the program first), 2 when not.
     ParseArgv {
         /// The command line.
@@ -126,7 +129,13 @@ pub enum Internal {
 
 /// Run `command`.
 pub fn run_internal(command: Internal) -> ExitCode {
-    let Internal::ParseArgv { argv } = command;
+    let argv = match command {
+        Internal::ParseArgv { argv } => argv,
+        Internal::OfferRollback(flags) if stdin().is_terminal() => {
+            return super::snapshot::run_with(flags, Some(&mut stdin()));
+        }
+        Internal::OfferRollback(_) => return ExitCode::FAILURE,
+    };
     match super::parse(argv) {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
@@ -141,6 +150,10 @@ pub fn run(update: Update) -> ExitCode {
     let quiet = update.quiet || update.json;
     let mut say = |line: String| super::say(quiet, line);
     crate::exit(Run::new(update).and_then(|run| run.go(&mut say)))
+}
+
+fn message(e: impl std::fmt::Display) -> String {
+    e.to_string()
 }
 
 /// Seconds since 1970.
@@ -162,16 +175,12 @@ struct Run {
 impl Run {
     fn new(update: Update) -> Result<Run, String> {
         let instances = lifecycle::instances(&update.tokens, update.network.as_deref());
-        let instances = instances.map_err(|e| e.to_string())?;
-        let first = instances.first().ok_or("no instance")?;
-        let network = first.network.clone();
-        let known = lifecycle::known_of(&instances).map_err(|e| e.to_string())?;
+        let instances = instances.map_err(message)?;
+        let network = instances.first().ok_or("no instance")?.network.clone();
+        let known = lifecycle::known_of(&instances).map_err(message)?;
         // Relay, core and indexer share a chain store within a profile. Check the path once
         // even when the profile is stopped and has no supervisor history.
-        let profiles = instances
-            .into_iter()
-            .filter(|i| i.role == Role::Relay)
-            .collect();
+        let relays = instances.into_iter().filter(|i| i.role == Role::Relay);
         let exe = super::program()?;
         // Test seam: the file a test build replaces, when it is not the running one.
         #[cfg(feature = "test-program")]
@@ -182,14 +191,14 @@ impl Run {
             true => exe,
             false => swap::resolve_target(&exe)
                 .and_then(|target| swap::check_writable(&target).map(|()| target))
-                .map_err(|e| e.to_string())?,
+                .map_err(message)?,
         };
         let keys = trusted_keys(&update)?;
         Ok(Run {
             update,
             known,
             network,
-            profiles,
+            profiles: relays.collect(),
             data_root: target.with_added_extension("d"),
             target,
             keys,
@@ -209,9 +218,9 @@ impl Run {
         if let Some(dir) = &self.update.release_dir {
             return Ok(Box::new(DirSource(dir.clone())));
         }
-        let connect = crate::seed_refresh::web::connect().map_err(|e| e.to_string())?;
-        let source =
-            crate::update_fetch::HttpsSource::new(connect, crate::update_fetch::RELEASES, release)?;
+        let connect = crate::seed_refresh::web::connect().map_err(message)?;
+        use crate::update_fetch::{HttpsSource, RELEASES};
+        let source = HttpsSource::new(connect, RELEASES, release)?;
         Ok(Box::new(source))
     }
 
@@ -221,17 +230,16 @@ impl Run {
         }
         // Keep the lock and record beside the resolved executable, just like its .prev.
         // Refuse a pre-existing directory that others can redirect or write to.
-        let uid = self.target.metadata().map_err(|e| e.to_string())?.uid();
+        let uid = self.target.metadata().map_err(message)?.uid();
         for path in [&self.data_root, &self.update_dir()] {
-            if path.try_exists().map_err(|e| e.to_string())? {
-                let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
+            if path.try_exists().map_err(message)? {
+                let meta = path.symlink_metadata().map_err(message)?;
                 if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o022 != 0 {
                     return Err(format!("{}: expected a private directory", path.display()));
                 }
             }
         }
-        let _lock =
-            heartwood_update::lock::acquire(&self.update_dir()).map_err(|e| e.to_string())?;
+        let _lock = heartwood_update::lock::acquire(&self.update_dir()).map_err(message)?;
         if self.update.rollback {
             return self.rollback(say);
         }
@@ -241,14 +249,17 @@ impl Run {
             yes: self.yes(),
             reinstall: self.update.reinstall,
         };
-        let (from, tag) = match decide::decide(&channel, &installed(), &request) {
-            Ok(Step::UpToDate(tag)) => {
+        let step = decide::decide(&channel, &installed(), &request).map_err(message)?;
+        let (from, tag) = match step {
+            Step::UpToDate(tag) => {
+                if self.update.restart {
+                    self.restart(&self.target, &|| Ok(()), &|| Ok(()), say)?;
+                }
                 self.print_json(&format!(r#"{{"installed":"{tag}","up_to_date":true}}"#));
                 say(format!("up to date: {tag}"));
                 return Ok(());
             }
-            Ok(Step::Install { from, to, .. }) => (from, to),
-            Err(e) => return Err(e.to_string()),
+            Step::Install { from, to, .. } => (from, to),
         };
         if from.is_none() {
             say(format!(
@@ -256,9 +267,8 @@ impl Run {
             ));
         }
         let mut source = self.source(tag.as_str())?;
-        let keys = &self.keys;
-        let staged = staging::stage_release(&self.data_root, &tag, source.as_mut(), keys);
-        let staged = staged.map_err(|e| e.to_string())?;
+        let staged = staging::stage_release(&self.data_root, &tag, source.as_mut(), &self.keys);
+        let staged = staged.map_err(message)?;
         let done = self.install(&staged, from.as_ref(), say);
         let _ = staged.staging.remove();
         done
@@ -274,7 +284,7 @@ impl Run {
     /// `--check`: the newest release against the installed one.
     fn check(&self, say: &mut dyn FnMut(String)) -> Result<(), String> {
         let channel = self.channel()?;
-        let channel = channel.current().map_err(|e| e.to_string())?;
+        let channel = channel.current().map_err(message)?;
         let installed = crate::RELEASE.unwrap_or("none");
         let (newer, line) = check_line(installed, &channel.newest);
         let (newest, lowest) = (&channel.newest, &channel.lowest_supported);
@@ -302,34 +312,32 @@ impl Run {
     ) -> Result<(), String> {
         let binary = &staged.files.binary;
         let text = output(binary, &["version", "--verbose"])?;
-        let facts = facts::check_staged(&text, &staged.tag).map_err(|e| e.to_string())?;
+        let facts = facts::check_staged(&text, &staged.tag).map_err(message)?;
         let version = text.lines().next().unwrap_or_default();
         self.floor(version)?;
         self.schema(Some(facts.store_schema))?;
         let tag = &staged.tag;
-        let installed = from.map_or("an unstamped binary".to_owned(), ToString::to_string);
+        let installed = from.map_or("an unstamped binary", ReleaseTag::as_str);
         say(format!(
             "update {installed} -> {tag} (signed by the {} release key)",
             staged.signed_by
         ));
+        let dir = self.update_dir();
+        let target = &self.target;
         let swap_in = || {
             let request = InstallRequest {
-                target: &self.target,
+                target,
                 staged: binary,
-                update_dir: &self.update_dir(),
+                update_dir: &dir,
                 tag,
                 previous_tag: from,
                 now: now(),
             };
-            swap::install(&request, KeepOld::LinkOrCopy)
-                .map(drop)
-                .map_err(|e| e.to_string())
+            let installed = swap::install(&request, KeepOld::LinkOrCopy);
+            installed.map(drop).map_err(message)
         };
-        let swap_back = || {
-            swap::rollback(&self.target, &self.update_dir(), now())
-                .map(drop)
-                .map_err(|e| e.to_string())
-        };
+        let undo = || swap::rollback(target, &dir, now());
+        let swap_back = || undo().map(drop).map_err(message);
         let restarted = self.restart(binary, &swap_in, &swap_back, say)?;
         say(format!("installed {tag} at {}", self.target.display()));
         self.print_json(&format!(
@@ -341,20 +349,17 @@ impl Run {
     /// On the first rollback after an older updater installed this binary, accept a selected
     /// profile's record only if both the installed and previous files match it.
     fn legacy_record(&self) -> Result<Option<InstalledRecord>, String> {
-        let current = hex(&sha256_file(&self.target).map_err(|e| e.to_string())?);
-        let previous = sha256_file(&swap::prev_path(&self.target))
-            .ok()
-            .map(|sha| hex(&sha));
+        let current = hex(&sha256_file(&self.target).map_err(message)?);
+        let Ok(hash) = sha256_file(&swap::prev_path(&self.target)) else {
+            return Ok(None);
+        };
+        let previous = Some(hex(&hash));
         for profile in &self.profiles {
             let root = heartwood_cli::instance_index::process_data_root(&profile.token);
-            let record =
-                InstalledRecord::read(&staging::update_dir(&root)).map_err(|e| e.to_string())?;
-            if let Some(r) = record
-                && r.sha256 == current
-                && previous.is_some()
-                && r.prev_sha256 == previous
-            {
-                return Ok(Some(r));
+            let record = InstalledRecord::read(&staging::update_dir(&root)).map_err(message)?;
+            let matches = |r: &InstalledRecord| r.sha256 == current && r.prev_sha256 == previous;
+            if record.as_ref().is_some_and(matches) {
+                return Ok(record);
             }
         }
         Ok(None)
@@ -363,14 +368,15 @@ impl Run {
     /// `--rollback`: `heartwood.prev`, checked against `installed.json`, put back with a restart.
     fn rollback(&self, say: &mut dyn FnMut(String)) -> Result<(), String> {
         let refuse = |why: &str| format!("cannot roll back: {why}");
-        let shared = InstalledRecord::read(&self.update_dir()).map_err(|e| e.to_string())?;
+        let dir = self.update_dir();
+        let shared = InstalledRecord::read(&dir).map_err(message)?;
         let legacy = shared.is_none();
-        let record = match shared {
-            Some(record) => record,
-            None => self
-                .legacy_record()?
-                .ok_or_else(|| refuse("update has installed nothing here"))?,
+        let found = if legacy {
+            self.legacy_record()?
+        } else {
+            shared
         };
+        let record = found.ok_or_else(|| refuse("update has installed nothing here"))?;
         let prev = swap::prev_path(&self.target);
         let wanted = record.prev_sha256.as_deref();
         let hash = sha256_file(&prev).map(|h| hex(&h));
@@ -386,35 +392,26 @@ impl Run {
         let facts = facts::parse(&text).unwrap_or_default();
         let schema = facts.get("store_schema").and_then(|s| s.parse().ok());
         self.schema(schema)?;
-        let back = record
-            .previous_tag
-            .as_deref()
-            .unwrap_or("an unstamped binary");
-        say(format!(
-            "roll back {} -> {back}",
-            record.tag.as_deref().unwrap_or("?")
-        ));
+        let previous = record.previous_tag.as_deref();
+        let back = previous.unwrap_or("an unstamped binary");
+        let tag = record.tag.as_deref().unwrap_or("?");
+        say(format!("roll back {tag} -> {back}"));
         // The binary the rollback replaces is kept, so that a rollback whose restart fails is undone.
         let kept = std::cell::RefCell::new(None);
         let swap_in = || {
             if legacy {
-                record
-                    .write(&self.update_dir())
-                    .map_err(|e| e.to_string())?;
+                record.write(&dir).map_err(message)?;
             }
-            let done = swap::rollback_keeping(&self.target, &self.update_dir(), now());
-            done.map(|k| *kept.borrow_mut() = Some(k))
-                .map_err(|e| e.to_string())
+            let done = swap::rollback_keeping(&self.target, &dir, now());
+            done.map(|k| *kept.borrow_mut() = Some(k)).map_err(message)
         };
         let swap_back = || match kept.borrow().as_ref() {
-            Some(kept) => (kept.put_back(&self.update_dir())).map_err(|e| e.to_string()),
+            Some(kept) => kept.put_back(&dir).map_err(message),
             None => Err("the binary was not replaced".to_owned()),
         };
         let restarted = self.restart(&prev, &swap_in, &swap_back, say)?;
-        say(format!(
-            "rolled back to {back} at {}",
-            self.target.display()
-        ));
+        let target = self.target.display();
+        say(format!("rolled back to {back} at {target}"));
         self.print_json(&format!(
             r#"{{"rolled_back_to":"{back}","restarted":{restarted:?}}}"#
         ));
@@ -430,62 +427,54 @@ impl Run {
         swap_back: &dyn Fn() -> Result<(), String>,
         say: &mut dyn FnMut(String),
     ) -> Result<Vec<String>, String> {
-        let chosen = self.choice();
+        let mut chosen = self.choice()?;
+        let current = new == self.target;
+        if current {
+            chosen.retain(|k| !k.running);
+            if chosen.is_empty() {
+                return Ok(Vec::new());
+            }
+        }
         let ops = Ops {
             passphrases: self.update.passphrases.clone(),
             quiet: self.update.quiet || self.update.json,
         };
         for k in &chosen {
             let i = &k.instance;
-            update_run::check_program(i, &self.target).map_err(|e| e.to_string())?;
-            let argv = node_argv(&ops, i).map_err(|e| e.to_string())?;
-            let mut args: Vec<&std::ffi::OsStr> =
-                vec!["internal".as_ref(), "parse-argv".as_ref(), "--".as_ref()];
-            args.extend(argv.iter().map(OsString::as_os_str));
-            if let Err(why) = output(new, &args) {
-                return Err(format!(
-                    "{}: the new binary refuses its command line: {why}",
-                    i.name()
-                ));
-            }
+            update_run::check_program(i, &self.target).map_err(message)?;
+            let argv = update_run::restart_argv(i, ops.file(i)).map_err(message)?;
+            let mut args = vec!["internal".into(), "parse-argv".into(), "--".into()];
+            args.extend(argv);
+            let name = i.name();
+            output(new, &args)
+                .map_err(|why| format!("{name}: the new binary refuses its command line: {why}"))?;
         }
         let names: Vec<String> = chosen.iter().map(|k| k.instance.name()).collect();
-        let kept: Vec<String> = (self.known.iter())
-            .filter(|k| k.running && !names.contains(&k.instance.name()))
-            .map(|k| k.instance.name())
-            .collect();
-        let pids: Vec<u32> = chosen
-            .iter()
-            .flat_map(|k| update_run::pids(&k.instance))
-            .collect();
+        let chain = |k: &Known| matches!(k.instance.role, Role::Relay | Role::Core);
+        let unchanged = self.known.iter().filter(|k| !chosen.contains(k));
+        let running = unchanged.clone().filter(|k| k.running && !current);
+        let kept: Vec<_> = running.map(|k| k.instance.name()).collect();
+        let pids = chosen.iter().flat_map(|k| update_run::pids(&k.instance));
+        let pids: Vec<_> = pids.collect();
         let others: Vec<String> = (update_run::users_of(&self.target).into_iter())
             .filter(|pid| !pids.contains(pid) && *pid != std::process::id())
             .map(|pid| pid.to_string())
             .collect();
         if !others.is_empty() {
-            say(format!(
-                "also uses this binary, not restarted: pid {}",
-                others.join(", ")
-            ));
+            let pids = others.join(", ");
+            say(format!("also uses this binary, not restarted: pid {pids}"));
         }
-        say(match names.is_empty() {
-            true => "restart: nothing".to_owned(),
-            false => format!("restart: {}", names.join(", ")),
-        });
-        for k in self
-            .known
-            .iter()
-            .filter(|k| k.instance.role == Role::Forger && !k.running)
-        {
-            say(format!(
-                "{} is not running: update leaves it stopped",
-                k.instance.name()
-            ));
+        let list = names.join(", ");
+        let shown = if list.is_empty() { "nothing" } else { &list };
+        say(format!("restart: {shown}"));
+        for k in unchanged {
+            if k.instance.role == Role::Forger && !k.running {
+                let name = k.instance.name();
+                say(format!("{name} is not running: update leaves it stopped"));
+            }
         }
         if !self.yes() {
-            let asked = std::io::stdin()
-                .is_terminal()
-                .then(|| std::io::stdin().confirm("go on?"));
+            let asked = stdin().is_terminal().then(|| stdin().confirm("go on?"));
             match asked.flatten() {
                 Some(true) => {}
                 Some(false) => return Err("nothing was changed".to_owned()),
@@ -495,22 +484,49 @@ impl Run {
         // Test seam: what the operator does while the question waits (a test has no terminal).
         #[cfg(feature = "test-program")]
         if let Some(line) = std::env::var_os("HEARTWOOD_TEST_AT_QUESTION") {
-            let _ = std::process::Command::new("sh")
-                .arg("-c")
-                .arg(line)
-                .status();
+            let _ = Command::new("sh").arg("-c").arg(line).status();
+        }
+        let prepare = || {
+            for profile in &self.profiles {
+                retire_copies(profile)?;
+            }
+            // Only the signed candidate knows its milestones. Never infer a height from logs.
+            if let [profile] = self.profiles.as_slice()
+                && !self.update.rollback
+                && !self.yes()
+                && !self.update.json
+                && chosen.iter().any(chain)
+                && Settings::in_data_dir(&profile.paths.data).path.is_file()
+                && SEALING_HEIGHT.is_none()
+            {
+                let status = Command::new(new)
+                    .args(["internal", "offer-rollback", "--token", &profile.token])
+                    .args(["--network", &profile.network])
+                    .status()
+                    .map_err(message)?;
+                // Older releases do not recognize the optional command (usage error).
+                if !status.success() && status.code() != Some(2) {
+                    return Err("chain recovery did not complete".into());
+                }
+            }
+            swap_in()
+        };
+        let plan = update_run::plan(&self.known, &chosen);
+        let timeout = self.update.sync_timeout;
+        if current {
+            prepare()?;
+            lifecycle::execute(&plan, &ops, timeout, say).map_err(message)?;
+            return Ok(names);
         }
         let ops = UpdateRun {
             ops,
             target: &self.target,
             profiles: &self.profiles,
-            swap_in,
+            swap_in: &prepare,
             swap_back,
-            mark: std::cell::Cell::new(None),
+            mark: std::cell::Cell::new(Mark::now()),
         };
-        let plan = update_run::plan(&self.known, &chosen);
-        update_run::execute(&plan, &ops, self.update.sync_timeout, say)
-            .map_err(|e| e.to_string())?;
+        update_run::execute(&plan, &ops, timeout, say).map_err(message)?;
         if !kept.is_empty() {
             say(format!(
                 "still on the old binary: {} (a crash restart of its supervisor starts the new one)",
@@ -521,7 +537,7 @@ impl Run {
     }
 
     /// The instances chosen by restart flags or individually at the terminal.
-    fn choice(&self) -> Vec<Known> {
+    fn choice(&self) -> Result<Vec<Known>, String> {
         let u = &self.update;
         let flags = [
             (u.restart_relay, Role::Relay),
@@ -529,24 +545,18 @@ impl Run {
             (u.restart_core, Role::Core),
             (u.restart_indexer, Role::Indexer),
         ];
-        let roles: Vec<Role> = flags
-            .iter()
-            .filter(|(on, _)| *on)
-            .map(|(_, r)| *r)
-            .collect();
-        if u.restart || !roles.is_empty() || u.no_restart || !std::io::stdin().is_terminal() {
-            return update_run::chosen(
-                &self.known,
-                &Restart {
-                    all: u.restart,
-                    roles,
-                },
-            );
+        let enabled = flags.into_iter().filter_map(|(on, r)| on.then_some(r));
+        let roles: Vec<_> = enabled.collect();
+        let ask = !self.yes() && stdin().is_terminal();
+        if u.restart || !roles.is_empty() || u.no_restart || !ask {
+            let all = u.restart;
+            let restart = Restart { all, roles };
+            return update_run::chosen(&self.known, &restart).map_err(message);
         }
-        update_run::chosen_by(&self.known, |instance| {
+        Ok(update_run::chosen_by(&self.known, |instance| {
             let question = format!("restart {} on the new binary?", instance.name());
-            std::io::stdin().confirm(&question) == Some(true)
-        })
+            stdin().confirm(&question) == Some(true)
+        }))
     }
 
     /// Refuse a release whose version the version floor in force on this network refuses; without
@@ -554,26 +564,22 @@ impl Run {
     fn floor(&self, version: &str) -> Result<(), String> {
         use heartwood_cli::doctor::seams::NodeView;
         use heartwood_cli::seams::NodeApi;
-        let Some(relay) = self.relay() else {
+        let Some(relay) = self.profiles.first() else {
             return self.unless_yes("no relay instance to read the version floor from");
         };
-        let height = super::all::api_address(&relay)
+        let height = super::all::api_address(relay)
             .ok()
             .and_then(|api| super::all::loopback().last_block(api).ok())
             .map_or(u32::MAX, |block| block.height);
         let view = crate::doctor_view::CoreNodeView::from_process();
-        let floor = view.floor(&relay, version, height);
+        let floor = view.floor(relay, version, height).map(|f| f.refused_now);
         // Test seam: the floor of a network whose files a test cannot have refuses this version.
         #[cfg(feature = "test-program")]
-        let floor = match std::env::var("HEARTWOOD_TEST_FLOOR_REFUSES") {
-            Ok(refused) => Ok(heartwood_cli::doctor::seams::FloorFacts {
-                refused_now: refused == version,
-                refused_from: Vec::new(),
-            }),
-            Err(_) => floor,
-        };
+        let floor = std::env::var("HEARTWOOD_TEST_FLOOR_REFUSES")
+            .map(|v| v == version)
+            .or(floor);
         match floor {
-            Ok(floor) if floor.refused_now => Err(format!(
+            Ok(true) => Err(format!(
                 "the version floor in force on {} refuses version {version}: not installed",
                 self.network
             )),
@@ -584,17 +590,14 @@ impl Run {
 
     /// Warn about, and refuse without `--yes`, a store whose schema is not the new binary's.
     fn schema(&self, new: Option<u32>) -> Result<(), String> {
-        if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some()
+        if SEALING_HEIGHT.is_some()
             && (new != Some(heartwood_database::sealing::PRIMARY_VERSION) || !self.yes())
         {
             return Err("a history upgrade requires --yes and a compatible primary schema".into());
         }
         let mut warnings = Vec::new();
-        let stores: std::collections::BTreeSet<_> = self
-            .profiles
-            .iter()
-            .map(|i| Settings::in_data_dir(&i.paths.data).path)
-            .collect();
+        let path = |i: &Instance| Settings::in_data_dir(&i.paths.data).path;
+        let stores: std::collections::BTreeSet<_> = self.profiles.iter().map(path).collect();
         for path in stores {
             let name = path.display();
             if !path.try_exists().map_err(|e| format!("{name}: {e}"))? {
@@ -617,22 +620,43 @@ impl Run {
         self.unless_yes(&warnings.join("\n"))
     }
 
-    /// The relay instance of the first token.
-    fn relay(&self) -> Option<Instance> {
-        let tokens = &self.update.tokens;
-        let instances = lifecycle::instances(tokens, Some(&self.network)).ok()?;
-        instances.into_iter().find(|i| i.role == Role::Relay)
-    }
-
     fn unless_yes(&self, why: &str) -> Result<(), String> {
-        match self.yes() {
-            true => {
-                eprintln!("warning: {why}");
-                Ok(())
-            }
-            false => Err(format!("{why}: pass --yes to go on")),
+        if !self.yes() {
+            return Err(format!("{why}: pass --yes to go on"));
+        }
+        eprintln!("warning: {why}");
+        Ok(())
+    }
+}
+
+/// Embedded networks can always use their release data, including after binary rollback.
+/// Preserve the join bundle copies in a fresh directory beside the originals.
+fn retire_copies(profile: &Instance) -> Result<(), String> {
+    if heartwood_kernel::config::embedded::embedded(&profile.network).is_none() {
+        return Ok(());
+    }
+    let dir = profile.paths.config.join("crypto");
+    let backup = dir.join(format!("join-{}-{}", now(), std::process::id()));
+    let mut files = Vec::new();
+    for name in ["network.json", "milestones.json"] {
+        let path = dir.join(name);
+        let invalid = || format!("{}: expected a regular join bundle file", path.display());
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() && !dir.is_symlink() => files.push(name),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            _ => return Err(invalid()),
         }
     }
+    if !files.is_empty() {
+        let dest = backup.display();
+        let error = |e| format!("cannot move join bundle copies to {dest}: {e}");
+        fs::create_dir(&backup).map_err(error)?;
+        eprintln!("keeping join bundle copies in {dest}");
+        for name in files {
+            fs::rename(dir.join(name), backup.join(name)).map_err(error)?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether a release `newest` is an update for the `installed` stamp, and the line that says so: a
@@ -652,6 +676,12 @@ fn check_line(installed: &str, newest: &ReleaseTag) -> (bool, String) {
 
 /// What is installed: this binary's release stamp, if it has one.
 fn installed() -> Installed {
+    #[cfg(feature = "test-program")]
+    if let Ok(tag) = std::env::var("HEARTWOOD_TEST_INSTALLED_TAG")
+        && let Ok(tag) = ReleaseTag::parse(&tag)
+    {
+        return Installed::Stamped(tag);
+    }
     match crate::RELEASE.map(ReleaseTag::parse) {
         Some(Ok(tag)) => Installed::Stamped(tag),
         _ => Installed::Unstamped,
@@ -663,46 +693,20 @@ fn trusted_keys(update: &Update) -> Result<TrustedKeys, String> {
     #[cfg(feature = "test-program")]
     if let Some(path) = &update.release_key {
         let der = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let keys = TrustedKeys::from_spki(&[("test", der.as_slice())]);
-        return keys.map_err(|e| e.to_string());
+        return TrustedKeys::from_spki(&[("test", &der)]).map_err(message);
     }
     let _ = update;
-    TrustedKeys::pinned().map_err(|e| e.to_string())
+    TrustedKeys::pinned().map_err(message)
 }
 
 /// The standard output of `program args`, which must exit 0 (its standard error otherwise).
 fn output(program: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> Result<String, String> {
-    let out = std::process::Command::new(program)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("{}: {e}", program.display()))?;
+    let result = Command::new(program).args(args).output();
+    let out = result.map_err(|e| format!("{}: {e}", program.display()))?;
     match out.status.success() {
         true => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
         false => Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()),
     }
-}
-
-/// The command line `instance` restarts with: its unit's `ExecStart` line, or the one its
-/// supervisor recorded (with the passphrase file given to update).
-fn node_argv(ops: &Ops, instance: &Instance) -> Result<Vec<OsString>, ProcessError> {
-    if let Some(unit) = heartwood_cli::systemctl::unit_of(instance)? {
-        let text = unit
-            .file
-            .and_then(|file| std::fs::read_to_string(file).ok());
-        let argv = text.as_deref().and_then(update_run::exec_start);
-        return Ok(argv
-            .unwrap_or_default()
-            .into_iter()
-            .map(Into::into)
-            .collect());
-    }
-    ops.argv(instance)
-}
-
-/// The pid of the running `instance`.
-fn pid_of(instance: &Instance) -> Option<u32> {
-    heartwood_cli::process::status(instance).ok()?.pid
 }
 
 /// The operations of the restart: this binary's role operations, the replacement, and the check
@@ -714,63 +718,33 @@ struct UpdateRun<'a> {
     swap_in: &'a dyn Fn() -> Result<(), String>,
     swap_back: &'a dyn Fn() -> Result<(), String>,
     /// When the binary was last replaced.
-    mark: std::cell::Cell<Option<Mark>>,
-}
-
-impl Lifecycle for UpdateRun<'_> {
-    fn check_start(&self, instance: &Instance) -> Result<(), ProcessError> {
-        self.ops.check_start(instance)
-    }
-
-    fn stop(&self, instance: &Instance) -> Result<Stopped, ProcessError> {
-        self.ops.stop(instance)
-    }
-
-    fn start(&self, instance: &Instance) -> Result<StatusRow, ProcessError> {
-        self.ops.start(instance)
-    }
-
-    fn synced(&self, instance: &Instance) -> Result<bool, String> {
-        self.ops.synced(instance)
-    }
-
-    fn sync_unreadable(&self, instance: &Instance) -> Option<String> {
-        self.ops.sync_unreadable(instance)
-    }
-
-    fn how(&self, instance: &Instance) -> &'static str {
-        self.ops.how(instance)
-    }
-
-    fn wants_stopped(&self, instance: &Instance) -> Option<Instance> {
-        self.ops.wants_stopped(instance)
-    }
+    mark: std::cell::Cell<Mark>,
 }
 
 impl UpdateOps for UpdateRun<'_> {
+    fn roles(&self) -> &dyn Lifecycle {
+        &self.ops
+    }
+
     fn forger_start_command(&self, instance: &Instance) -> String {
         let unit = heartwood_cli::systemctl::unit_of(instance).ok().flatten();
-        update_run::forger_start_command(
-            instance,
-            unit.as_ref(),
-            self.ops.passphrases.passphrase_file.as_deref(),
-        )
+        update_run::forger_start_command(instance, unit.as_ref(), self.ops.file(instance))
     }
 
     fn binary_rollback_safe(&self) -> bool {
-        heartwood_crypto::managers::config::SEALING_HEIGHT.is_none()
+        SEALING_HEIGHT.is_none()
     }
 
     fn swap(&self) -> Result<(), String> {
         let _locks = crate::app::store_upgrade::stopped(self.profiles)?;
         (self.swap_in)()?;
-        self.mark.set(Some(Mark::now()));
+        self.mark.set(Mark::now());
         Ok(())
     }
 
     fn swap_back(&self) -> Result<(), String> {
         (self.swap_back)()?;
-        self.mark.set(Some(Mark::now()));
+        self.mark.set(Mark::now());
         Ok(())
     }
 
@@ -778,10 +752,10 @@ impl UpdateOps for UpdateRun<'_> {
     /// from its start time and its program, never from the node's own `/proc/<pid>/exe`
     /// ([`update_run::runs_new_file`]).
     fn runs_target(&self, instance: &Instance, pid: Option<u32>) -> Result<(), String> {
-        let mark = self.mark.get().ok_or("the binary was not replaced")?;
+        let mark = self.mark.get();
         let mut last = Err("its process id is not known".to_owned());
         for _ in 0..100 {
-            let pid = pid.or_else(|| pid_of(instance));
+            let pid = pid.or_else(|| heartwood_cli::process::status(instance).ok()?.pid);
             last = pid.map_or(last, |pid| {
                 update_run::runs_new_file(instance, pid, self.target, mark)
             });
@@ -876,7 +850,7 @@ mod tests {
                     passphrases: update.passphrases,
                     quiet: true,
                 };
-                let argv = node_argv(&ops, &instance).unwrap();
+                let argv = update_run::restart_argv(&instance, ops.file(&instance)).unwrap();
                 let expected = match role {
                     Role::Forger | Role::Core if forger => "/explicit-forger",
                     Role::Relay | Role::Indexer if relay => "/explicit-relay",
@@ -895,6 +869,28 @@ mod tests {
             }
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_network_without_embedded_files_keeps_its_own_configuration() {
+        use heartwood_cli::instance::{InstanceFlags, resolve};
+
+        let dir = std::env::temp_dir().join(format!("hw-update-network-{}", std::process::id()));
+        let flags = InstanceFlags {
+            token: Some("update-network".into()),
+            network: Some("devnet".into()),
+        };
+        let profile = resolve(Role::Relay, &flags, &|_| None, &dir, &dir).unwrap();
+        let crypto = profile.paths.config.join("crypto");
+        fs::create_dir_all(&crypto).unwrap();
+        for file in ["milestones.json", "network.json"] {
+            fs::write(crypto.join(file), file).unwrap();
+        }
+        retire_copies(&profile).unwrap();
+        for file in ["milestones.json", "network.json"] {
+            assert_eq!(fs::read_to_string(crypto.join(file)).unwrap(), file);
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -1688,7 +1688,7 @@ never be read for its sync: the wait fails at once, with `--no-wait` named when 
   earlier in the same run (as `start all --forger` does), is refused before anything is stopped, with
   `<forger>: its unit wants <relay>, which does not run: ...` and the advice to start the relay with
   `heartwood start relay`, wait until it is synced, and run the command again. This is the case of
-  `restart all` and `update --restart` with only the forger running.
+  `restart all` and `update --restart-forger` with only the forger running.
 - **A token twice.** `--token` given twice with the same token (from `config.json` and on the command
   line) is one token: its roles are stopped, started and listed once.
 - **A node that dies at its start.** `heartwood <role> start`, `restart` and `start all` watch the node
@@ -1961,7 +1961,7 @@ You run it, and `--yes --restart` makes it run without questions. The release th
 ```text
 heartwood update --check                   is a newer release published? changes nothing
 heartwood update                           the newest release, with a question for each running role
-heartwood update --yes --restart           the newest release, every running role restarted, no question
+heartwood update --yes --restart           install and start compatible known roles without prompting
 heartwood update --to v0.2.0-testnet.1     that release once published
 heartwood update --rollback                put the previous binary back
 heartwood update --reinstall               download, check and install the installed release again
@@ -1974,8 +1974,8 @@ heartwood update --reinstall               download, check and install the insta
 | `--rollback` | Puts `heartwood.prev` back and restarts as an update does (below) |
 | `--reinstall` | Downloads, checks and installs the installed release again |
 | `--release-dir DIR` | Reads the release's files and the channel file from `DIR` instead of downloading them (a machine without internet access) |
-| `--yes`, `-y`; `--force` | Confirms without asking. `--force` is the same; it does not choose what is restarted |
-| `--restart` | Restarts every running role of the tokens on the new binary; refused together with the `--restart-<role>` flags, which choose roles one by one |
+| `--yes`, `-y`; `--force` | Skips all update prompts. Choose restarts separately. Never consents to a chain rollback |
+| `--restart` | Restarts running roles on the new binary and starts compatible stopped roles, including forgers. Cannot be combined with `--restart-<role>` |
 | `--restart-relay`, `--restart-core` | Restarts the relay (or the core) and the running forger of its token: the forger is stopped first and started after the relay's sync |
 | `--restart-forger` | Restarts the forger, only one that runs; it starts after its running relay is synced |
 | `--restart-indexer` | Restarts the indexer |
@@ -2050,12 +2050,15 @@ use the binary and that it will not restart (`also uses this binary, not restart
 `restart: <names>`, and asks `go on?` unless `--yes` or `--force` is given. Without a terminal and
 without `--yes` it changes nothing (`no terminal to confirm on: pass --yes`).
 
-**Which roles it restarts.** Only roles that run now. For each known stopped forger, it prints
-`<name> is not running: update leaves it stopped`. The flags `--restart` and `--restart-<role>`
-apply across the selected tokens. Without a restart flag, the terminal asks
-`restart <name> on the new binary?` for each running instance. A yes applies only to that
-instance. Choosing a relay or core also restarts its own running forger. Check the list before
-confirming. With no restart flag and no terminal, or with `--no-restart`, it restarts nothing.
+**Which roles it restarts.** For the selected tokens, `--restart` includes stopped roles known
+from a supervisor record or service unit. It uses the same relay and core selection as
+`start all --forger`. If the installed release is already current, it starts only stopped roles.
+**Check that no other machine is forging with the same keys before using this flag.**
+
+The individual `--restart-<role>` flags and the interactive questions select running roles only.
+Choosing a relay or core also restarts its own running forger. Unselected stopped forgers stay
+stopped. Without a restart flag, the terminal asks about each running instance separately.
+With `--yes` alone or with `--no-restart`, the updater restarts nothing.
 For instances left running it says
 `still on the old binary: <names> (a crash restart of its supervisor starts the new one)`.
 
@@ -2079,12 +2082,25 @@ of both files and the time. The updater then renames the new file over the path.
 fails before that rename, the earlier rollback file and record stay available. Unit files that
 name the path need no change.
 
-**When the new release does not start.** A relay or core that does not come up on the new file is
-stopped, `heartwood.prev` is put back and started again, its sync waited for, and its forger started
-only once it is synced; the update exits with status 1 and says
-`...: rolled back to the previous binary`. `update` never deletes the database and never touches the
-forger's signing record; it keeps nothing but the database in place and the previous binary
-(`heartwood.prev`), and has no option that copies the database: copy it yourself, as below. A release that changes the store in place at its first start cannot be undone
+**Join files.** On networks built into the binary, the updater moves the selected profiles'
+`crypto/network.json` and `crypto/milestones.json` into a fresh `crypto/join-<time>-<pid>/` directory
+before the switch. It prints the backup path. Both binaries use their own network files, including
+after a failed update. Networks that require files on disk keep them in place.
+
+**Missed activation.** Stop the node and back up the database before any chain rollback.
+For example, if the first missing milestone is at height 36000, use the release that knows it
+and run `heartwood snapshot rollback --height 36000`. This removes the affected round and all
+later blocks. During an interactive update of one profile, a compatible release can offer this
+command while the roles are stopped. It checks the local store and finality anchor, shows the
+target height and asks separately before deleting blocks. Declining aborts the update.
+`--yes`, `--force` and `--json` skip the offer. If rollback is refused, check the network and
+resync from a trusted source.
+
+**When the new release does not start.** When safe, the updater stops the attempted starts,
+puts `heartwood.prev` back and restores only the roles it stopped. It waits for a previously
+running relay to sync before restarting its forger. The update exits with status 1. Check
+`heartwood status` and any `left stopped` instructions. Binary rollback does not reverse a
+chain rollback or change the forger's signing record. A release that changes the store in place at its first start cannot be undone
 by a rollback: when step 9 warns, or the announcement says the store changes, stop the forger and the
 relay (`heartwood stop all`), copy `<data>/database` as in step 3 above, run
 `heartwood update --yes`, then `heartwood start all --forger`.

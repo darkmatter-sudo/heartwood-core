@@ -20,8 +20,8 @@ use heartwood_cli::seams::{Instance, Role, StatusRow, SupervisedStatus};
 use heartwood_cli::supervisor::manager::Scope;
 use heartwood_cli::systemctl::UnitNode;
 use heartwood_cli::update_run::{
-    Mark, Restart, UpdateOps, check_program, chosen, chosen_by, exec_start, execute,
-    forger_start_command, plan, started_after, users_of,
+    Mark, Restart, UpdateOps, check_program, chosen_by, exec_start, execute, forger_start_command,
+    plan, started_after, users_of,
 };
 
 fn instance(token: &str, role: Role) -> Instance {
@@ -56,6 +56,8 @@ struct Fake {
     check_fails: Option<&'static str>,
     /// The role whose start fails.
     start_fails: Option<&'static str>,
+    restore_fails: Option<&'static str>,
+    raced: Option<&'static str>,
     /// The role that does not run the new file (until the old one is back).
     wrong_file: Option<&'static str>,
     /// The roles found stopped already at their stop (stopped by another hand since the plan).
@@ -110,7 +112,17 @@ impl Lifecycle for Fake {
 
     fn start(&self, instance: &Instance) -> Result<StatusRow, ProcessError> {
         self.log(format!("start {}", instance.name()));
-        if self.is(self.start_fails, instance) && !self.swapped_back.get() {
+        if self.is(self.raced, instance) {
+            return Err(ProcessError::AlreadyRunning {
+                name: instance.name(),
+            });
+        }
+        let failure = if self.swapped_back.get() {
+            self.restore_fails
+        } else {
+            self.start_fails
+        };
+        if self.is(failure, instance) {
             let reason = "it exited at its start: store schema 5, this binary reads 4".into();
             return Err(ProcessError::Refused {
                 name: instance.name(),
@@ -146,6 +158,10 @@ impl Lifecycle for Fake {
 }
 
 impl UpdateOps for Fake {
+    fn roles(&self) -> &dyn Lifecycle {
+        self
+    }
+
     fn binary_rollback_safe(&self) -> bool {
         !self.incompatible
     }
@@ -199,6 +215,10 @@ fn relay_and_forger() -> Vec<Known> {
         known("heartwood", Role::Relay, true),
         known("heartwood", Role::Forger, true),
     ]
+}
+
+fn chosen(known: &[Known], restart: &Restart) -> Vec<Known> {
+    heartwood_cli::update_run::chosen(known, restart).unwrap()
 }
 
 fn all() -> Restart {
@@ -315,15 +335,24 @@ fn a_core_alone_is_stopped_replaced_and_started_with_no_wait() {
 }
 
 #[test]
-fn a_forger_that_does_not_run_is_never_started_and_unchosen_roles_are_left_alone() {
+fn a_stopped_forger_starts_only_with_explicit_restart_and_after_sync() {
     let roles = vec![
         known("heartwood", Role::Relay, true),
         known("heartwood", Role::Forger, false),
     ];
     let steps = plan(&roles, &chosen(&roles, &all()));
-    let fake = Fake::default();
+    let fake = Fake {
+        synced: true,
+        ..Fake::default()
+    };
     assert_eq!(run(&steps, &fake).0, Ok(()));
-    assert!(!fake.acts().iter().any(|c| c.contains("forger")));
+    assert!(!fake.acts().contains(&"stop heartwood-devnet-forger".into()));
+    assert!(fake.acts().windows(2).any(|w| w
+        == [
+            "synced? heartwood-devnet-relay",
+            "start heartwood-devnet-forger"
+        ]));
+    assert_eq!(chosen(&roles, &only(Role::Relay)), roles[..1]);
     // Only the indexer chosen: the running relay and forger are not touched.
     let mut roles = relay_and_forger();
     roles.push(known("heartwood", Role::Indexer, true));
@@ -852,4 +881,166 @@ fn schema_change_never_restarts_the_incompatible_binary() {
             usize::from(!failed_swap)
         );
     }
+}
+
+#[test]
+fn explicit_restart_starts_both_roles_but_only_restores_those_that_ran() {
+    for relay in [true, false] {
+        for forger in [true, false] {
+            let roles = [
+                known("node", Role::Relay, relay),
+                known("node", Role::Forger, forger),
+            ];
+            let steps = plan(&roles, &chosen(&roles, &all()));
+            let fine = Fake {
+                synced: true,
+                ..Fake::default()
+            };
+            run(&steps, &fine).0.unwrap();
+            let acts = fine.acts();
+            assert_eq!(acts.contains(&"stop node-devnet-relay".into()), relay);
+            assert_eq!(acts.contains(&"stop node-devnet-forger".into()), forger);
+            assert!(acts.ends_with(&[
+                "start node-devnet-relay".into(),
+                "exe? node-devnet-relay".into(),
+                "synced? node-devnet-relay".into(),
+                "start node-devnet-forger".into(),
+                "exe? node-devnet-forger".into(),
+            ]));
+            for failed in ["relay", "forger", "swap"] {
+                let fake = Fake {
+                    start_fails: Some(failed),
+                    swap_fails: failed == "swap",
+                    synced: true,
+                    ..Fake::default()
+                };
+                let why = run(&steps, &fake).0.unwrap_err();
+                assert!(!why.contains("left stopped:"), "{why}");
+                let acts = fake.acts();
+                let pivot = if failed == "swap" {
+                    "swap"
+                } else {
+                    "swap back"
+                };
+                let at = acts.iter().position(|call| call == pivot).unwrap();
+                let restored = &acts[at + 1..];
+                assert_eq!(
+                    restored.contains(&"start node-devnet-relay".into()),
+                    relay,
+                    "{acts:?}"
+                );
+                assert_eq!(
+                    restored.contains(&"start node-devnet-forger".into()),
+                    forger,
+                    "{acts:?}"
+                );
+                if relay && forger {
+                    let expected = ["synced? node-devnet-relay", "start node-devnet-forger"];
+                    assert!(restored.windows(2).any(|w| w == expected));
+                } else if !relay {
+                    assert!(!restored.contains(&"synced? node-devnet-relay".into()));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_partial_stop_restores_the_forger_only_after_sync() {
+    let roles = relay_and_forger();
+    let fake = Fake {
+        stop_fails: Some("relay"),
+        synced: true,
+        ..Fake::default()
+    };
+    let why = run(&plan(&roles, &roles), &fake).0.unwrap_err();
+    assert!(!why.contains("left stopped:"), "{why}");
+    assert_eq!(
+        fake.acts(),
+        [
+            "stop heartwood-devnet-forger",
+            "stop heartwood-devnet-relay",
+            "synced? heartwood-devnet-relay",
+            "start heartwood-devnet-forger",
+            "exe? heartwood-devnet-forger"
+        ]
+    );
+}
+
+#[test]
+fn a_failed_start_in_one_profile_does_not_strand_the_next_on_rollback() {
+    let roles = [
+        known("one", Role::Relay, true),
+        known("two", Role::Relay, true),
+        known("two", Role::Forger, true),
+    ];
+    let fake = Fake {
+        start_fails: Some("one-devnet-relay"),
+        synced: true,
+        ..Fake::default()
+    };
+    let why = run(&plan(&roles, &roles), &fake).0.unwrap_err();
+    assert!(!why.contains("left stopped:"), "{why}");
+    assert!(fake.acts().ends_with(&[
+        "start one-devnet-relay".into(),
+        "exe? one-devnet-relay".into(),
+        "start two-devnet-relay".into(),
+        "exe? two-devnet-relay".into(),
+        "synced? two-devnet-relay".into(),
+        "start two-devnet-forger".into(),
+        "exe? two-devnet-forger".into()
+    ]));
+}
+
+#[test]
+fn failed_restoration_of_one_relay_does_not_block_another_profiles_forger() {
+    let roles = [
+        known("one", Role::Relay, true),
+        known("one", Role::Forger, true),
+        known("two", Role::Relay, true),
+        known("two", Role::Forger, true),
+    ];
+    let fake = Fake {
+        start_fails: Some("one-devnet-relay"),
+        restore_fails: Some("one-devnet-relay"),
+        synced: true,
+        ..Fake::default()
+    };
+    let why = run(&plan(&roles, &roles), &fake).0.unwrap_err();
+    assert!(why.contains("one-devnet-forger"), "{why}");
+    assert!(why.contains("one-devnet-relay"), "{why}");
+    assert!(!why.contains("two-devnet"), "{why}");
+    let acts = fake.acts();
+    assert!(!acts.contains(&"start one-devnet-forger".into()));
+    assert!(acts.contains(&"start two-devnet-forger".into()));
+}
+
+#[test]
+fn a_timeout_names_the_requested_forger_even_when_it_was_down_before_the_update() {
+    let roles = [
+        known("node", Role::Relay, false),
+        known("node", Role::Forger, false),
+    ];
+    let why = run(&plan(&roles, &chosen(&roles, &all())), &Fake::default())
+        .0
+        .unwrap_err();
+    assert!(why.contains("left stopped: node-devnet-forger"), "{why}");
+    assert!(why.contains("heartwood forger start --token node"), "{why}");
+}
+
+#[test]
+fn a_stopped_role_started_elsewhere_during_the_update_is_never_stopped_by_rollback() {
+    let roles = [known("node", Role::Relay, false)];
+    let fake = Fake {
+        raced: Some("relay"),
+        ..Fake::default()
+    };
+    let why = run(&plan(&roles, &chosen(&roles, &all())), &fake)
+        .0
+        .unwrap_err();
+    assert!(why.contains("already running"), "{why}");
+    assert_eq!(
+        fake.acts(),
+        ["swap", "start node-devnet-relay", "swap back"]
+    );
 }

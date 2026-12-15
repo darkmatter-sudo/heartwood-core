@@ -23,19 +23,7 @@ pub fn stopped(profiles: &[Instance]) -> Result<Vec<File>, String> {
         if !selected.insert(&profile.paths.data) {
             continue;
         }
-        supervisor::run_dir(profile).map_err(text)?;
-        for role in [Role::Forger, Role::Indexer, Role::Relay, Role::Core] {
-            let instance = Instance {
-                role,
-                ..profile.clone()
-            };
-            for path in [instance.supervisor_lock_path(), instance.lock_path()] {
-                let file = supervisor::signals::take_lock(&path)
-                    .map_err(text)?
-                    .ok_or_else(|| format!("stop {} before upgrading history", instance.name()))?;
-                locks.push(file);
-            }
-        }
+        locks.extend(lock_roles(profile)?);
     }
     let mut plans = Vec::new();
     for profile in profiles {
@@ -59,20 +47,13 @@ pub fn stopped(profiles: &[Instance]) -> Result<Vec<File>, String> {
         let files = crate::config::load_node_crypto(&profile.network, &profile.paths.config)?;
         let (pin, genesis) = pinned_genesis(&files)?;
         let rules = NetworkRules::new(&files, &pin);
-        if !files
-            .milestones
-            .entries()
-            .iter()
-            .any(|e| e.height == height)
-        {
+        let entries = files.milestones.entries();
+        if !entries.iter().any(|e| e.height == height) {
             return Err("missing sealing milestone".into());
         }
-        let external = anchor::read(
-            &anchor::path_in(data),
-            files.network.chain_id,
-            &pin.genesis_hash,
-        )
-        .map_err(text)?;
+        let path = anchor::path_in(data);
+        let chain = files.network.chain_id;
+        let external = anchor::read(&path, chain, &pin.genesis_hash).map_err(text)?;
         let (total, free) = rules.history_volume(data).ok_or("unknown store capacity")?;
         let mut size = 0u64;
         for path in [&settings.path, &index] {
@@ -92,16 +73,13 @@ pub fn stopped(profiles: &[Instance]) -> Result<Vec<File>, String> {
             let mut store = ChainStore::open_sealing(trial, height).map_err(text)?;
             restore::check_before_clear(store.database(), &rules, &pin, &genesis).map_err(text)?;
             let restored = restore::restore(&mut store, &rules, &pin, &genesis).map_err(text)?;
-            if let Some(a) = external
-                && (a.height > restored.state.finalized_height().unwrap_or(0)
-                    || store
-                        .database()
-                        .block_id_at(a.height)
-                        .map_err(text)?
-                        .as_ref()
-                        != Some(a.block_id.as_bytes()))
-            {
-                return Err("backup conflicts with external finality anchor".into());
+            if let Some(a) = external {
+                let id = store.database().block_id_at(a.height).map_err(text)?;
+                if a.height > restored.state.finalized_height().unwrap_or(0)
+                    || id.as_ref() != Some(a.block_id.as_bytes())
+                {
+                    return Err("backup conflicts with external finality anchor".into());
+                }
             }
             Ok(())
         };
@@ -112,5 +90,22 @@ pub fn stopped(profiles: &[Instance]) -> Result<Vec<File>, String> {
         }
     }
     Upgrade::apply(&plans).map_err(text)?;
+    Ok(locks)
+}
+
+/// Hold all process and supervisor locks during an offline store operation.
+pub(crate) fn lock_roles(profile: &Instance) -> Result<Vec<File>, String> {
+    let mut locks = Vec::new();
+    supervisor::run_dir(profile).map_err(text)?;
+    let mut instance = profile.clone();
+    for role in [Role::Forger, Role::Indexer, Role::Relay, Role::Core] {
+        instance.role = role;
+        for path in [instance.supervisor_lock_path(), instance.lock_path()] {
+            let file = supervisor::signals::take_lock(&path)
+                .map_err(text)?
+                .ok_or_else(|| format!("stop {} before upgrading history", instance.name()))?;
+            locks.push(file);
+        }
+    }
     Ok(locks)
 }

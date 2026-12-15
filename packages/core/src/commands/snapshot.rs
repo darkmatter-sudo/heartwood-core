@@ -25,8 +25,9 @@ use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
 use heartwood_blockchain::ChainStore;
-use heartwood_blockchain::rollback;
+use heartwood_blockchain::{milestones, rollback};
 use heartwood_cli::instance::{InstanceFlags, resolve};
+use heartwood_cli::recovery::Confirm;
 use heartwood_cli::supervisor::{run_dir, signals::take_lock};
 use heartwood_crypto::Milestones;
 use heartwood_database::ChainRead;
@@ -62,16 +63,20 @@ pub struct RollbackFlags {
 /// Run `command`; the process's exit status.
 pub fn run(command: SnapshotCommand) -> ExitCode {
     let SnapshotCommand::Rollback(flags) = command;
-    match roll_back(&flags) {
+    run_with(flags, None)
+}
+
+/// An update may offer a guarded rollback in the verified release.
+pub(super) fn run_with(flags: RollbackFlags, offer: Option<&mut dyn Confirm>) -> ExitCode {
+    match roll_back(&flags, offer) {
         Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::from(1),
+        Ok(false) => ExitCode::FAILURE,
         Err(error) => crate::exit(Err(error)),
     }
 }
 
-/// The rollback `flags` ask for: whether it was made, else it was refused with the reference's
-/// lines logged; an error when the command cannot run.
-fn roll_back(flags: &RollbackFlags) -> Result<bool, String> {
+fn roll_back(flags: &RollbackFlags, offer: Option<&mut dyn Confirm>) -> Result<bool, String> {
+    let request = (flags.height, flags.number);
     let (process, home, cwd) = process_context()?;
     let env = |name: &str| std::env::var(name).ok();
     let role = heartwood_cli::Role::Relay;
@@ -83,9 +88,12 @@ fn roll_back(flags: &RollbackFlags) -> Result<bool, String> {
     }
     run_dir(&instance).map_err(text)?;
     let running = format!("The \"{}\" process is already running", instance.name());
-    let _lock = take_lock(&instance.lock_path())
-        .map_err(text)?
-        .ok_or(running)?;
+    let _locks = if offer.is_some() {
+        crate::app::store_upgrade::lock_roles(&instance)?
+    } else {
+        let lock = take_lock(&instance.lock_path()).map_err(text)?;
+        vec![lock.ok_or(running)?]
+    };
     // The lock is held, so a pid file that is there names no running relay but one that died
     // without removing it; it goes, so that `relay stop` never signals the process it names.
     let _ = std::fs::remove_file(instance.pid_path());
@@ -103,9 +111,7 @@ fn roll_back(flags: &RollbackFlags) -> Result<bool, String> {
     let _logs = heartwood_logger::init(&logger, &base.paths.log, &stem).map_err(text)?;
     let data = &instance.paths.data;
     let chain = (files.network.chain_id, files.network.genesis_hash);
-    let request = (flags.height, flags.number);
-    let mut logged = |level, line| log([(level, line)]);
-    roll_back_in(data, chain, &files.milestones, request, &mut logged)
+    guarded(data, chain, &files.milestones, request, &mut log, offer)
 }
 
 /// The rollback `request` asks for on the store of the data directory `data`, which must hold the
@@ -123,49 +129,75 @@ fn roll_back(flags: &RollbackFlags) -> Result<bool, String> {
 /// The store's error, or the text of a store that is not this network's or has no block.
 pub fn roll_back_in(
     data: &Path,
+    chain: (u64, Option<[u8; 32]>),
+    milestones: &Milestones,
+    request: (Option<i64>, Option<i64>),
+    log: &mut dyn FnMut(Level, String),
+) -> Result<bool, String> {
+    guarded(data, chain, milestones, request, log, None)
+}
+
+/// In offer mode derive the request from the store alone. A clean store needs no action.
+pub fn guarded(
+    data: &Path,
     (chain_id, genesis_hash): (u64, Option<[u8; 32]>),
     milestones: &Milestones,
     request: (Option<i64>, Option<i64>),
     log: &mut dyn FnMut(Level, String),
+    offer: Option<&mut dyn Confirm>,
 ) -> Result<bool, String> {
     let settings = Settings::in_data_dir(data);
     // Keep the instance lock throughout. Refusals must leave even a version 3 store untouched.
     let mut reader = Reader::for_recovery(&settings).map_err(text)?;
     let snapshot = reader.snapshot().map_err(text)?;
     let meta = snapshot.meta().map_err(text)?;
-    let ours = |hash: &[u8; 32]| {
-        meta.as_ref()
-            .is_some_and(|meta| meta.chain_id == chain_id && meta.genesis_id == *hash)
-    };
-    let Some(genesis) = genesis_hash.filter(ours) else {
+    let Some(genesis) = genesis_hash
+        .filter(|id| meta.is_some_and(|m| m.chain_id == chain_id && m.genesis_id == *id))
+    else {
         return Err(format!(
             "{} is not this network's store",
             settings.path.display()
         ));
     };
-    let tip = snapshot
-        .last_block()
-        .map_err(text)?
-        .ok_or("the store has no block")?
-        .block;
+    let last = snapshot.last_block().map_err(text)?;
+    let tip = last.ok_or("the store has no block")?.block;
     let current = tip.height;
     // The first milestone entry is compared as at the start, a marker of an owed finality anchor
     // write refuses the rollback, and on a network that enforces finality the anchor file is
     // judged, before anything is deleted.
     let chain = (chain_id, genesis);
+    let request = if offer.is_some() {
+        let stored = snapshot.milestone_entries().map_err(text)?;
+        let entries = milestones::entry_rows(milestones);
+        let Some(height) = milestones::first_changed(&stored, &entries, current) else {
+            return Ok(true);
+        };
+        let error = heartwood_blockchain::StartError::Milestones { height };
+        if stored.iter().any(|entry| entry.height == height) {
+            return Err(text(error));
+        }
+        log(Level::Error, text(error));
+        (Some(i64::from(height)), None)
+    } else {
+        request
+    };
     let guarded = rollback::plan_judged(&snapshot, request, current, milestones, data, chain);
     let refused = match guarded {
         Ok(plan) => {
+            if let Some(input) = offer {
+                let (height, target, path) = (plan.requested, plan.target, data.display());
+                let question = format!(
+                    "Run `heartwood snapshot rollback --height {height}` in {path}? This rewinds the tip from {current} to {target}. Confirm only after backing up."
+                );
+                if input.confirm(&question) != Some(true) {
+                    return Err("chain rollback declined".into());
+                }
+            }
             drop(snapshot);
             drop(reader);
             let mut store = ChainStore::open(&settings).map_err(text)?;
-            if store
-                .database()
-                .last_block()
-                .map_err(text)?
-                .map(|block| block.block)
-                != Some(tip)
-            {
+            let last = store.database().last_block().map_err(text)?;
+            if last.map(|b| b.block) != Some(tip) {
                 return Err("the store changed while planning the rollback".to_owned());
             }
             // The first lines are logged before anything is deleted, the last after.
@@ -197,11 +229,9 @@ fn text(error: impl Display) -> String {
 }
 
 /// Log `lines`, each at its level (the rollback's are info or error lines).
-fn log(lines: impl IntoIterator<Item = (Level, String)>) {
-    for (level, line) in lines {
-        match level {
-            Level::Error => heartwood_kernel::error!("{line}"),
-            _ => heartwood_kernel::info!("{line}"),
-        }
+fn log(level: Level, line: String) {
+    match level {
+        Level::Error => heartwood_kernel::error!("{line}"),
+        _ => heartwood_kernel::info!("{line}"),
     }
 }

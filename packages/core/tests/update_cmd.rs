@@ -174,6 +174,10 @@ impl Home {
 
     /// `heartwood update` with the release directory, the test key and `args`.
     fn update(&self, args: &[&str]) -> Output {
+        self.updater(args).output().unwrap()
+    }
+
+    fn updater(&self, args: &[&str]) -> Command {
         let (dir, key) = (self.release(), self.dir.join("key.der"));
         let mut all = vec!["update", "--network", "testnet", "--release-dir"];
         all.extend([
@@ -182,7 +186,7 @@ impl Home {
             key.to_str().unwrap(),
         ]);
         all.extend(args);
-        self.run(&all)
+        self.command(&all)
     }
 
     /// A channel file naming `newest`, issued `issued` seconds from now and valid for `days`.
@@ -1219,7 +1223,7 @@ fn update_names_each_known_stopped_forger() {
     }
     let stdout = ok(&home.update(&[
         "--yes",
-        "--restart",
+        "--no-restart",
         "--token",
         "heartwood",
         "--token",
@@ -1364,4 +1368,201 @@ fn a_rollback_to_a_binary_the_version_floor_refuses_is_refused_and_nothing_chang
     );
     assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
     assert!(home.dir.join("bin/heartwood.prev").exists());
+}
+
+#[test]
+fn yes_restart_with_closed_stdin_starts_a_stopped_supervised_role() {
+    for role in ["relay", "forger"] {
+        let home = Home::new(&format!("restart-stopped-{role}"));
+        let pass = home.sealed_node_key();
+        if role == "forger" {
+            home.sealed_forger_key(&pass);
+        }
+        home.start(role, &pass);
+        ok(&home.run(&[role, "stop", "--network", "testnet"]));
+        assert_eq!(home.status(role), "stopped");
+        home.channel(TAG, -86_400, 180);
+        home.publish(&wrapper(TAG), &home.key);
+        let stdout = ok(&home.update(&["--yes", "--restart"]));
+        assert!(
+            !stdout.contains("go on?") && !stdout.contains("restart: nothing"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!("started heartwood-testnet-{role}")),
+            "{stdout}"
+        );
+        assert_eq!(home.status(role), "online");
+    }
+}
+
+#[test]
+fn only_an_install_moves_the_selected_join_copies_and_keeps_every_byte() {
+    let home = Home::new("join-copies");
+    let crypto = home.dir.join("config/heartwood/testnet/crypto");
+    fs::create_dir_all(&crypto).unwrap();
+    let milestone = crypto.join("milestones.json");
+    let network = crypto.join("network.json");
+    let extra = crypto.join("genesisBlock.json");
+    let other = home.dir.join("config/other/testnet/crypto");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("network.json"), "untouched").unwrap();
+    fs::write(&milestone, b"earlier milestones\n").unwrap();
+    fs::write(&network, b"earlier network\n").unwrap();
+    fs::write(&extra, b"genesis").unwrap();
+    home.good_release();
+    ok(&home.update(&["--check", "--yes", "--restart"]));
+    assert!(network.exists() && milestone.exists());
+    let refusal = home.update(&["--restart"]);
+    assert!(!refusal.status.success());
+    assert!(network.exists() && milestone.exists());
+    let out = home.update(&["--yes", "--restart"]);
+    ok(&out);
+    assert!(!network.exists() && !milestone.exists());
+    let saved = fs::read_dir(&crypto)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_dir())
+        .unwrap();
+    assert!(text(&out.stderr).contains(saved.to_str().unwrap()));
+    assert_eq!(
+        fs::read(saved.join("network.json")).unwrap(),
+        b"earlier network\n"
+    );
+    assert_eq!(
+        fs::read(saved.join("milestones.json")).unwrap(),
+        b"earlier milestones\n"
+    );
+    fs::write(&network, b"another copy").unwrap();
+    ok(&rollback(&home));
+    assert!(!network.exists());
+    assert_eq!(
+        fs::read(saved.join("network.json")).unwrap(),
+        b"earlier network\n"
+    );
+    assert_eq!(fs::read(&extra).unwrap(), b"genesis");
+    assert_eq!(fs::read(other.join("network.json")).unwrap(), b"untouched");
+}
+
+#[test]
+fn a_non_file_in_the_join_bundle_refuses_the_swap_before_moving_any_copy() {
+    let home = Home::new("join-nonfile");
+    let crypto = home.dir.join("config/heartwood/testnet/crypto");
+    fs::create_dir_all(&crypto).unwrap();
+    let network = crypto.join("network.json");
+    fs::write(&network, "unchanged").unwrap();
+    std::os::unix::fs::symlink(&network, crypto.join("milestones.json")).unwrap();
+    home.good_release();
+    let before = home.inode(&home.bin());
+    refused(
+        &home.update(&["--yes", "--restart"]),
+        1,
+        "regular join bundle file",
+    );
+    assert_eq!(home.inode(&home.bin()), before);
+    assert_eq!(fs::read(network).unwrap(), b"unchanged");
+}
+
+#[test]
+fn restart_on_the_current_release_starts_a_stopped_relay_without_reinstalling() {
+    let home = Home::new("up-to-date-start");
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    ok(&home.run(&["relay", "stop", "--network", "testnet"]));
+    let before = home.inode(&home.bin());
+    home.channel(TAG, -86_400, 180);
+    let restart = || {
+        let mut cmd = home.updater(&["--yes", "--restart"]);
+        ok(&cmd
+            .env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
+            .output()
+            .unwrap())
+    };
+    let out = restart();
+    assert!(out.contains("up to date"), "{out}");
+    assert!(out.contains("started heartwood-testnet-relay"), "{out}");
+    assert_eq!(home.status("relay"), "online");
+    let again = restart();
+    assert!(!again.contains("started"), "{again}");
+    assert_eq!(home.inode(&home.bin()), before);
+}
+
+#[test]
+fn yes_on_a_terminal_skips_role_selection_and_never_prompts_for_data_changes() {
+    use std::io::IsTerminal;
+
+    let home = Home::new("yes-terminal");
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    home.channel(TAG, -86_400, 180);
+    home.publish(&wrapper(TAG), &home.key);
+    let tty = fs::File::open("/dev/ptmx").unwrap();
+    assert!(tty.is_terminal());
+    let out = home.updater(&["--yes"]).stdin(tty).output().unwrap();
+    let stdout = ok(&out);
+    assert!(!stdout.contains("(y/N)"), "{stdout}");
+    assert!(stdout.contains("restart: nothing"), "{stdout}");
+    assert_eq!(home.status("relay"), "online");
+}
+
+#[test]
+fn the_candidate_refuses_to_offer_chain_changes_without_a_terminal() {
+    let home = Home::new("offer-terminal");
+    let out = home.run(&[
+        "internal",
+        "offer-rollback",
+        "--token",
+        "heartwood",
+        "--network",
+        "testnet",
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn a_refused_offer_from_the_staged_release_restores_the_original_relay_before_swap() {
+    let home = Home::new("offer-declined");
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    let before = home.inode(&home.bin());
+    let old_pid = home.pid("relay");
+    let dir = home.dir.join("data/heartwood/testnet/database");
+    fs::create_dir_all(&dir).unwrap();
+    let db = rusqlite::Connection::open(dir.join("blockchain.db")).unwrap();
+    db.pragma_update(None, "user_version", 4).unwrap();
+    drop(db);
+    home.channel(TAG, -86_400, 180);
+    let release = wrapper(TAG).replace(
+        "case \"$1 $2\" in",
+        "case \"$1 $2\" in\n  \"internal offer-rollback\") echo \"$*\" > \"$HOME/offer\"; exit 1 ;;",
+    );
+    home.publish(&release, &home.key);
+    // Answer only the install question on a terminal. The candidate refuses recovery.
+    let update = home.updater(&["--restart"]);
+    let terminal = r#"import os, pty, sys
+master, slave = pty.openpty()
+os.dup2(slave, 0)
+os.set_inheritable(master, True)
+os.write(master, b"y\n")
+os.execv(sys.argv[1], sys.argv[1:])
+"#;
+    let out = home
+        .command_of(Path::new("python3"), &["-c", terminal])
+        .arg(update.get_program())
+        .args(update.get_args())
+        .env("HEARTWOOD_TEST_INSTALLED_TAG", "v0.1.0-testnet.7")
+        .env("HEARTWOOD_TEST_FLOOR_REFUSES", "none")
+        .output()
+        .unwrap();
+    refused(&out, 1, "chain recovery did not complete");
+    let args = fs::read_to_string(home.dir.join("offer")).unwrap();
+    assert_eq!(
+        args.trim(),
+        "internal offer-rollback --token heartwood --network testnet"
+    );
+    assert_eq!(home.inode(&home.bin()), before);
+    assert_eq!(home.status("relay"), "online");
+    assert_ne!(home.pid("relay"), old_pid);
 }

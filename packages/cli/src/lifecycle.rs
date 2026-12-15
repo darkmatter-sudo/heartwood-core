@@ -168,7 +168,7 @@ fn stop_rank(role: Role) -> u8 {
 }
 
 /// Whether `role` serves a chain that a forger needs synced.
-fn serves_chain(role: Role) -> bool {
+pub(crate) fn serves_chain(role: Role) -> bool {
     matches!(role, Role::Relay | Role::Core)
 }
 
@@ -480,16 +480,25 @@ pub fn plan_restart(known: &[Known]) -> Vec<Step> {
         .filter(|k| !k.running)
         .map(|k| Step::Note(format!("not running, left stopped: {}", k.instance.name())))
         .collect();
-    let mut stops: Vec<&Known> = running.clone();
+    steps.extend(relaunch(running));
+    steps
+}
+
+/// An update may also request starts for stopped roles. Only stop those that ran.
+pub(crate) fn relaunch(roles: Vec<&Known>) -> Vec<Step> {
+    let mut stops: Vec<_> = roles.iter().filter(|k| k.running).collect();
     stops.sort_by_key(|k| stop_rank(k.instance.role));
-    steps.extend(stops.iter().map(|k| Step::Stop(k.instance.clone())));
-    let chains = running.iter().filter(|k| serves_chain(k.instance.role));
+    let mut steps: Vec<_> = stops
+        .into_iter()
+        .map(|k| Step::Stop(k.instance.clone()))
+        .collect();
+    let chains = roles.iter().filter(|k| serves_chain(k.instance.role));
     steps.extend(chains.clone().map(|k| Step::Start(k.instance.clone())));
-    let forgers = running.iter().filter(|k| k.instance.role == Role::Forger);
+    let forgers = roles.iter().filter(|k| k.instance.role == Role::Forger);
     if forgers.clone().next().is_some() {
         steps.extend(chains.map(|k| Step::WaitSynced(k.instance.clone())));
     }
-    let indexers = running.iter().filter(|k| k.instance.role == Role::Indexer);
+    let indexers = roles.iter().filter(|k| k.instance.role == Role::Indexer);
     steps.extend(indexers.map(|k| Step::Start(k.instance.clone())));
     steps.extend(forgers.map(|k| Step::Start(k.instance.clone())));
     steps
