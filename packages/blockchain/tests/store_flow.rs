@@ -443,7 +443,7 @@ fn startup_names_the_first_missed_activation_in_the_recovery_command() {
         "{error}"
     );
     assert!(
-        error.contains("`heartwood snapshot rollback --height 36000`"),
+        error.contains("`heartwood snapshot rollback --network <network> --height 36000`"),
         "{error}"
     );
 }
