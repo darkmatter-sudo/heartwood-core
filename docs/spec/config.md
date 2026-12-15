@@ -258,7 +258,8 @@ reader accepts the names `HEARTWOOD_API_HOST`, `HEARTWOOD_API_PORT`, `HEARTWOOD_
 `HEARTWOOD_API_RATE_LIMIT_WHITELIST`, `HEARTWOOD_API_RATE_LIMIT_BLACKLIST`,
 `HEARTWOOD_API_RATE_LIMIT_USER_LIMIT` and `HEARTWOOD_API_RATE_LIMIT_USER_EXPIRES` without a
 warning, and the API package does not read any of them, so setting one changes nothing (the `.env`
-that `heartwood config publish` writes does not set them). A key is a dotted path inside the
+that `heartwood config publish` writes does not set them). The earlier node's names of these settings
+(`CORE_API_HOST` and the rest) stop the start with the option of this table that replaces them. A key is a dotted path inside the
 object (`server.http.port` is `{ "server": { "http": { "port": n } } }`). A whole number is a JSON
 number or text that reads as one (no fraction); a boolean is `true` or `false`, or that text in any
 case. A value of the wrong type or out of its range stops the start with the

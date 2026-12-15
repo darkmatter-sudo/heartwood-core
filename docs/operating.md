@@ -2363,7 +2363,8 @@ By symptom:
 - Run `heartwood <role> status`. If it says `errored`, read `heartwood <role> log --error` and the node's
   own log (section 18).
 - A message that names an old setting ("... is an old name: use HEARTWOOD_..." or "... is no longer
-  read"): rename the variable in `.env`, or delete the setting the message says is gone.
+  read: ..."): rename the variable in `.env`, or delete the setting and do what the message says
+  instead (an API setting, for example, is an option of the `heartwood-api` entry in `app.json`).
 - "... node-key.json is missing: the relay's wire is authenticated by its node key": make one
   (section 8).
 - A message that names `heartwood key encrypt`: a plaintext key on a network that is not a development
