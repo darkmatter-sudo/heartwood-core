@@ -30,6 +30,7 @@ use crate::commands::relay::RelayRun;
 use crate::config::{Package, RelayConfig};
 use heartwood_cli::Role;
 
+mod activation;
 #[cfg(test)]
 mod digest;
 mod facts;
