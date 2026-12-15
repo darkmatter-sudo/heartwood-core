@@ -600,7 +600,9 @@ CHECKS=(
     # other finality values in the strict schema and the loader); it measures 2,539 before them.
     # heartwood-kernel goes from 2,650 to 2,800 for the public test network's data built into a release (the files of
     # networks/testnet/ read at build time, their strict check, and the release's seeds listed before the directory's); it measures 2,765.
-    "heartwood-kernel:packages/kernel/src:2800"
+    # heartwood-kernel goes from 2,800 to 2,850 for the earlier API and instance variables that name the app.json option
+    # or the flag that replaces them; it measures 2,806.
+    "heartwood-kernel:packages/kernel/src:2850"
     "heartwood-kernel utils:packages/kernel/src/utils:400"
     # heartwood-logger goes from 500 to 600 for the size limit of the live file with its bounded retries of a failed rotation and
     # the discard of a file that cannot be rotated; it measures 578 against 499 before.
