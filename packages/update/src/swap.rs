@@ -11,6 +11,10 @@
 //!
 //! A process running from the old file keeps running: its inode lives on as `.prev`. A rollback
 //! renames `.prev` back over the path, after checking its SHA-256 against the record.
+//!
+//! The temporary files are named after the process. An install or rollback, which runs under the
+//! update lock, first removes those that an earlier update stopped before its end left behind
+//! ([`sweep`]).
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind};
@@ -133,7 +137,8 @@ fn write_new(staged: &Path, temp: &Path, dir: &Path) -> Result<(), UpdateError> 
 }
 
 /// Keep `target` as `prev`: a hard link where `keep` allows and it works, else a copy; then
-/// renamed into place, so an old `.prev` is replaced whole.
+/// renamed into place, so an old `.prev` is replaced whole. The temporary name is removed in every
+/// case: a rename between two links of one file changes nothing and leaves it.
 fn keep_old(target: &Path, prev: &Path, keep: KeepOld) -> io::Result<()> {
     let temp = sibling(target, "prev");
     let _ = fs::remove_file(&temp);
@@ -144,9 +149,63 @@ fn keep_old(target: &Path, prev: &Path, keep: KeepOld) -> io::Result<()> {
         }
         fs::rename(&temp, prev)
     };
-    prepare().inspect_err(|_| {
-        let _ = fs::remove_file(&temp);
-    })
+    let kept = prepare();
+    let _ = fs::remove_file(&temp);
+    kept
+}
+
+/// The temporary files beside `target` (`.<name>.<what>.<pid>`, [`sibling`]), and those of `.prev`.
+const TEMPORARY: [&str; 6] = ["new", "prev", "saved", "undo", "probe", "prev.prev"];
+
+/// Remove the temporary files beside `target` that another process left: an update stopped before
+/// its end (a kill, a power loss). The caller holds the update lock, so no other update is using
+/// them. A `.saved` file is the `.prev` an install had set aside: when `.prev` is not the binary
+/// `installed.json` names as the previous one and the saved file is, it is put back as `.prev`; a
+/// saved file that cannot be judged is left.
+pub fn sweep(target: &Path, update_dir: &Path) {
+    let (Ok(dir), Some(name)) = (parent(target), target.file_name()) else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!(".{}.", name.to_string_lossy());
+    let own = std::process::id().to_string();
+    let wanted = InstalledRecord::read(update_dir).ok().flatten();
+    let wanted = wanted.and_then(|record| record.prev_sha256);
+    let matches = |path: &Path| {
+        let digest = sha256_file(path).ok().map(|digest| hex(&digest));
+        wanted.is_some() && digest == wanted
+    };
+    let prev = prev_path(target);
+    let mut saved = Vec::new();
+    for entry in entries.flatten() {
+        let file = entry.file_name();
+        let Some(rest) = file.to_str().and_then(|file| file.strip_prefix(&prefix)) else {
+            continue;
+        };
+        let Some((what, pid)) = rest.rsplit_once('.') else {
+            continue;
+        };
+        let stale = pid != own && !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit());
+        let regular = entry.file_type().is_ok_and(|kind| kind.is_file());
+        if !stale || !regular || !TEMPORARY.contains(&what) {
+            continue;
+        }
+        if what == "saved" {
+            saved.push(entry.path());
+        } else {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    for file in saved {
+        if prev.is_file() && matches(&prev) {
+            let _ = fs::remove_file(&file);
+        } else if matches(&file) {
+            let _ = fs::rename(&file, &prev);
+        }
+    }
+    let _ = sync_dir(dir);
 }
 
 /// What is to be recorded about an install.
@@ -173,6 +232,7 @@ pub fn install(
     keep: KeepOld,
 ) -> Result<InstalledRecord, UpdateError> {
     let target = request.target;
+    sweep(target, request.update_dir);
     let temp = sibling(target, "new");
     write_new(request.staged, &temp, parent(target)?)?;
     swap(request, keep, &temp).inspect_err(|_| {
@@ -303,6 +363,7 @@ pub fn rollback(
 /// [`rollback`], keeping the binary it replaces ([`Kept`]).
 pub fn rollback_keeping(target: &Path, update_dir: &Path, now: u64) -> Result<Kept, UpdateError> {
     let refuse = |why: &str| UpdateError::Rollback(why.to_owned());
+    sweep(target, update_dir);
     let record = InstalledRecord::read(update_dir)?
         .ok_or_else(|| refuse("there is no installed.json: update has installed nothing here"))?;
     let prev = prev_path(target);

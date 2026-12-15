@@ -499,3 +499,42 @@ fn a_re_add_keeps_to_the_senders_share() {
     assert_eq!(changes.added, ids(&[&txs[0], &txs[1], &txs[2]]));
     assert_eq!(pool.size(), 3);
 }
+
+/// The share and the pool's size hold for the re-added run and what the sender held after it
+/// together: the held transactions past the cut go.
+#[test]
+fn a_re_add_ahead_of_held_transactions_keeps_to_the_share_and_the_pools_size() {
+    for (share, size) in [(3, 100), (100, 3)] {
+        let mut world = World::new();
+        let (a, b) = (Actor::new(), Actor::new());
+        world.activate(&a, 100 * ONE_ROOT);
+        let dir = TempDir::new("life-readd-held");
+        let mut pool = pool_in(&dir, |options| {
+            options.max_transactions_per_sender = share;
+            options.max_transactions_in_pool = size;
+        });
+        let txs: Vec<_> = (2..=6)
+            .map(|n| world.transfer(&a, n, b.address, ONE_ROOT))
+            .collect();
+        let (ledger, tip) = (world.ledger.clone(), world.tip);
+        for tx in &txs[..2] {
+            world.confirm(tx).expect("a block");
+        }
+        let held: Vec<Entry> = txs[2..].iter().map(entry).collect();
+        pool.add_batch(&held, &mut world.pool_ctx())
+            .expect("a batch");
+        assert_eq!(pool.size(), 3);
+        // The block of the first two is reverted: they come back ahead of the three held.
+        world.ledger = ledger;
+        world.tip = tip;
+        let changes = pool
+            .readd(&[entry(&txs[0]), entry(&txs[1])], &mut world.pool_ctx())
+            .expect("readd");
+        assert_eq!(changes.added, ids(&[&txs[0], &txs[1]]), "{share} {size}");
+        assert_eq!(changes.removed, ids(&[&txs[3], &txs[4]]), "{share} {size}");
+        let expected: Vec<Vec<u8>> = txs[..3].iter().map(|tx| tx.bytes().to_vec()).collect();
+        assert_eq!(pool.by_sender(&a.bytes()), expected);
+        assert_eq!(pool.size(), 3);
+        assert_eq!(rows(&dir), 3);
+    }
+}

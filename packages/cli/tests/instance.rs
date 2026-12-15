@@ -197,6 +197,28 @@ fn a_network_is_discovered_only_when_one_has_a_complete_chain_definition() {
     assert!(matches!(two, Err(InstanceError::MissingNetwork { .. })));
 }
 
+/// A network built into the release is complete with its genesis block and exceptions: the
+/// updater moves its `network.json` and `milestones.json` aside, and the commands still find it.
+#[test]
+fn a_built_in_network_is_discovered_from_its_genesis_block_and_exceptions() {
+    let home = scratch("discover-built-in");
+    let cwd = home.clone();
+    let env = env(&[]);
+    let name = heartwood_kernel::config::embedded::TEST_PROFILE;
+    let crypto = home.join(".config/heartwood").join(name).join("crypto");
+    fs::create_dir_all(&crypto).unwrap();
+    fs::write(crypto.join("genesisBlock.json"), "{}").unwrap();
+    let partial = resolve(Role::Relay, &flags(None, None), &env, &home, &cwd);
+    assert!(matches!(partial, Err(InstanceError::MissingNetwork { .. })));
+    fs::write(crypto.join("exceptions.json"), "{}").unwrap();
+    let found = resolve(Role::Relay, &flags(None, None), &env, &home, &cwd).unwrap();
+    assert_eq!(found.network, name);
+    assert_eq!(
+        heartwood_cli::instance::discover_network("heartwood", &env, &home, &cwd).as_deref(),
+        Some(name)
+    );
+}
+
 #[test]
 fn a_config_json_that_is_not_valid_is_refused() {
     let home = scratch("invalid");

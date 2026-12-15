@@ -210,6 +210,14 @@ fn a_relay_only_host_with_a_stray_key_file_runs_no_forger_checks() {
         found("keys.stray", Subject::Relay),
         Some((Status::Warn, "stray"))
     );
+    // A private relay reads the list of the validators it hosts: the advice says so, and that the
+    // seeds are what must stay on the forger's host.
+    let text = heartwood_cli::doctor::render::render_text(&report, false);
+    assert!(
+        text.contains("A relay reads it only to learn which validators it hosts"),
+        "{text}"
+    );
+    assert!(!text.contains("never reads it"), "{text}");
     let absent = Some((Status::Skipped, "skipped-absent"));
     for id in [
         "keys.file",
