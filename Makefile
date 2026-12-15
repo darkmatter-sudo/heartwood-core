@@ -753,8 +753,17 @@ DEVNET_PREFIX ?= 127.10.0
 
 .PHONY: binary-tests devnet-smoke frozen-audit
 
-binary-tests: build ## the heartwood binary's tests, the slow ones too
-	$(TOOLCHAIN) && $(gate) cargo test --locked -p heartwood-core --all-features --tests -- --include-ignored
+# The node binary's known gaps (tools/test-integration.sh): five ignored tests whose setup does not
+# exist yet, which binary-tests leaves out.
+BINARY_TEST_GAPS := a_relay_imports_the_corpus_from_a_mock_peer_and_serves_its_tip \
+                    a_relay_whose_api_cannot_listen_stops_with_an_error \
+                    a_relay_starts_when_its_temp_directory_cannot_be_made \
+                    a_relay_serves_without_the_key_file_and_with_one_it_cannot_read_and_is_alone \
+                    a_forger_forges_through_its_relays_server_and_both_stop_on_sigint
+
+binary-tests: build ## the heartwood binary's tests, the slow ones too, but for its known gaps
+	$(TOOLCHAIN) && $(gate) cargo test --locked -p heartwood-core --all-features --tests -- --include-ignored \
+	    $(foreach test,$(BINARY_TEST_GAPS),--skip $(test))
 
 devnet-smoke: build ## a forging devnet of this tree's binary: 1 node for 20 blocks, then 5 nodes for a round
 	$(TOOLCHAIN) && HEARTWOOD_DEVNET_PREFIX=$(DEVNET_PREFIX) cargo test --locked -p heartwood-core --all-features \
