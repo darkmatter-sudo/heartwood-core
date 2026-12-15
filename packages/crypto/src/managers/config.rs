@@ -86,6 +86,9 @@ const FINALITY_PARAMETERS: [&str; 6] = [
     "finality.inactivityRounds",
 ];
 
+/// Reserved network activation for sealed history. No preset selects a height.
+pub const SEALING_HEIGHT: Option<u32> = None;
+
 /// Election height for the testnet and enforced development presets.
 /// The testnet rewards entry at 32,437 remains in force.
 pub const ELECTION_MILESTONE_HEIGHT: Option<u32> = Some(36_000);

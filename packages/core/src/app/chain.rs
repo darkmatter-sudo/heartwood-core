@@ -35,6 +35,7 @@ use heartwood_p2p::view::{
     BlockLookup, BlockPing, BlockRef, ChainView, OnlineSink, RoundAfter, RoundAfterError,
     SubnetKey, ValidatorInfo,
 };
+use heartwood_p2p_wire::codecs::history::{self, Page, Point};
 use heartwood_p2p_wire::limits::BlockParams;
 use heartwood_pool::ValidatorVersions;
 use heartwood_primitives::mldsa::AnyPublicKey;
@@ -121,6 +122,22 @@ pub trait Store: Send + Sync {
     /// again, and refused when it keeps disagreeing with itself.
     fn blocks(&self, from: u32, to: u32) -> Result<Vec<StoredBlock>, LookupError>;
 
+    /// The highest locally committed seal.
+    fn seal_cursor(&self) -> Result<u32, LookupError> {
+        Ok(0)
+    }
+
+    /// One bounded snapshot with the representation named by the cursor.
+    fn history_page(
+        &self,
+        _from: u32,
+        _limit: u32,
+        _tip: Point,
+        _finalized: u32,
+    ) -> Result<Page, LookupError> {
+        Err(LookupError("history unavailable".into()))
+    }
+
     /// The blocks among `ids`, as height and id, in the order of `ids`.
     fn blocks_by_ids(&self, ids: &[BlockId]) -> Result<Vec<BlockRef>, LookupError>;
 }
@@ -187,6 +204,24 @@ impl<D: ChainRead + Send> Store for Mutex<D> {
 }
 
 impl Store for heartwood_database::ReaderPool {
+    fn seal_cursor(&self) -> Result<u32, LookupError> {
+        lookup(self.with(READER_WAIT, |reader| reader.seal_cursor()))?
+            .ok_or_else(|| LookupError("history unavailable".into()))
+    }
+
+    fn history_page(
+        &self,
+        from: u32,
+        limit: u32,
+        tip: Point,
+        finalized: u32,
+    ) -> Result<Page, LookupError> {
+        lookup(self.with(READER_WAIT, |reader| {
+            let snapshot = reader.snapshot()?;
+            Ok(history_page(&snapshot, from, limit, tip, finalized))
+        }))?
+    }
+
     fn block_id_at(&self, height: u32) -> Result<Option<[u8; 32]>, LookupError> {
         lookup(self.with(READER_WAIT, |reader| reader.block_id_at(height)))
     }
@@ -222,7 +257,14 @@ impl Store for heartwood_database::ReaderPool {
         lookup(self.with(READER_WAIT, |reader| {
             let mut found = Vec::new();
             for id in ids {
-                if let Some(stored) = reader.block_by_id(id.as_bytes())? {
+                let stored = if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some() {
+                    reader
+                        .history_by_id(id.as_bytes())?
+                        .map(|block| block.stored)
+                } else {
+                    reader.block_by_id(id.as_bytes())?
+                };
+                if let Some(stored) = stored {
                     found.push(BlockRef {
                         height: stored.block.height,
                         id: BlockId::from_bytes(stored.block.id),
@@ -237,11 +279,89 @@ impl Store for heartwood_database::ReaderPool {
 /// How long a read of the store waits for a free reader of the pool.
 const READER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// One read transaction binds every representation to the same published endpoint.
+/// A later request may find a newer cursor, at which point a client checks the new
+/// boundary and continues after the last header it already verified.
+fn history_page(
+    snapshot: &impl ChainRead,
+    from: u32,
+    limit: u32,
+    tip: Point,
+    finalized: u32,
+) -> Result<Page, LookupError> {
+    let stale = || LookupError("history view changed".into());
+    let cursor = lookup(snapshot.seal_cursor())?.ok_or_else(stale)?;
+    if from <= 1
+        || from > tip.0
+        || limit == 0
+        || finalized > tip.0
+        || cursor > finalized.saturating_sub(heartwood_database::sealing::MARGIN)
+        || lookup(snapshot.block_id_at(tip.0))? != Some(tip.1)
+    {
+        return Err(stale());
+    }
+    let id = |height| {
+        if height == 0 {
+            Ok(lookup(snapshot.block_at(1))?
+                .ok_or_else(stale)?
+                .block
+                .previous_block)
+        } else {
+            lookup(snapshot.block_id_at(height))?.ok_or_else(stale)
+        }
+    };
+    let mut left =
+        heartwood_p2p_wire::limits::block_reply_limit(0).saturating_sub(history::ENVELOPE);
+    let end = if from <= cursor { cursor } else { tip.0 };
+    let mut parent = id(from.saturating_sub(1))?;
+    let mut blocks = Vec::new();
+    for height in (from..=end).take(usize::try_from(limit.min(400)).map_err(|_| stale())?) {
+        let row = lookup(snapshot.history_at(height))?.ok_or_else(stale)?;
+        if row.sealed != (height <= cursor)
+            || row.stored.block.previous_block != parent
+            || row.stored.block.height != height
+        {
+            return Err(stale());
+        }
+        let bytes = encoded_rows(&row.stored)?;
+        let Some(remaining) = left.checked_sub(4).and_then(|l| l.checked_sub(bytes.len())) else {
+            break;
+        };
+        left = remaining;
+        parent = row.stored.block.id;
+        blocks.push(bytes);
+    }
+    if blocks.is_empty() {
+        return Err(stale());
+    }
+    Ok(Page {
+        preset: [0; 32],
+        cursor: (cursor, id(cursor)?),
+        finalized: (finalized, id(finalized)?),
+        tip,
+        blocks,
+    })
+}
+
 /// The block's bytes as a peer is served them: the header the row's columns make, the stored
 /// witness and the body of the stored transactions. The row must be one this node wrote: the id
 /// of the rebuilt header has to be the id the row carries, and the body has to be what the header
 /// counts.
 pub fn block_bytes(stored: &StoredBlock) -> Result<Vec<u8>, LookupError> {
+    if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some() {
+        let length = stored.transactions.iter().try_fold(0u32, |sum, tx| {
+            sum.checked_add(u32::try_from(tx.bytes.len()).ok()?)
+        });
+        if length != Some(stored.block.payload_length) {
+            return Err(LookupError("full block bytes unavailable".into()));
+        }
+    }
+    encoded_rows(stored)
+}
+
+// A history envelope carries the original header before its tagged rows. Only
+// the full reader may pass the result to the ordinary block channel.
+fn encoded_rows(stored: &StoredBlock) -> Result<Vec<u8>, LookupError> {
     let row = &stored.block;
     let header = BlockHeader {
         version: row.version,
@@ -852,6 +972,58 @@ mod tests {
         let found = node.view.store.blocks_by_ids(&ids).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found.first().map(|b| b.height), Some(1));
+    }
+
+    #[test]
+    fn a_history_page_is_bound_to_one_store_snapshot_and_tip() {
+        use crate::app::testing::Scratch;
+        use heartwood_crypto::blocks::{BlockWitness, header_id, merkle};
+        use heartwood_database::{Reader, Settings};
+        use heartwood_primitives::{
+            AnySecretKey, SigningContext, SigningScope, SigningTag, signing::sign,
+        };
+        let g = genesis(1);
+        let scope = SigningScope {
+            chain: ChainIdentity {
+                chain_id: g.network.chain_id,
+                genesis_hash: *g.block.id.as_bytes(),
+                hrp: g.network.hrp,
+            },
+            context: SigningContext::Chain,
+        };
+        let key = AnySecretKey::MlDsa65(MlDsaSeed::generate().unwrap());
+        let dir = Scratch::new("history-page");
+        let settings = Settings::in_data_dir(dir.path());
+        let mut database = Database::open_sealing(&settings, 2).unwrap();
+        let mut chunk = database.begin().unwrap();
+        chunk.put_block(&g.stored).unwrap();
+        let mut previous = *g.block.id.as_bytes();
+        for height in 2..=4 {
+            let mut h = plain_block(height, address(1)).header;
+            h.previous_block = previous;
+            h.payload_root = merkle::payload_root(&[]);
+            h.witness_root = merkle::root::<[u8; 32]>(&[]);
+            let id = header_id(&h).unwrap();
+            let message = scope.message(SigningTag::Block, id.as_bytes());
+            let witness = BlockWitness::Signature(sign(&key, &message).unwrap());
+            chunk
+                .put_block(&heartwood_blockchain::stored_block(&h, id, &witness, &[]).unwrap())
+                .unwrap();
+            previous = *id.as_bytes();
+        }
+        chunk.commit().unwrap();
+        let mut reader = Reader::open_sealing(&settings, 2).unwrap();
+        let snapshot = reader.snapshot().unwrap();
+        let tip = (4, previous);
+        assert!(history_page(&snapshot, 2, 2, (4, [7; 32]), 2).is_err());
+        assert!(history_page(&snapshot, 2, 2, tip, 5).is_err());
+        assert!(history_page(&snapshot, 5, 2, tip, 2).is_err());
+        let page = history_page(&snapshot, 2, 2, tip, 2).unwrap();
+        assert_eq!(page.blocks.len(), 2);
+        assert_eq!(page.cursor, (0, g.ceremony_id));
+        assert_eq!(page.tip, tip);
+        let wire = page.encode(&scope.chain).unwrap();
+        assert_eq!(Page::decode(&wire, &scope.chain, 2, 2), Some(page));
     }
 
     #[test]

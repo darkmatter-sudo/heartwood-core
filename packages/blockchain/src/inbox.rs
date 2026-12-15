@@ -122,6 +122,8 @@ pub(crate) enum PoolWork {
 
 /// What the thread does next.
 pub(crate) enum Next {
+    /// The inbox was empty and a maintenance deadline arrived.
+    Idle,
     /// Stop.
     Stop,
     /// The thread's own work.
@@ -343,6 +345,14 @@ impl Shared {
     /// Wait for the next work. `now` reads the clock, in seconds since the network epoch; held
     /// blocks whose slot has started are offered first.
     pub(crate) fn next(&self, now: &dyn Fn() -> u32) -> Next {
+        self.next_with_idle(now, None)
+    }
+
+    pub(crate) fn next_with_idle(
+        &self,
+        now: &dyn Fn() -> u32,
+        idle: Option<tokio::time::Instant>,
+    ) -> Next {
         let mut inbox = self.lock();
         loop {
             if inbox.stop {
@@ -378,6 +388,15 @@ impl Shared {
                     Duration::from_secs(u64::from(due.saturating_sub(now()))).min(LONGEST_SLEEP)
                 })
                 .max(Duration::from_millis(20));
+            let wait = if let Some(deadline) = idle {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    return Next::Idle;
+                }
+                wait.min(remaining)
+            } else {
+                wait
+            };
             inbox = self
                 .wake
                 .wait_timeout(inbox, wait)
@@ -390,6 +409,19 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_yields_to_ordinary_work_and_stop() {
+        let (shared, _) = Shared::new(QueueLimits::default());
+        let due = Some(tokio::time::Instant::now());
+        shared.push_pool(collect()).unwrap();
+        shared.push_own(ask()).unwrap();
+        assert!(matches!(shared.next_with_idle(&|| 0, due), Next::Own(_)));
+        assert!(matches!(shared.next_with_idle(&|| 0, due), Next::Pool(_)));
+        assert!(matches!(shared.next_with_idle(&|| 0, due), Next::Idle));
+        shared.request_stop();
+        assert!(matches!(shared.next_with_idle(&|| 0, due), Next::Stop));
+    }
 
     fn collect() -> PoolWork {
         let (reply, _receiver) = oneshot::channel();

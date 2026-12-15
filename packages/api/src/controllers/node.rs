@@ -92,6 +92,9 @@ pub async fn options(context: &ApiContext, fields: &Fields) -> Answer {
             "operations": operations,
         }),
     );
+    if context.chain.history_enabled() {
+        answer.insert("history_versions".into(), json!([1]));
+    }
     Ok(Reply::ok(answer))
 }
 

@@ -665,7 +665,7 @@ impl<'a> Run<'a> {
             .collect();
         let block = match row.number_of_transactions {
             0 => None,
-            _ => self.b.read.block_at(h)?,
+            _ => self.b.read.history_at(h)?.map(|b| b.stored),
         };
         let rows = block.map(|b| b.transactions).unwrap_or_default();
         self.spend(rows.len())?;
@@ -699,7 +699,22 @@ impl<'a> Run<'a> {
             let most = u32::try_from(self.work.saturating_add(1)).unwrap_or(u32::MAX);
             let rows = self.b.read.sender_transactions(&account, &KEYED, most)?;
             self.spend(rows.len())?;
-            let held = rows.iter().map(decoded).collect::<Result<_, _>>()?;
+            let cursor = self.b.read.seal_cursor()?.unwrap_or(0);
+            let held = rows
+                .iter()
+                .map(|row| {
+                    if row.block_height > 1 && row.block_height <= cursor {
+                        let (tx, _) = crate::sealing::decode_row(
+                            &row.bytes,
+                            &crate::sealing::storage_rules(),
+                        )
+                        .map_err(|_| corrupt("a historical key"))?;
+                        Ok((row.block_height, row.sequence, tx))
+                    } else {
+                        decoded(row)
+                    }
+                })
+                .collect::<Result<_, Halt>>()?;
             self.history.insert(account, held);
         }
         Ok(self.history.get(&account).map_or(&[], Vec::as_slice))

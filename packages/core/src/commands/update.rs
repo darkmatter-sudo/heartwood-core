@@ -503,6 +503,7 @@ impl Run {
         let ops = UpdateRun {
             ops,
             target: &self.target,
+            profiles: &self.profiles,
             swap_in,
             swap_back,
             mark: std::cell::Cell::new(None),
@@ -583,6 +584,11 @@ impl Run {
 
     /// Warn about, and refuse without `--yes`, a store whose schema is not the new binary's.
     fn schema(&self, new: Option<u32>) -> Result<(), String> {
+        if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some()
+            && (new != Some(heartwood_database::sealing::PRIMARY_VERSION) || !self.yes())
+        {
+            return Err("a history upgrade requires --yes and a compatible primary schema".into());
+        }
         let mut warnings = Vec::new();
         let stores: std::collections::BTreeSet<_> = self
             .profiles
@@ -703,6 +709,7 @@ fn pid_of(instance: &Instance) -> Option<u32> {
 /// of a started process's file.
 struct UpdateRun<'a> {
     ops: Ops,
+    profiles: &'a [Instance],
     target: &'a Path,
     swap_in: &'a dyn Fn() -> Result<(), String>,
     swap_back: &'a dyn Fn() -> Result<(), String>,
@@ -750,7 +757,12 @@ impl UpdateOps for UpdateRun<'_> {
         )
     }
 
+    fn binary_rollback_safe(&self) -> bool {
+        heartwood_crypto::managers::config::SEALING_HEIGHT.is_none()
+    }
+
     fn swap(&self) -> Result<(), String> {
+        let _locks = crate::app::store_upgrade::stopped(self.profiles)?;
         (self.swap_in)()?;
         self.mark.set(Some(Mark::now()));
         Ok(())

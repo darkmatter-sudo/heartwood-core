@@ -170,7 +170,7 @@ fn with_transactions(
 /// Runs `read` inside one read transaction when the connection is in autocommit mode, so that a
 /// block row and its transaction rows come from one snapshot; inside a chunk the chunk's own
 /// transaction already is one.
-fn in_snapshot<T>(
+pub(crate) fn in_snapshot<T>(
     connection: &Connection,
     read: impl FnOnce() -> Result<T, DatabaseError>,
 ) -> Result<T, DatabaseError> {

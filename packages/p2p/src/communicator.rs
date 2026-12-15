@@ -204,6 +204,55 @@ impl<T, S, R> Communicator<T, S, R> {
     }
 }
 
+impl<T, S, R> Communicator<T, S, R>
+where
+    T: PeerTransport + 'static,
+    S: StateCheck + 'static,
+    R: PeerRules + 'static,
+{
+    /// Obtain a provisional page after a known parent. No cache, scoring, publication
+    /// or fork choice input. The caller must verify every transition and the entire
+    /// sealed prefix before adopting anything from this stream.
+    pub async fn history_page(
+        &self,
+        peer: &SharedPeer,
+        parent: (u32, [u8; 32]),
+        limit: u32,
+    ) -> Option<heartwood_p2p_wire::codecs::history::Page> {
+        use heartwood_p2p_wire::codecs::history;
+        let activation = heartwood_crypto::managers::config::SEALING_HEIGHT?;
+        let from = parent.0.checked_add(1)?;
+        let parts = &self.shared.parts;
+        let identity = parts.chain.chain_identity()?;
+        let payload = history::request(from, limit, &self.shared.headers)?;
+        if self.shared.violator(peer) {
+            return None;
+        }
+        let route = RouteId::GetBlocks;
+        while let Some(wait) = parts.rules.throttle(peer.ip(), route, Instant::now()) {
+            sleep(wait).await;
+        }
+        let raw = parts
+            .transport
+            .emit(
+                peer.address(),
+                route,
+                payload,
+                parts.options.get_blocks_timeout,
+                LARGE,
+            )
+            .await
+            .ok()?;
+        let page = history::Page::decode(&raw, &identity, from, limit)?;
+        let first =
+            heartwood_crypto::blocks::decode_block_head(page.blocks.first()?, |v, _| v == 1, true)
+                .ok()?;
+        (first.header.previous_block == parent.1
+            && page.preset == history::preset(parts.chain.milestones(), activation))
+        .then_some(page)
+    }
+}
+
 impl<T, S, R> Shared<T, S, R>
 where
     T: PeerTransport + 'static,

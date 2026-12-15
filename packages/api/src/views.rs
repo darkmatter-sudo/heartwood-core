@@ -66,6 +66,10 @@ impl From<ViewError> for ApiError {
 /// The result of a read.
 pub type Read<T> = Result<T, ViewError>;
 
+/// A single snapshot of a block and its storage tag. Only historical readers may
+/// interpret compact rows, never a pool submission or a live block validator.
+pub type History = (Arc<StoredBlock>, bool);
+
 /// The committed view of the chain: the tip, the round, the validator set and the blocks.
 pub trait ChainView: Send + Sync {
     /// The tip as of the last commit (height 0 before the genesis block).
@@ -78,6 +82,20 @@ pub trait ChainView: Send + Sync {
     fn block_at(&self, height: u32) -> BoxFuture<'_, Read<Option<Arc<StoredBlock>>>>;
     /// The block with this id, when it is on the canonical chain.
     fn block_by_id(&self, id: [u8; 32]) -> BoxFuture<'_, Read<Option<Arc<StoredBlock>>>>;
+    /// Whether history version 1 is available on this chain.
+    fn history_enabled(&self) -> bool {
+        false
+    }
+    /// One history read, selected by id when given or by height otherwise.
+    fn history(&self, height: u32, id: Option<[u8; 32]>) -> BoxFuture<'_, Read<Option<History>>> {
+        Box::pin(async move {
+            let block = match id {
+                Some(id) => self.block_by_id(id).await?,
+                None => self.block_at(height).await?,
+            };
+            Ok(block.map(|stored| (stored, false)))
+        })
+    }
     /// Where the node's finality figures are read for `/finality/status`: `None` while the node
     /// supplies none, and then the route answers `unavailable`. The node's integration of the
     /// tally overrides this to return the source it holds.

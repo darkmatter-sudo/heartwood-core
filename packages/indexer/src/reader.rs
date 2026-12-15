@@ -16,6 +16,7 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use serde_json::{Map, Value};
 
 use crate::schema::SCHEMA_VERSION;
+use crate::sealing::{self, SEALING_HEIGHT};
 use crate::writer::{IndexError, Status, Tip, status_of, tip_of};
 
 /// The most connections a reader keeps open at once.
@@ -59,6 +60,7 @@ struct Pool {
 /// Read-only connections on an index file.
 #[derive(Debug)]
 pub struct Reader {
+    pub(crate) activation: Option<u32>,
     path: PathBuf,
     pool: Mutex<Pool>,
     freed: Condvar,
@@ -89,12 +91,17 @@ pub fn check_existing(path: &Path) -> Result<(), IndexError> {
         path: path.to_path_buf(),
         detail: error.to_string(),
     })? {
-        crate::writer::empty_index(&read_only(path)?, path)?;
+        let db = read_only(path)?;
+        let empty = crate::writer::empty_index(&db, path, SEALING_HEIGHT)?;
+        if let Some(activation) = SEALING_HEIGHT.filter(|_| !empty) {
+            sealing::primary_first(path, activation)?;
+            sealing::verify(&db, activation)?;
+        }
     }
     Ok(())
 }
 
-fn read_only(path: &Path) -> Result<Connection, IndexError> {
+pub(crate) fn read_only(path: &Path) -> Result<Connection, IndexError> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let connection = Connection::open_with_flags(path, flags)?;
     connection.busy_timeout(Duration::from_millis(5000))?;
@@ -103,14 +110,25 @@ fn read_only(path: &Path) -> Result<Connection, IndexError> {
 }
 
 /// A read-only connection to an existing index of this version.
-pub(crate) fn open_read_only(path: &Path) -> Result<Connection, IndexError> {
+pub(crate) fn open_read_only(
+    path: &Path,
+    activation: Option<u32>,
+) -> Result<Connection, IndexError> {
     let connection = read_only(path)?;
-    if crate::writer::empty_index(&connection, path)? {
+    if crate::writer::empty_index(&connection, path, activation)? {
         return Err(IndexError::SchemaVersion {
             file: path.to_path_buf(),
             found: "0".to_owned(),
-            expected: SCHEMA_VERSION,
+            expected: if activation.is_some() {
+                sealing::VERSION
+            } else {
+                SCHEMA_VERSION
+            },
         });
+    }
+    if let Some(activation) = activation {
+        sealing::check_height(&connection, activation)?;
+        sealing::attach_primary(&connection, path, activation)?;
     }
     Ok(connection)
 }
@@ -119,7 +137,16 @@ impl Reader {
     /// A reader of the index file at `path`, which must exist and hold the schema this indexer
     /// reads. At most `limit` connections (1 to [`MAX_CONNECTIONS`]) are open at once.
     pub fn open(path: &Path, limit: usize) -> Result<Reader, IndexError> {
+        Self::open_for(path, limit, SEALING_HEIGHT)
+    }
+
+    pub(crate) fn open_for(
+        path: &Path,
+        limit: usize,
+        activation: Option<u32>,
+    ) -> Result<Reader, IndexError> {
         let reader = Reader {
+            activation,
             path: path.to_path_buf(),
             pool: Mutex::new(Pool::default()),
             freed: Condvar::new(),
@@ -224,7 +251,7 @@ impl Reader {
     }
 
     fn connect(&self) -> Result<Connection, IndexError> {
-        open_read_only(&self.path)
+        open_read_only(&self.path, self.activation)
     }
 
     /// A connection: an idle one, a new one while the pool is below its limit, or one that comes
@@ -287,6 +314,11 @@ impl Reader {
         connection.progress_handler(STEPS_PER_LOOK, Some(move || started.elapsed() > budget))?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
         let tip = tip_of(&transaction)?;
+        if let Some(activation) = self.activation
+            && !sealing::matched(&transaction, activation, tip)?
+        {
+            return Ok(None);
+        }
         let snapshot = Snapshot {
             connection: &transaction,
             tip,

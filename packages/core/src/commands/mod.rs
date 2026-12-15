@@ -633,7 +633,8 @@ pub(crate) fn verbose_version() -> String {
     );
     let (arch, os) = (std::env::consts::ARCH, std::env::consts::OS);
     let release = crate::RELEASE.unwrap_or("none (built without a release stamp)");
-    let schema = heartwood_database::connection::SCHEMA_VERSION;
+    let schema =
+        heartwood_database::sealing::version(heartwood_crypto::managers::config::SEALING_HEIGHT);
     format!(
         "{}\nrelease: {release}\ntarget: {arch}-{os}\nfeatures: {listed}\nstore_schema: {schema}",
         crate::VERSION
@@ -707,7 +708,9 @@ mod tests {
         let features = lines[3].strip_prefix("features: ").unwrap();
         assert_eq!(features.contains("devnet"), cfg!(feature = "devnet"));
         assert_eq!(features.contains("difftest"), cfg!(feature = "difftest"));
-        let schema = heartwood_database::connection::SCHEMA_VERSION;
+        let schema = heartwood_database::sealing::version(
+            heartwood_crypto::managers::config::SEALING_HEIGHT,
+        );
         assert_eq!(lines[4], format!("store_schema: {schema}"));
         assert_eq!(lines.len(), 5);
     }

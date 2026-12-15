@@ -292,11 +292,12 @@ impl Indexing {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear_halt()?;
-        // An index that is behind the node's store (a halt left blocks the index never saved, or
-        // the file is an older copy) cannot be filled in from the store: the store goes back to
-        // the index's tip, on a round's end as `snapshot rollback` does, and the blocks come again
-        // from the relay.
-        catch_up_store(config, &index, &mut prepared);
+        // On networks with sealed history, a missing index suffix is replayed below.
+        // Keep the previous round-boundary rollback only on other networks.
+        let sealed = prepared.store.database().activation().is_some();
+        if !sealed {
+            catch_up_store(config, &index, &mut prepared);
+        }
         let health = Health::new();
         let milestones = Arc::new(config.crypto.milestones.clone());
         let for_context = Arc::clone(&milestones);
@@ -306,6 +307,14 @@ impl Indexing {
             prepared.genesis.1.clone(),
             health.clone(),
         );
+        if sealed {
+            observer.recover(
+                prepared.store.database(),
+                &prepared.rules,
+                &prepared.genesis.0,
+                prepared.restored.state.height(),
+            )?;
+        }
         let from_relay: Arc<OnceLock<FromRelay>> = Arc::default();
         let (for_sink, health_for_sink, check) =
             (Arc::clone(&index), health.clone(), Arc::clone(&from_relay));

@@ -188,6 +188,16 @@ pub trait NodeServices: Send + Sync {
     /// order.
     fn active_validators_next_round(&self) -> Result<Vec<Address>, LookupError>;
 
+    /// The last height currently requiring a negotiated history read.
+    fn seal_cursor(&self) -> Result<u32, LookupError> {
+        Ok(0)
+    }
+
+    /// One provisional chain segment, with the signed headers in their original order.
+    fn history_page(&self, _from: u32, _limit: u32) -> Result<Vec<u8>, LookupError> {
+        Err(LookupError("history unavailable".into()))
+    }
+
     /// At most `limit` stored blocks from height `from`, with their transactions unless
     /// `headers_only`, as the reference's `getBlocksForDownload` gives them.
     fn blocks_for_download(

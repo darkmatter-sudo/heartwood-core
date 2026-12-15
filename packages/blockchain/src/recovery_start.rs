@@ -53,7 +53,7 @@ fn round_at(
     milestones: &Milestones,
     height: u32,
 ) -> Result<Option<u32>, StartError> {
-    let Some(block) = db(database.block_at(height))? else {
+    let Some(block) = db(database.history_at(height))?.map(|row| row.stored) else {
         return Ok(None);
     };
     round_of_timestamp(milestones, block.block.timestamp)
