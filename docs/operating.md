@@ -2081,7 +2081,12 @@ so a process still running from it is untouched, or a copy). All profiles using 
 `<binary>.d/update/installed.json`, which records the installed tag, the previous tag, the SHA-256
 of both files and the time. The updater then renames the new file over the path. If preparation
 fails before that rename, the earlier rollback file and record stay available. Unit files that
-name the path need no change.
+name the path need no change. An update stopped before its end (a kill, a power loss) can leave
+temporary files named after its process beside the binary (`.heartwood.new.<pid>`,
+`.heartwood.prev.<pid>`, `.heartwood.saved.<pid>` and the like). The next `heartwood update`
+removes them under its lock before it writes anything. A `.heartwood.saved.<pid>` is the
+`heartwood.prev` that the stopped update had set aside: when it, and not `heartwood.prev`, is the
+previous binary that `installed.json` names, it is put back as `heartwood.prev`.
 
 **Join files.** On networks built into the binary, the updater moves the selected profiles'
 `crypto/network.json` and `crypto/milestones.json` into a fresh `crypto/join-<time>-<pid>/` directory
