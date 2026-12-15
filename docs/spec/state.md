@@ -72,8 +72,11 @@ account and validator records, not from the memberships.
 ## Missed slots
 
 A slot strictly between a block's slot and its parent's slot is missed by the validator scheduled
-for it: the validator at index `slot mod activeValidators` of the forging order of the later block's
-round (`blocks.md`). The state keeps the list for the last block only, in slot order, each entry the
+for it (`blocks.md`). On a network by height that is the validator at index `slot mod activeValidators`
+of the forging order of the later block's round. On a network by slot (`config.md`,
+`finality.roundsBySlot`) it is the validator at index `(slot − S0) mod activeValidators`, with `S0` the
+origin slot, of the forging order of the round the slot itself lies in (`docs/finality.md` section 3.2),
+which is not the later block's round when the gap crosses a round boundary. The state keeps the list for the last block only, in slot order, each entry the
 slot's start time (`slot × blockTime`, `u32`) and the scheduled validator's account. It is empty
 in the state after the genesis block, which has no parent, and after any block whose slot follows
 its parent's slot directly; after the block of height 2 it holds every slot between slot 0 (the
@@ -607,7 +610,7 @@ section 14.2; a block whose tally part has form 2), whose round start may move t
 record that the state does not hold; a listed history that the state does not hold, or one with fewer than
 `entries_before` entries.
 
-**Size bound.** A part is `15 + 49 r + 96 q + 41 g` bytes at least and `1 + 74 + 9 + 12 + 49 r + 96 q + 41 g`
+**Size bound.** A part is `15 + 33 r + 96 q + 33 g` bytes at least and `1 + 74 + 9 + 12 + 49 r + 96 q + 41 g`
 at most (each set-change and stall undo at its longest): 15 bytes for a block that changed nothing.
 
 **Reader's checks.** A reader refuses as malformed a part whose `form` is not 1; a set-change, stall, record or

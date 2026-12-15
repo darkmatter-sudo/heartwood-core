@@ -311,8 +311,10 @@ are counted in blocks, an empty slot can make the same validator forge twice in 
 second and later blocks of the round pay the secondary reward (`economics.md`).
 
 The slots strictly between a block's slot and its parent's slot are the **missed slots** of the
-block, each charged to the validator scheduled for it (index `slot mod activeValidators` of the
-block's round). The genesis block is in slot 0, so the slots between it and the block of height 2
+block, each charged to the validator scheduled for it: on a network by height, index
+`slot mod activeValidators` of the block's round; on a network by slot, index
+`(slot − S0) mod activeValidators` (`S0` the origin slot) of the round the slot itself lies in
+(`docs/finality.md` section 3.2), which is not the block's round when the gap crosses a round boundary. The genesis block is in slot 0, so the slots between it and the block of height 2
 are missed slots like any other: a block of height 2 in slot 3 misses slots 1 and 2, and a block of
 height 2 in slot 1 misses none. `state.md` says what is kept.
 
