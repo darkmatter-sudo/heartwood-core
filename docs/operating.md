@@ -553,7 +553,9 @@ heartwood forger confirm-record --validator <address> --height <H> --prevoted <P
   a block of the other forger with a higher prevoted height (signed on a branch that had prevoted
   more) can still be contradicted. If you cannot read the other record, give values you know to
   be at or above everything that forger signed.
-- Use the file only on the forger host. A relay on another machine never needs it.
+- Keep the seeds, and the key files the file names, only on the forger host. A relay on another machine
+  needs no seed: it reads `validators.json`, when it is there, only to learn which validators it hosts
+  (a private relay, hardening guide), and `heartwood doctor` warns about the file there (`keys.stray`).
 - Typing a seed with `config forger --consensus-seed` or `--next-consensus-seed` can leave it in your
   shell history and expose it in the process list while the command runs. These flags accept seeds
   only on a development network. On a public network the refusal tells you to treat the typed seed
