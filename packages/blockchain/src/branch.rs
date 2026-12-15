@@ -261,7 +261,9 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
         while let Some((_, queued)) = blocks.next() {
             let milestones = self.rules.milestones();
             let height = session.copy.height().saturating_add(1);
-            if (self.activations.as_ref()).is_some_and(|hold| hold.holds_after(height - 1)) {
+            if (self.activations.as_ref())
+                .is_some_and(|hold| hold.holds_after(session.copy.height()))
+            {
                 // Held for an activation: the candidate ends with nothing live changed, and no
                 // fault is held against its blocks.
                 self.demote()?;

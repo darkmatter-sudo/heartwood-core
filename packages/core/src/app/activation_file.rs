@@ -125,39 +125,40 @@ pub fn parse(
     genesis_hash: &[u8; 32],
 ) -> Result<Vec<(NodeId, Stated)>, String> {
     let file: Value = serde_json::from_slice(bytes).map_err(|_| "not JSON".to_owned())?;
-    if file["format"].as_u64() != Some(FORMAT) {
+    if file.get("format").and_then(Value::as_u64) != Some(FORMAT) {
         return Err("of another format".to_owned());
     }
-    if file["chainId"].as_u64() != Some(chain_id)
-        || file["genesisHash"].as_str() != Some(to_hex(genesis_hash).as_str())
+    if file.get("chainId").and_then(Value::as_u64) != Some(chain_id)
+        || file.get("genesisHash").and_then(Value::as_str) != Some(to_hex(genesis_hash).as_str())
     {
         return Err("of another chain".to_owned());
     }
-    let malformed = || "a statement is malformed".to_owned();
-    let list = file["stated"].as_array().ok_or_else(malformed)?;
+    let list = (file.get("stated").and_then(Value::as_array)).ok_or_else(malformed)?;
     list.iter()
-        .map(|entry| {
-            let node = (entry["nodeId"].as_str())
-                .and_then(of_hex)
-                .ok_or_else(malformed)?;
-            let protocol = (entry["protocol"].as_u64())
-                .and_then(|value| u16::try_from(value).ok())
-                .ok_or_else(malformed)?;
-            let next = match &entry["next"] {
-                Value::Null => None,
-                Value::Array(pair) if pair.len() == 2 => {
-                    let height = pair[0].as_u64().and_then(|value| u32::try_from(value).ok());
-                    let version = pair[1].as_u64().and_then(|value| u16::try_from(value).ok());
-                    Some((
-                        height.ok_or_else(malformed)?,
-                        version.ok_or_else(malformed)?,
-                    ))
-                }
-                _ => return Err(malformed()),
-            };
-            Ok((NodeId(node), Stated { protocol, next }))
-        })
+        .map(|entry| statement(entry).ok_or_else(malformed))
         .collect()
+}
+
+fn malformed() -> String {
+    "a statement is malformed".to_owned()
+}
+
+/// One statement of the file, when it reads as one.
+fn statement(entry: &Value) -> Option<(NodeId, Stated)> {
+    let node = of_hex(entry.get("nodeId")?.as_str()?)?;
+    let protocol = u16::try_from(entry.get("protocol")?.as_u64()?).ok()?;
+    let next = match entry.get("next")? {
+        Value::Null => None,
+        Value::Array(pair) => match pair.as_slice() {
+            [height, version] => Some((
+                u32::try_from(height.as_u64()?).ok()?,
+                u16::try_from(version.as_u64()?).ok()?,
+            )),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some((NodeId(node), Stated { protocol, next }))
 }
 
 #[cfg(test)]
