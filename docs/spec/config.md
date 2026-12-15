@@ -246,8 +246,8 @@ directory.
 ## Package options of `app.json`
 
 `app.json` lists, for each role profile, the packages a process starts, each with an `options` object.
-This section describes the options of four packages, `heartwood-api`, `heartwood-indexer`, `heartwood-logger`
-and `heartwood-p2p` (the last two: the options named below). Every
+This section describes the options of five packages, `heartwood-api`, `heartwood-indexer`, `heartwood-logger`,
+`heartwood-p2p` and `heartwood-pool` (the logger and the peer-to-peer package: the options named below). Every
 option here is node-local: **none changes what makes a block or a transaction valid**, none enters a
 fingerprint, and two nodes with different values still agree on every block.
 
@@ -377,3 +377,21 @@ finality specification names; its other options, among them the inbound limits `
 | Option | Type | Default | Meaning | Effect on consensus |
 |---|---|---|---|---|
 | `finalityConflictDisconnectSeconds` | whole number, 1 to 86,400 | `600` | How long a peer whose chain conflicts with the node's finality stays disconnected (`docs/finality.md` section 7, Conflicting peers): its sessions are refused and it is not dialled for that time. The option applies on a network that enforces finality | none |
+
+### heartwood-pool
+
+The package is listed in the `core` and `relay` profiles: the transaction pool. Three of its options also have an
+environment name, read from the process's environment and `.env` as a default; a value in `app.json` wins over it:
+`HEARTWOOD_MAX_TRANSACTIONS_IN_POOL`, `HEARTWOOD_TRANSACTION_POOL_MAX_PER_SENDER` and
+`HEARTWOOD_TRANSACTION_POOL_MAX_PER_REQUEST`.
+
+| Option | Type | Default | Meaning | Effect on consensus |
+|---|---|---|---|---|
+| `enabled` | yes or no | `true` | Whether the pool runs. A pool that is off refuses every transaction with `pool_disabled` and puts back nothing of a reverted block | none |
+| `storage` | path | `<data>/pool/pool.sqlite` | The file the pool keeps its transactions in, so that a restart takes them back | none |
+| `maxTransactionsInPool` | whole number, 1 or more | `15,000` | The most transactions the pool holds | none |
+| `maxTransactionsPerSender` | whole number, 1 or more | `150` | The most transactions one sender may have in the pool, unless it is in `allowedSenders` | none |
+| `maxTransactionsPerRequest` | whole number, 1 or more | `40` | The most transactions one request may carry; a longer batch is refused as a whole. The peer-to-peer package broadcasts in batches of this size | none |
+| `allowedSenders` | list of addresses | none | The senders without a per-sender limit; an entry that is not an address of the network matches no sender | none |
+| `maxTransactionAge` | whole number, 1 or more | `2,700` | How many blocks a transaction may stay in the pool | none |
+| `workerPool.workerCount` | whole number, 1 or more | `min(max(1, ⌊cpus / 2⌋), 3)` | Read and checked; the pool starts no threads of its own and uses no worker count | none |

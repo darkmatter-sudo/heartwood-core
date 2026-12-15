@@ -1517,6 +1517,22 @@ once. These limits are provisional defaults and will be tuned using public testn
 
 A relay that a peer asks to judge a fork block that opens a later round (the peer verifier, [finality.md](finality.md) section 7) works within local limits that are set in the code and are not rules of the chain: it rewinds its own copy of the state by at most 5,000 blocks, and never below its finalized height on a network that enforces finality: a question about a block below that height is answered at once as a conflict with local finality ([finality.md](finality.md) section 7, Conflicting peers), with no copy; it makes at most one such copy at a time, and after a copy that took a time `t` it makes no further copy for the longer of one second and ten times `t`, at most sixty seconds; and it turns away the subnet that caused the last copy while another subnet's question is waiting. The fork choice's replay of a candidate branch ([finality.md](finality.md) section 7) has its own bound: one branch at a time, the best claim first; it does not take the verifier's turn, and the verifier's copies do not take its turn. A candidate that ends without the relay reaching its tip is remembered by the id of that tip, in memory only, and is not chosen again for 600 seconds after it ended, whichever peer names it; at most 64 such tips are remembered, the oldest forgotten first, and another tip that the same peer names is judged afresh. Ending a candidate blames no peer: a peer is held to account only for what it served ([finality.md](finality.md) section 7, Bad objects and bad branches), never for a branch that grew too deep, did not link or did not win. Another implementation may choose other limits.
 
+### The other peer-to-peer options
+
+These options are also in the `heartwood-p2p` entry of `app.json`; none has an environment name.
+
+| What | Default | Option |
+| --- | --- | --- |
+| The addresses a peer must match to be accepted, as the kernel's address globs | every address (`["*"]`) | `whitelist` |
+| The addresses refused, as the same globs; an entry that is not a glob the node can match stops the start | none | `blacklist` |
+| How long a new peer's ping may take, and the ping of a full check of the peer list, in milliseconds | 60,000 (60 s) | `verifyTimeout` |
+| How long a `getBlocks` request that names no timeout of its own may take, in milliseconds | 30,000 (30 s) | `getBlocksTimeout` |
+| Accept no candidate peer and run no discovery (also `--disable-discovery` of `relay run`) | off | `disableDiscovery` |
+| The fewest active validators the node's peers must carry together; with fewer, the network state the relay gives its forger is "below the minimum of validators" (status 1 of `getNetworkState`) | half the seated validators, rounded down, plus one | `minimumValidatorReach` |
+
+`dns` (a list of IP addresses) and `ntp` (a list of texts) are accepted and checked for their form, and nothing reads
+them: the node resolves names and keeps time through the host.
+
 ### Pinning, hiding and sentries
 
 `pinnedPeers` lists `<ip>@<node id>` entries: the node at that address must prove it holds the key
@@ -2497,7 +2513,7 @@ reporting form, or by email to legal@mono-labs.org.
 | A command that registers or updates a validator's keys on the chain | Not built in the node: the wallet or SDK sends the transactions |
 | `network generate` without `--chain-only` | Not built ("not yet built"); `config publish` and `config node-key` make the instance files |
 | `service install` with a systemd credential | Not built: `--passphrase-file` takes an absolute path; for `%d/...` and `LoadCredentialEncrypted=`, edit the unit by hand |
-| Confirmation before forging with a missing or old signing record | Not built; a missing record is created empty |
+| Confirmation before forging with a missing or old signing record | On a chain that runs its rounds by slot, the forger refuses to sign without its record and `forger confirm-record` raises an old one (section 7, "The signing record"); on a chain that does not, a missing record is created empty |
 | Service units for anything but systemd | None: nodes run on Linux only |
 | Measured hardware minimums | Planning estimates (section 2); updated from public testnet telemetry |
 | Public testnet network facts (ports, seeds, release, announcements) | Published at [Run a testnet node](https://docs.iceroot.com/network/run-a-testnet-node/) and `https://iceroot.com/seeds.json` |

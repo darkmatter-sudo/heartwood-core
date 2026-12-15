@@ -392,10 +392,11 @@ by `tools/ops-doc-check.sh` (`make ops-doc-check`), which runs each `sh` block o
 blocks it runs need a release build, so the practice flows that need the `devnet` feature are `text` blocks
 there.
 
-**The forger's lock and signing record hold per data directory.** Two forgers with the same keys and
-different `HEARTWOOD_PATH_DATA` both start, and nothing but the operator's rule prevents it: the process
-lock, the run directory and the signing record are all under one data directory. See
-[operating.md](operating.md), section 7.
+**The forger's process lock and signing record hold per data directory.** The process lock, the run
+directory and the signing record are all under one data directory. A second forger of the same validator
+with another `HEARTWOOD_PATH_DATA` on the same host is refused by the host lock, which spans data
+directories for the same chain, validator, home-derived lock root and token; across accounts, tokens and
+hosts nothing but the operator's rule prevents two signers. See [operating.md](operating.md), section 7.
 
 ## The vectors
 

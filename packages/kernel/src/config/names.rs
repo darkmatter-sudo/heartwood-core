@@ -111,7 +111,10 @@ const REMOVED_VARIABLES: &[(&str, &str)] = &[
     ("RESET_POOL", "run `heartwood pool clear` to clear the pool"),
     ("NPM_REGISTRY", "there is no plugin manager"),
     ("VERSION", "the node knows its own version"),
-    ("TRANSACTION_POOL_DISABLED", "the pool is always on"),
+    (
+        "TRANSACTION_POOL_DISABLED",
+        "set options.enabled false in the heartwood-pool entry of app.json",
+    ),
     ("SKIP_PEER_STATE_VERIFICATION", "a test switch of the earlier node, not honoured"),
     ("SKIP_BLOCKCHAIN_STARTED_CHECK", "a test switch of the earlier node, not honoured"),
     ("WALLET_SYNC_ENABLED", "the state keeps no wallet table to switch"),
@@ -534,6 +537,18 @@ mod tests {
             std::fs::remove_file(dir.join(old)).unwrap();
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The pool can be switched off: the old variable points at the option that does it.
+    #[test]
+    fn the_old_pool_switch_points_at_the_pools_enabled_option() {
+        let text = replacement_for("CORE_TRANSACTION_POOL_DISABLED")
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            text,
+            "CORE_TRANSACTION_POOL_DISABLED is no longer read: set options.enabled false in the heartwood-pool entry of app.json"
+        );
     }
 
     /// A setting that moved to `app.json` or to a flag names that place, never a `HEARTWOOD_`

@@ -170,7 +170,7 @@ the window. Then each finding is one line, with more lines under it when its adv
 - **Check.** The check's id; `heartwood doctor explain <id>` says what it measures and why.
 - **Advice.** What is wrong, why it matters, and the one command or setting that fixes it. The
   doctor never runs that command: you do.
-- **The brackets** name what the finding is about (`host`, `relay` or `forger`) and what it rests
+- **The brackets** name what the finding is about (`host`, `relay`, `forger` or `indexer`) and what it rests
   on, its basis:
 
   | Basis | The finding rests on |
@@ -241,7 +241,8 @@ example below is shortened.
   No text from a log or a peer is ever a fact, a status or advice.
 - `untrusted` lists each excerpt once; a finding names its excerpts by `id`.
   `redaction.untrustedOmitted` counts the excerpts left out beyond the first 20.
-- The same inputs give the same bytes. A change of meaning changes the format's `/1`.
+- The same inputs give the same bytes. A change of meaning changes the format's version, the `/2` of
+  `heartwood-doctor-report/2`.
 
 ## Exit codes
 

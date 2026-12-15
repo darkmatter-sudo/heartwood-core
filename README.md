@@ -36,7 +36,7 @@ Run the core verification suites:
 
 | Command | Purpose |
 | --- | --- |
-| `make check` | Main workspace gate (`build`, `clippy`, `fmt-check`, `test`, `test-integration`, `release-check`, `layers`, `licences`, `stubs`, `test-targets`, `fuzz-manifest`, tool tests, `doc`, `lines-if-tokei`, `check-vendor`, `test-memlock`, `test-keystore`) |
+| `make check` | Main workspace gate (`build`, `clippy`, `fmt-check`, `test`, `test-integration`, `release-check`, `layers`, `licences`, `stubs`, `test-targets`, `fuzz-manifest`, tool tests, `doc`, `lines-if-tokei`, `check-vendor`, `test-memlock`, `test-keystore`, `test-update`) |
 | `make test-cli test-operator` | CLI tests, operator commands, API contracts and devnet helpers |
 | `make ops-doc-check` | Run the operator guide's shell blocks in isolated Linux namespaces |
 | `make selftest` | `ML-DSA-65` start-up self-test |
