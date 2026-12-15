@@ -453,7 +453,7 @@ pub fn started_after(pid: u32, mark: Mark) -> Result<(), String> {
     let age = process_table::from_proc(pid).map(|sample| sample.age);
     let age = age.map_err(|e| format!("its process {pid}: {e}"))?;
     let age = age.ok_or_else(|| format!("its process {pid}: its start time cannot be read"))?;
-    // /proc counts in hundredths of a second, twice (the process's start, the uptime).
+    // Allow for field 22 rounding down to a clock tick and the time between the two reads.
     match age <= mark.0.elapsed() + Duration::from_millis(50) {
         true => Ok(()),
         false => Err(format!(

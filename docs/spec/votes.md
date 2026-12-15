@@ -25,6 +25,9 @@ The milestone values in force at the block's height:
 | most bytes of the body | `vote.maxContentBytes` | 1,280 | bytes |
 | share of the supply above which an account carries no weight | `voteWeight.supplyThresholdBasisPoints` | 500 | basis points of ROOT's supply |
 
+The public testnet milestones deliberately set `vote.minEntries` to 0 as a testnet exception.
+Mainnet uses 20 at the fresh genesis.
+
 ### 1.1 Decoding, in byte order
 
 | Step | Check | Refusal |

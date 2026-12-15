@@ -202,7 +202,7 @@ pub static ENTRIES: [CheckEntry; 47] = [
     CheckEntry { id: "sync.state", area: Area::Sync, subjects: &[RELAY], sources: &[S::Api, S::RelayLog], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::sync::state },
     CheckEntry { id: "sync.forks", area: Area::Sync, subjects: &[RELAY], sources: &[S::RelayLog, S::Process], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::sync::forks },
     // Slots.
-    CheckEntry { id: "slots.active", area: Area::Slots, subjects: &[FORGER], sources: &[S::ForgerLog], statuses: &[P, U, K], profiles: DEFAULT, run: checks::slots::active },
+    CheckEntry { id: "slots.active", area: Area::Slots, subjects: &[FORGER], sources: &[S::ForgerLog, S::Api], statuses: &[P, U, K], profiles: DEFAULT, run: checks::slots::active },
     CheckEntry { id: "slots.missed", area: Area::Slots, subjects: &[FORGER], sources: &[S::Store, S::ForgerLog, S::Api, S::SigningRecord, S::Config, S::Process], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::slots::missed },
     // The forger's link and failover.
     CheckEntry { id: "forger.hosts", area: Area::Forger, subjects: &[FORGER], sources: &[S::Config], statuses: &[P, W, U, K], profiles: DEFAULT, run: checks::forger::hosts },
@@ -241,7 +241,7 @@ pub static ENTRIES: [CheckEntry; 47] = [
     CheckEntry { id: "keys.stray", area: Area::Config, subjects: &[RELAY], sources: &[S::KeyFiles, S::Process, S::Files], statuses: &[P, W, U, K], profiles: DEFAULT, run: checks::config::keys_stray },
     // Versions.
     CheckEntry { id: "version.floor", area: Area::Version, subjects: &[RELAY], sources: &[S::Api, S::Store, S::Config, S::Process, S::Build], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::version::floor },
-    CheckEntry { id: "version.installed", area: Area::Version, subjects: &[RELAY, FORGER], sources: &[S::Process, S::Api, S::Build], statuses: &[P, W, U, K], profiles: DEFAULT, run: checks::version::installed },
+    CheckEntry { id: "version.installed", area: Area::Version, subjects: &[RELAY, FORGER, Subject::Indexer], sources: &[S::Process, S::Api, S::Build], statuses: &[P, W, U, K], profiles: DEFAULT, run: checks::version::installed },
     CheckEntry { id: "version.build", area: Area::Version, subjects: &[HOST], sources: &[S::Build], statuses: &[P, F], profiles: DEFAULT, run: checks::version::build },
     CheckEntry { id: "version.peers", area: Area::Version, subjects: &[RELAY], sources: &[S::Api, S::Build], statuses: &[P, W, U, K], profiles: DEFAULT, run: checks::version::peers },
     // The host.
@@ -249,7 +249,7 @@ pub static ENTRIES: [CheckEntry; 47] = [
     CheckEntry { id: "host.memory", area: Area::Host, subjects: &[HOST], sources: &[S::Proc], statuses: &[P, W, F, U], profiles: DEFAULT, run: checks::host::memory },
     CheckEntry { id: "host.user", area: Area::Host, subjects: &[HOST], sources: &[S::Proc, S::Files], statuses: &[P, W, U], profiles: DEFAULT, run: checks::host::user },
     // Onboarding.
-    CheckEntry { id: "onboarding.sync-proof", area: Area::Onboarding, subjects: &[RELAY], sources: &[S::Api, S::Sockets], statuses: &[P, W, F, U, K], profiles: ONBOARDING, run: checks::onboarding::sync_proof },
+    CheckEntry { id: "onboarding.sync-proof", area: Area::Onboarding, subjects: &[RELAY], sources: &[S::Api, S::Sockets], statuses: &[P, F, U, K], profiles: ONBOARDING, run: checks::onboarding::sync_proof },
 ];
 
 /// The entry of `id`.

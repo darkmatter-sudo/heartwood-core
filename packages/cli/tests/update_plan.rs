@@ -747,19 +747,29 @@ fn concurrent_invocations_never_replace_another_fixtures_executable() {
     assert_eq!(fs::read(file).unwrap(), b"first executable");
 }
 
-/// A copy of `sleep` at `path`, run; killed and reaped by the caller.
+/// The parent starts a copy of this test executable under the installed name. Keep its inode
+/// in use until the parent reaps the child, even if the host uses a multicall utility suite.
+#[test]
+fn hold_executable_open() {
+    if std::env::var_os("HEARTWOOD_TEST_HOLD_EXE").is_some() {
+        std::thread::sleep(Duration::from_secs(30));
+    }
+}
+
+/// A copy of this test executable, killed and reaped by the caller.
 fn sleeper(path: &Path) -> Child {
-    let sleep = ["/usr/bin/sleep", "/bin/sleep"]
-        .into_iter()
-        .find(|p| Path::new(p).is_file())
-        .unwrap();
     // During a concurrent spawn, the child could briefly inherit the other fixture's
     // writable descriptor before exec closes it. Keep copy and spawn together.
     static LAUNCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LAUNCH.lock().unwrap();
-    fs::copy(sleep, path).unwrap();
+    fs::copy(std::env::current_exe().unwrap(), path).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-    Command::new(path).arg("30").spawn().unwrap()
+    Command::new(path)
+        .args(["--exact", "hold_executable_open"])
+        .env("HEARTWOOD_TEST_HOLD_EXE", "1")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
 }
 
 #[test]

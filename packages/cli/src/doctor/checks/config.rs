@@ -33,7 +33,10 @@ fn path_mode(path: PathBuf, mode: u32) -> Vec<(&'static str, Fact)> {
 }
 
 /// One finding for each role the check is about: `skipped` when the role is not on this host.
-fn per_role(input: &CheckInput<'_>, judge: impl Fn(Role, Subject) -> Finding) -> Vec<Finding> {
+pub(super) fn per_role(
+    input: &CheckInput<'_>,
+    judge: impl Fn(Role, Subject) -> Finding,
+) -> Vec<Finding> {
     let presence = input.view.roles_present();
     let explicit = input.options.roles == crate::doctor::RoleSelection::Indexer;
     let about = |role: &Role| {

@@ -50,7 +50,7 @@ What the doctor reads of this node, and what it says it cannot:
 - The doctor reads the sync state, the tip and the peers from `/network/status`. The peers are
   there only when the operator has switched peer disclosure on (`options.disclosePeers`); without
   it `peers.count`, `peers.height` and `version.peers` answer `unknown` and say so. The API gives
-  no address for a peer, so `peers.diversity` answers `unknown` and says so. The node's version
+  no address for a peer, so `peers.diversity` answers `unknown` and says so. The relay's version
   comes from `/network/options` and the block time in force from `/network/configuration`
   (`version.installed`, `version.floor`); if a route cannot be read those checks fall back on the
   local process record and the configured block time. `version.peers` compares software
@@ -66,7 +66,7 @@ What the doctor reads of this node, and what it says it cannot:
 Run the doctor from the announced release on each host, with the same network and token as the
 running processes. For the default testnet instance, use
 `heartwood doctor --network testnet --check version.floor --check version.installed`.
-Check the results for **each relay and forger before height H**. The forger must already use
+Check the results for **each relay, forger and indexer before height H**. The forger must already use
 the relay's release when it asks for the round that will produce block H.
 
 - `version.floor` checks the running relay against the local schedule. With the election entry
@@ -74,7 +74,10 @@ the relay's release when it asks for the round that will produce block H.
   A passing relay still needs the announced schedule. Add `--json` to read the deadline and
   minimum under `facts.election_height` and `facts.minimum`. The `days` and `hours` estimates
   use the local tip and block time. A lagging relay can overestimate how long you have.
-- `version.installed` compares each running role with the local executable. A warning after an
+- `version.installed` compares the running relay, forger and indexer with the local executable.
+  To check just the indexer, run `heartwood doctor --role indexer --check version.installed`.
+  The doctor uses the local process record for the indexer. If the result is `unknown`, check
+  `software_version` and, when present, `release` on `/indexer/status`. A warning after an
   upgrade can mean the process still runs the old binary. Follow the
   [upgrade order](operating.md#19-upgrades-and-the-version-floor).
 - A build without the scheduled entry cannot tell you its deadline. Check the announcement and

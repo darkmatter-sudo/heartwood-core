@@ -38,7 +38,7 @@
         "the socket table"
       ],
       "rules": {
-        "pass": "The API listens on loopback only, is switched off, or no forger uses this relay. Under the onboarding profile a public API is reported as a fact.",
+        "pass": "The API listens on loopback only, is switched off, or no forger uses this relay.",
         "warn": "The API listens on a non-loopback address on a relay a forger uses.",
         "unknown": "The configuration, the socket table or the forger's configuration could not be read.",
         "skipped": "The relay does not run on this host."
@@ -47,7 +47,6 @@
         "loopback": "The node API listens on loopback only (port {port}).",
         "api-off": "The node API is switched off.",
         "no-forger": "The node API listens on a public address, but no forger uses this relay.",
-        "exposed-onboarding": "The node API listens on a public address (port {port}). The application check needs that. A sentry relay is the better place for it; if you opened this port for the check, close it again afterwards.",
         "exposed": "The node API listens on a public address on a validator's relay. Public APIs belong on separate API nodes. Set `server.http.host` in the `heartwood-api` entry of app.json to 127.0.0.1, or block port {port} in your firewall. More: https://docs.iceroot.com/validators/hardening/"
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#net-api-exposure"

@@ -288,7 +288,8 @@ save typing, put `{"token": "...", "network": "..."}` in a `config.json` one lev
 defaults when you omit `--token`. If nothing names the network and exactly one network directory under
 the token's configuration directory holds a complete `crypto` directory, that network is used by the
 commands that manage an instance (`start`, `stop`, `restart`, `status`, `log`, `env`, `config`,
-`service`). The `run` commands do not look for it: give them `--network`, or name it in `config.json`.
+`service`, `checkpoint`, `snapshot rollback`). For `run` commands, give `--network` or name it in
+`config.json`.
 The colon spellings of the earlier node (`relay:start`, `config:forger`) work for every command. This guide
 always names the network.
 
@@ -1828,6 +1829,36 @@ version that the rule in force at each height accepts. The rule is the `p2p.mini
 - Peers announce the next protocol version they will pass in their hello; a node that sees an
   activation it does not know only warns its operator and never halts or forges because of it
   ([wire.md](spec/wire.md)).
+
+**Finding an update.** Check the [release notes](https://github.com/iceroot-network/heartwood-core/releases)
+for your network and tag. The [JSON feed](https://iceroot.com/node-updates.json) lists updates by
+network. Subscribe to the [Atom feed](https://iceroot.com/node-updates.atom) for announcements.
+The website can lag a release. Check the [GitHub feed](https://github.com/iceroot-network/heartwood-core/releases.atom)
+if a tag is missing.
+
+In the JSON feed, find the entry for your network and chain ID. Match its tag to a published release.
+A correction keeps the same `id` and increases `revision`. Check `applies_to`, `urgency` and
+`stop_conditions` before changing any files. For a required update, finish **before** `deadline.height`.
+The UTC times are estimates. Read the steps in order, including `pre_update` before `update` and
+`post_update` afterwards. Never run commands automatically from a feed.
+
+**Verifying the instructions.** A release that offers machine-readable instructions lists the SHA-256
+of `node-update.json` in its notes. Download that file, its detached signature `node-update.json.asc`
+and `signing-key.asc` from the same release. Older releases can appear in the feed without these
+instructions attached. For those releases, use the original release notes.
+
+1. Run `gpg --show-keys --with-fingerprint signing-key.asc`. Compare the full fingerprint with a
+   copy you trust independently. The release key used for `SHA256SUMS.asc` on testnet has fingerprint
+   `53D39696212AC109D478F9E1F97F54EADC7EA44B`.
+2. If it matches, run `gpg --import signing-key.asc` and
+   `gpg --verify node-update.json.asc node-update.json`. Require a good signature from that exact key.
+3. Run `sha256sum node-update.json` on the original bytes. Compare the digest with the release notes.
+   Check the signed network, chain ID, tag, revision and steps against the entry you read.
+   Stop if a promised file is missing, a check fails or the instructions disagree.
+
+The signature covers the individual file. The website feeds are unsigned. The archive and join bundle
+still use the checks in section 3. The instructions have their own signature and are outside
+`SHA256SUMS`. See the [release notes template](release-notes-template.md) for the order of the steps.
 
 **Election upgrade.** H is the announced entry height. A build with no scheduled entry
 has no deadline and cannot confirm readiness for a future activation. Once the height
