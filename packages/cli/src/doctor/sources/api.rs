@@ -66,6 +66,35 @@ pub struct ApiNetworkStatus {
     pub chain_id: u64,
     /// `peers`, present only when the operator discloses them.
     pub peers: Option<Vec<ApiPeer>>,
+    /// `metadata.unknown_activation`: the activation seated validators announce that the relay's
+    /// software does not know. A relay of a release that does not report it, and an answer that
+    /// does not read as one, give none.
+    pub activation: Option<ApiActivation>,
+}
+
+/// An activation seated validators announce that the relay's software does not know, as
+/// `metadata.unknown_activation` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApiActivation {
+    /// The height it takes effect at.
+    pub height: u32,
+    /// The protocol version from that height.
+    pub protocol_version: u32,
+    /// The seated validators that announce it.
+    pub seats: u32,
+    /// The network's seats.
+    pub of: u32,
+}
+
+/// The activation in `status`'s `metadata.unknown_activation`, when it reads as one.
+fn activation(status: &Value) -> Option<ApiActivation> {
+    let announced = status.pointer("/metadata/unknown_activation")?;
+    Some(ApiActivation {
+        height: number(announced, "height")?,
+        protocol_version: number(announced, "protocol_version")?,
+        seats: number(announced, "seats")?,
+        of: number(announced, "of")?,
+    })
 }
 
 /// The relay's sync state, from `/network/status`: whether it considers itself synced, its height
@@ -78,6 +107,8 @@ pub struct ApiStatus {
     pub now: u32,
     /// How many blocks it is behind the network.
     pub blocks_count: i64,
+    /// The activation seated validators announce that its software does not know, if any.
+    pub activation: Option<ApiActivation>,
 }
 
 /// Whether the relay is syncing, and how far it is from its peers' median height.
@@ -326,6 +357,7 @@ pub fn read_network_status(
             genesis_id: text(answer.get("genesis_block_identifier")?, "hash")?,
             chain_id: answer.pointer("/metadata/chain_id")?.as_u64()?,
             peers: optional(answer, "peers", parse_peers)?,
+            activation: activation(answer),
         })
     })
 }
@@ -418,6 +450,7 @@ pub fn status_of(status: &ApiNetworkStatus) -> ApiStatus {
         synced: status.synced,
         now: status.current_index,
         blocks_count: blocks_left(status),
+        activation: status.activation,
     }
 }
 

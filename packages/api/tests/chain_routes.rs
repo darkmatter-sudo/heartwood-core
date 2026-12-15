@@ -9,7 +9,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use heartwood_api::ApiConfig;
 use heartwood_api::routes::{ROUTES, Route, Served as ServedBy};
-use heartwood_api::views::{PeerRecord, SyncView};
+use heartwood_api::views::{PeerRecord, SyncView, UnknownActivation};
 use heartwood_blockchain::ChainRules;
 use heartwood_crypto::transactions::json::to_submit_json;
 use heartwood_crypto::transactions::registry::OperationKind;
@@ -133,6 +133,7 @@ async fn the_status_names_the_tip_the_genesis_block_and_the_sync_state() {
         syncing: true,
         target_height: Some(9),
         far_behind: false,
+        unknown_activation: None,
     });
     let (_, body) = served
         .ask("/network/status", json!({ "metadata": {} }))
@@ -140,6 +141,32 @@ async fn the_status_names_the_tip_the_genesis_block_and_the_sync_state() {
     assert_eq!(
         body["sync_status"],
         json!({ "current_index": 4, "target_index": 9, "stage": "syncing", "synced": false })
+    );
+
+    // Level with the peers that are left, while the node's own tip is not current: peers that
+    // left for an activation this node does not know leave only peers as stuck as it is. Not
+    // synced, and the activation the seats announce is named with its count.
+    served.peers.set_sync(SyncView {
+        syncing: true,
+        target_height: Some(4),
+        far_behind: false,
+        unknown_activation: Some(UnknownActivation {
+            height: 36_000,
+            protocol_version: 3,
+            seats: 40,
+            of: 53,
+        }),
+    });
+    let (_, body) = served
+        .ask("/network/status", json!({ "metadata": {} }))
+        .await;
+    assert_eq!(
+        body["sync_status"],
+        json!({ "current_index": 4, "target_index": 4, "stage": "syncing", "synced": false })
+    );
+    assert_eq!(
+        body["metadata"]["unknown_activation"],
+        json!({ "height": 36_000, "protocol_version": 3, "seats": 40, "of": 53 })
     );
     served.node.stop().expect("a clean stop");
 }
@@ -1119,6 +1146,7 @@ async fn a_submission_over_the_pools_count_or_to_a_node_far_behind_is_refused_wh
         syncing: true,
         target_height: Some(500),
         far_behind: true,
+        unknown_activation: None,
     });
     let (status, body) = served
         .ask("/transaction/submit", json!({ "transactions": [entry] }))

@@ -62,7 +62,11 @@ impl HelloGate {
         let judged = judge_hello(&self.identity, &*chain, payload, self.peer, self.kind);
         match judged {
             Ok(accepted) => {
-                accepted.warn_activation(format_args!("at {}", self.ip));
+                let counted = match self.kind {
+                    LinkKind::Peer => (self.identity).note(&*chain, self.peer, &accepted.remote),
+                    LinkKind::ForgerLink => None,
+                };
+                accepted.warn_activation(format_args!("at {}", self.ip), counted);
                 let own = self
                     .identity
                     .local(&*chain)
@@ -75,6 +79,11 @@ impl HelloGate {
             Err(JudgeError::Refused(refusal)) => {
                 let code = refusal.code();
                 if refusal == crate::handshake::HelloRefusal::IncompatibleProtocol {
+                    // A peer that has crossed an activation this node does not know is refused
+                    // here; what it states still counts toward that activation.
+                    if let (LinkKind::Peer, Ok(remote)) = (self.kind, hello::decode(payload)) {
+                        (self.identity).note(&*chain, self.peer, &remote);
+                    }
                     let (tip, floor) = chain.network_tip();
                     let protocol = chain.milestones().protocol_at(tip);
                     let floors = floor.minimum_versions.as_deref().unwrap_or_default();

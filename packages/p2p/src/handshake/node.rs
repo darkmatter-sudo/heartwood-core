@@ -15,6 +15,7 @@ use super::{
     Accepted, HelloExchange, HelloRefusal, HelloSource, LinkKind, LocalHello, RegisteredKeys,
     accept_hello, check_validator_by_id,
 };
+use crate::activation_record::{ActivationRecord, Announced};
 use crate::attestation::{node_round, rounds_ahead};
 use crate::node_id::NodeId;
 use crate::tls::PeerKeys;
@@ -24,7 +25,7 @@ use crate::view::ChainView;
 /// What a node says of itself in its hello, apart from the chain: the chain's side of it
 /// (chain id, genesis hash, protocol versions) is read from the node's chain each time, because
 /// the tip moves.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct HelloIdentity {
     /// The node's own id: the id of its transport key.
     pub node_id: NodeId,
@@ -39,6 +40,9 @@ pub struct HelloIdentity {
     pub indexer_port: u16,
     /// The software version, 1 to 32 printable ASCII bytes.
     pub version: String,
+    /// Where the protocol a peer's hello states is noted, so that the activations seated
+    /// validators announce are counted; none notes nothing.
+    pub activations: Option<Arc<ActivationRecord>>,
 }
 
 impl HelloIdentity {
@@ -52,7 +56,22 @@ impl HelloIdentity {
             api_port: 0,
             indexer_port: 0,
             version: version.to_owned(),
+            activations: None,
         }
+    }
+
+    /// Note the hello `remote` of the peer whose transport authenticated `authenticated` in the
+    /// record of announced activations, and the count of the activation it announces, if it
+    /// announces one this node does not know.
+    pub fn note(
+        &self,
+        chain: &dyn ChainView,
+        authenticated: NodeId,
+        remote: &Hello,
+    ) -> Option<Announced> {
+        let record = self.activations.as_ref()?;
+        record.note_on(chain, authenticated, remote);
+        record.of_activation(chain, remote.next?)
     }
 
     /// The hello of this node over `chain`: the chain id and genesis hash the node's chain
@@ -173,7 +192,10 @@ pub fn dialer_hellos(
         let held = Arc::new(Mutex::new(None));
         let record = Arc::clone(&held);
         let view = Arc::clone(&chain);
-        let mut exchange = HelloExchange::checked(local, Arc::new(expected), move |remote| {
+        let (noted, by) = (Arc::clone(&chain), identity.clone());
+        let note =
+            move |authenticated: NodeId, remote: &Hello| by.note(&*noted, authenticated, remote);
+        let mut exchange = HelloExchange::checked(local, Arc::new(expected), note, move |remote| {
             if !current(&*view, remote) {
                 return Err(HelloRefusal::IncompatibleProtocol);
             }

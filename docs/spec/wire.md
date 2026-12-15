@@ -238,6 +238,19 @@ halts or forges because of what peers claim. A separate minimum software version
 When the election entry is scheduled, advertise `next = (H, 3)` before H. From a local
 tip of H, require protocol 3 or a compatible announced transition and software
 `>=0.2.0`. A relay catching up on 0.2.0 with the matching announcement can still sync.
+
+### Announced activations
+
+A node warns its operator when a peer announces an activation `(H, v)` it does not know: the
+peer's `next` is not the node's own, and `v` is above the node's `protocolVersion`. The node counts
+such announcements in seats, not in peers. A seated validator of the node's round counts toward
+`(H, v)` when one of the node keys it registered (role 3) is the key the transport authenticated
+for a peer whose hello announces `(H, v)`, or whose hello states a `protocolVersion` of `v` or
+more (a peer that has crossed, which the node refuses as `incompatible_protocol`). A relay that
+hosts several validators counts once for each of them; a peer whose key no seated validator
+registered counts for nothing. What a peer stated is kept after its session closes and is replaced
+by its next hello. The warning, the relay's `/network/status` (`api.md`, section 4.2) and the
+doctor's `sync.state` name the activation with its count of seats.
 A hello below the milestone floor is answered with `incompatible_protocol`, the same
 code as a protocol mismatch. Check existing sessions again when the protocol changes.
 A release stamp such as `v0.2.0-testnet.1` never replaces the plain `0.2.0` in the hello.

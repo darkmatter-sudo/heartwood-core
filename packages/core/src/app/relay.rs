@@ -37,6 +37,7 @@ use heartwood_database::Settings;
 use heartwood_forger::node_seed::LockedSeed;
 use heartwood_kernel::Clock;
 use heartwood_kernel::bus::EventBus;
+use heartwood_p2p::activation_record::ActivationRecord;
 use heartwood_p2p::attestation_links::AttestationLinks;
 use heartwood_p2p::conflict::ConflictSanctions;
 use heartwood_p2p::diversity::Sampler;
@@ -779,6 +780,9 @@ pub struct Relay {
     pub hidden: Arc<HiddenPeers>,
     /// The wire's parts that outlive the listener: the connector, the keys and the pins.
     pub transport: TransportView,
+    /// The activations seated validators announce that this node does not know, from the
+    /// peers' hellos.
+    pub activations: Arc<ActivationRecord>,
     shutdown: watch::Sender<bool>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
@@ -821,6 +825,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         api_port,
     } = parts;
     let known_ids = Arc::clone(&known);
+    let activations = Arc::new(ActivationRecord::new());
     let hello = heartwood_p2p::handshake::HelloIdentity {
         node_id: identity.node_id(),
         validator: None,
@@ -828,6 +833,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         api_port,
         indexer_port: 0,
         version: options.version.clone(),
+        activations: Some(Arc::clone(&activations)),
     };
     let chain: Arc<dyn heartwood_p2p::ChainView> = view.clone();
     let NodeTransport {
@@ -1010,6 +1016,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         services,
         hidden,
         transport: TransportView { keys, node_id },
+        activations,
         shutdown,
         tasks,
     })
@@ -1238,6 +1245,7 @@ impl Serving {
                         monitor: Arc::clone(&relay.monitor),
                         view: Arc::clone(&view),
                         hidden: Arc::clone(&relay.hidden),
+                        activations: Arc::clone(&relay.activations),
                     }));
                     let context = super::api_views::context_of(super::api_views::ApiStart {
                         config,

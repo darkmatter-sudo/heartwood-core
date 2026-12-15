@@ -39,6 +39,14 @@ pub fn state(input: &CheckInput<'_>) -> Vec<Finding> {
     relay(input, |view| {
         let (status, syncing) = (view.api_status()?, view.api_syncing()?);
         let (height, blocks) = (status.now, status.blocks_count.max(syncing.blocks).max(0));
+        // Seated validators announce an activation the relay's software does not know: whatever
+        // its sync, it needs the release that knows it.
+        if let Some(announced) = status.activation {
+            let (at, protocol) = (announced.height, announced.protocol_version);
+            let (seats, of) = (announced.seats, announced.of);
+            let facts = ints!(height, at, protocol, seats, of);
+            return Ok((Chain, (Warn, "activation-announced"), facts));
+        }
         // Only a relay far behind needs the log to tell a first sync from a fall.
         let verdict = match (status.synced, blocks > ROUND, synced_once(view)) {
             (true, ..) => (Pass, "synced"),

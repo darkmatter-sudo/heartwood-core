@@ -1896,7 +1896,9 @@ Upgrade one validator at a time and check sync and finality between upgrades.
    check `/network/status` for protocol 3 and software version 0.2.0 or later. The election
    rules start at the first produced round opener at or above H.
 3. On an older relay, a warning that a peer `announces an activation` unknown to this node
-   is a signal to check the announcement immediately. At the transition, look for
+   is a signal to check the announcement immediately. The warning names how many of the seated
+   validators announce it, and so do `metadata.unknown_activation` in the relay's
+   `/network/status` and the doctor's `sync.state`. At the transition, look for
    `incompatible_protocol` in the node log (`heartwood log relay --network testnet --node --no-follow`).
    The old relay logs a refused incoming hello at debug level. It may show only the earlier
    warning on an outgoing connection. An old forger can report `The relay refused the round`.

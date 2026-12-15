@@ -3554,6 +3554,34 @@
               },
               "release": {
                 "$ref": "#/components/schemas/ReleaseLabel"
+              },
+              "unknown_activation": {
+                "type": "object",
+                "description": "On a relay: the activation seated validators announce in their hellos that the relay's software does not know, the one the most seats announce; absent when there is none.",
+                "properties": {
+                  "height": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "protocol_version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "seats": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "of": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "height",
+                  "protocol_version",
+                  "seats",
+                  "of"
+                ]
               }
             },
             "required": [
