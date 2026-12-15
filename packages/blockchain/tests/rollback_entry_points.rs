@@ -299,9 +299,9 @@ fn every_call_that_lowers_the_stored_chain_is_named_with_its_guard() {
 
 /// The operator's command as it judges a request and deletes only a plan that was judged: the
 /// judgement is one call, its verdict is the value matched, and the store's rollback is reached
-/// only on its `Ok`. The command's work on the data directory is its function `roll_back_in`,
-/// which the command calls with the instance's data directory and the network's chain id and
-/// genesis hash; there the chain judged is that chain id with the genesis hash the store holds.
+/// only on its `Ok`. Both the operator's request and the offer from the verified release enter
+/// `guarded` with the instance's data directory, chain id and genesis hash. The store must match
+/// both identifiers. An offer also requires confirmation after judgement and before writing.
 const JUDGED: &str = "let guarded = rollback::plan_judged(&snapshot, request, current, milestones, data, chain); \
     let refused = match guarded { Ok(plan) => {";
 
@@ -335,8 +335,11 @@ fn the_operator_rollback_compares_the_first_entry_and_judges_the_anchor_before_i
     assert_eq!(code.matches("rollback::plan_judged(").count(), 1);
     assert!(code.contains("let data = &instance.paths.data;"));
     assert!(code.contains("let chain = (files.network.chain_id, files.network.genesis_hash);"));
-    assert!(code.contains("roll_back_in(data, chain, &files.milestones, request, &mut logged)"));
-    assert!(code.contains("let Some(genesis) = genesis_hash.filter(ours) else {"));
+    assert!(code.contains("guarded(data, chain, &files.milestones, request, &mut log, offer)"));
+    assert!(code.contains("guarded(data, chain, milestones, request, log, None)"));
+    assert!(code.contains(
+        "let Some(genesis) = genesis_hash .filter(|id| meta.is_some_and(|m| m.chain_id == chain_id && m.genesis_id == *id)) else {"
+    ));
     assert!(code.contains("let chain = (chain_id, genesis);"));
     // The command makes no plan and no judgement of its own beside it.
     for apart in [
@@ -354,7 +357,12 @@ fn the_operator_rollback_compares_the_first_entry_and_judges_the_anchor_before_i
     let read = code
         .find("Reader::for_recovery(&settings)")
         .expect("reader");
-    assert!(read < judged[0] && judged[0] + JUDGED.len() <= writer && writer < deleted[0].0);
+    let consent = code
+        .find("if input.confirm(&question) != Some(true) { return Err(")
+        .expect("declining the offer must stop the rollback");
+    assert!(code.contains("if let Some(input) = offer {"));
+    assert!(read < judged[0] && judged[0] + JUDGED.len() <= consent);
+    assert!(consent < writer && writer < deleted[0].0);
     // The judgement itself, and the start, which makes the same check by the same function.
     let judgement = code_of("packages/blockchain/src/rollback.rs");
     assert_eq!(judgement.matches(ORDER).count(), 1, "{judgement}");

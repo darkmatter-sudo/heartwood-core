@@ -1,8 +1,8 @@
 //! The restart side of `heartwood update`: which running roles it restarts, the checks it makes
 //! before anything is stopped, the order, and the rollback.
 //!
-//! - **Which roles.** Only roles that run now, and only those the operator chose (`--restart`, a
-//!   `--restart-<role>`, or a yes to each question): a forger that does not run is never started.
+//! - **Which roles.** `--restart` includes compatible stopped roles, as in `start all --forger`.
+//!   Role flags and interactive choices apply to running roles only.
 //!   A chosen relay or core takes with it the running forger of its node (its token on its
 //!   network), which stops before it and starts after its sync; a forger chosen without its relay or
 //!   core starts again only once that running relay or core is synced ([`plan`]).
@@ -17,37 +17,30 @@
 //! - **Read again at the stop.** The plan is made from the running state read before the lock, the
 //!   download and the question; each stop reads it again. A role its stop finds already stopped
 //!   (stopped by another hand since, such as a forger moved to another machine) is not started by
-//!   the run, and no forger starts after a relay or core left so: only a role this run stopped
-//!   starts again.
-//! - **Rollback.** A relay or core that does not start on the new file is stopped again, the
-//!   previous binary is put back, and the same starts run on it; its forger starts only once it is
+//!   the run, and no forger starts after a relay or core left so.
+//! - **Rollback.** A failed start undoes the replacement when safe and restores only the roles
+//!   this run stopped. A forger starts only once its relay is
 //!   synced again. A rollback (`update --rollback`) keeps the binary it replaces, so that this
 //!   undoing puts it back, and the roles that ran before run again on it.
 
+use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::errors::ProcessError;
-use crate::lifecycle::{self, Known, Lifecycle, RunError, Step};
+use crate::lifecycle::{self, Known, Lifecycle, RunError, Step, serves_chain};
 use crate::process::{self, Stopped};
 use crate::process_table;
-use crate::seams::{Instance, Role};
+use crate::seams::{Instance, Role, StatusRow};
 
-/// Which running roles `update` restarts.
+/// Which roles `update` restarts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Restart {
-    /// `--restart`: every running role.
+    /// `--restart`: all compatible known roles.
     pub all: bool,
     /// `--restart-<role>` selects these roles across tokens.
     pub roles: Vec<Role>,
-}
-
-impl Restart {
-    /// Whether `role` is chosen.
-    pub fn takes(&self, role: Role) -> bool {
-        self.all || self.roles.contains(&role)
-    }
 }
 
 /// Whether `a` and `b` are roles of one node: the same token on the same network.
@@ -55,14 +48,24 @@ fn same_node(a: &Instance, b: &Instance) -> bool {
     a.token == b.token && a.network == b.network
 }
 
-fn serves_chain(role: Role) -> bool {
-    matches!(role, Role::Relay | Role::Core)
-}
-
-/// The running roles among `known` that `restart` chooses, and the running forger of each chosen
-/// relay or core: a relay never stops under its running forger.
-pub fn chosen(known: &[Known], restart: &Restart) -> Vec<Known> {
-    chosen_by(known, |i| restart.takes(i.role))
+/// Include stopped roles only on an explicit `--restart`. Reuse the start planner's
+/// relay/core tie-break and exclusions (a running indexer already holds the relay lock).
+pub fn chosen(known: &[Known], restart: &Restart) -> Result<Vec<Known>, lifecycle::PlanError> {
+    if !restart.all {
+        return Ok(chosen_by(known, |i| restart.roles.contains(&i.role)));
+    }
+    let mut eligible = lifecycle::without_held(known);
+    eligible.retain(|k| {
+        k.instance.role != Role::Core
+            || !known.iter().any(|other| {
+                other.running
+                    && same_node(&k.instance, &other.instance)
+                    && matches!(other.instance.role, Role::Forger | Role::Indexer)
+            })
+    });
+    let starts = lifecycle::plan_start(&eligible, true, true)?;
+    eligible.retain(|k| k.running || starts.contains(&Step::Start(k.instance.clone())));
+    Ok(eligible)
 }
 
 /// Ask about each running instance separately. The same forger dependency applies as for
@@ -70,34 +73,33 @@ pub fn chosen(known: &[Known], restart: &Restart) -> Vec<Known> {
 pub fn chosen_by(known: &[Known], mut select: impl FnMut(&Instance) -> bool) -> Vec<Known> {
     let picked = |k: &&Known| k.running && select(&k.instance);
     let picked: Vec<Known> = known.iter().filter(picked).cloned().collect();
-    let chain_of = |k: &Known| {
-        let chain =
-            |p: &Known| serves_chain(p.instance.role) && same_node(&p.instance, &k.instance);
-        picked.iter().any(chain)
-    };
+    let chains = picked.iter().filter(|p| serves_chain(p.instance.role));
     let pulled = known.iter().filter(|k| {
-        k.running && k.instance.role == Role::Forger && !picked.contains(k) && chain_of(k)
+        k.running
+            && k.instance.role == Role::Forger
+            && !picked.contains(k)
+            && chains.clone().any(|p| same_node(&p.instance, &k.instance))
     });
     let pulled: Vec<Known> = pulled.cloned().collect();
     picked.into_iter().chain(pulled).collect()
 }
 
-/// The steps of the restart of `chosen` (roles that run) among `known`: [`lifecycle::plan_restart`],
+/// The steps of the restart of `chosen` among `known`: [`lifecycle::plan_restart`],
 /// whose stops come first and whose starts follow, a forger last and after its relay's sync. A
 /// forger restarted without its relay or core waits for that one's sync too, when it runs.
 pub fn plan(known: &[Known], chosen: &[Known]) -> Vec<Step> {
-    let running: Vec<Known> = chosen.iter().filter(|k| k.running).cloned().collect();
-    let mut steps = lifecycle::plan_restart(&running);
-    let forgers: Vec<&Known> = (running.iter())
-        .filter(|k| k.instance.role == Role::Forger)
-        .collect();
-    let waits = known.iter().filter(|k| {
-        let of_forger = forgers.iter().any(|f| same_node(&f.instance, &k.instance));
-        k.running && serves_chain(k.instance.role) && !running.contains(k) && of_forger
-    });
-    let waits: Vec<Step> = waits
-        .map(|k| Step::WaitSynced(k.instance.clone()))
-        .collect();
+    let mut steps = lifecycle::relaunch(chosen.iter().collect());
+    let forgers = chosen.iter().filter(|f| f.instance.role == Role::Forger);
+    let needs_sync = |k: &&Known| {
+        k.running
+            && serves_chain(k.instance.role)
+            && !chosen.contains(k)
+            && forgers.clone().any(|f| same_node(&f.instance, &k.instance))
+    };
+    let waits = known
+        .iter()
+        .filter(needs_sync)
+        .map(|k| Step::WaitSynced(k.instance.clone()));
     let first_forger = |s: &Step| matches!(s, Step::Start(i) if i.role == Role::Forger);
     let at = steps.iter().position(first_forger).unwrap_or(steps.len());
     steps.splice(at..at, waits);
@@ -113,7 +115,10 @@ pub fn pids(instance: &Instance) -> Vec<u32> {
 
 /// The operations a restart around the replacement runs on: the role operations of
 /// [`Lifecycle`], the replacement and its undoing, and the check of a started process's file.
-pub trait UpdateOps: Lifecycle {
+pub trait UpdateOps {
+    /// Process operations for the selected roles.
+    fn roles(&self) -> &dyn Lifecycle;
+
     /// Whether a failed replacement or start can safely reuse the previous binary.
     fn binary_rollback_safe(&self) -> bool {
         true
@@ -158,22 +163,15 @@ pub fn forger_start_command(
     command
 }
 
-/// A failed start phase.
-struct Failure {
-    reason: String,
-    /// A relay or core failed: the new binary does not run.
-    chain: bool,
-}
-
-/// Run `steps` ([`plan`]) around the replacement of the binary, each line said through `say`.
-/// Every start is checked first; a failed stop ends the run before the replacement; a relay or core
-/// that does not start on the new file is rolled back.
+/// Run the chosen roles around the swap. Restore the original running set on failure,
+/// even if a start returned an error after creating a supervisor or a restarting unit.
 pub fn execute(
     steps: &[Step],
     ops: &dyn UpdateOps,
     sync_timeout: Duration,
     say: &mut dyn FnMut(String),
 ) -> Result<(), RunError> {
+    let roles = ops.roles();
     let fail = |reason: String, left: &[String]| RunError {
         reason,
         left_stopped: left.to_vec(),
@@ -188,164 +186,159 @@ pub fn execute(
             .collect(),
     };
     for step in steps {
-        match step {
-            Step::Start(instance) => ops
-                .check_start(instance)
-                .map_err(|e| fail(format!("{e}: nothing was stopped or replaced"), &[]))?,
-            Step::WaitSynced(instance) => {
-                if let Some(why) = ops.sync_unreadable(instance) {
-                    return Err(fail(
-                        format!(
-                            "{}: {why}. Nothing was stopped or replaced. Use `heartwood update --no-restart` and restart the roles manually.",
-                            instance.name(),
-                        ),
-                        &[],
-                    ));
-                }
-            }
-            _ => {}
+        if let Step::Start(i) = step {
+            roles
+                .check_start(i)
+                .map_err(|e| fail(format!("{e}: nothing was stopped or replaced"), &[]))?;
+        }
+        if let Step::WaitSynced(i) = step
+            && let Some(why) = roles.sync_unreadable(i)
+        {
+            let name = i.name();
+            let why = format!(
+                "{name}: {why}. Nothing was stopped or replaced. Use `heartwood update --no-restart` and restart the roles manually."
+            );
+            return Err(fail(why, &[]));
         }
     }
-    lifecycle::check_wants(steps, ops)
+    lifecycle::check_wants(steps, roles)
         .map_err(|e| fail(format!("{e}: nothing was stopped or replaced"), &[]))?;
-    let split = steps
-        .iter()
-        .position(|s| matches!(s, Step::Start(_) | Step::WaitSynced(_)))
-        .unwrap_or(steps.len());
-    let (head, tail) = steps.split_at(split);
-    let mut left: Vec<String> = Vec::new();
-    let mut not_ours: Vec<String> = Vec::new();
-    for step in head {
-        match step {
-            Step::Note(line) => say(line.clone()),
-            Step::Stop(instance) => match ops.stop(instance) {
-                Ok(Stopped::Now) => {
-                    say(lifecycle::stopped(&instance.name()));
-                    left.push(instance.name());
-                }
-                Ok(Stopped::Already) => {
-                    say(lifecycle::already_stopped(&instance.name()));
-                    not_ours.push(instance.name());
-                }
-                Err(e) => {
-                    let reason = format!("{e}: the binary was not replaced");
-                    return Err(fail(reason, &left));
-                }
-            },
-            Step::Start(_) | Step::WaitSynced(_) => {}
-        }
-    }
-    if let Err(why) = ops.swap() {
-        let reason = format!("the binary was not replaced: {why}");
-        if !ops.binary_rollback_safe() {
-            return Err(fail(reason, &left));
-        }
-        say(format!("{reason}; starting the stopped roles again on it"));
-        let again = start_phase(tail, &not_ours, ops, sync_timeout, say, &mut left);
-        let reason = match again {
-            Ok(()) => reason,
-            Err(failure) => format!("{reason}; then {}", failure.reason),
-        };
-        return Err(fail(reason, &left));
-    }
-    let failure = match start_phase(tail, &not_ours, ops, sync_timeout, say, &mut left) {
-        Ok(()) => return Ok(()),
-        Err(failure) if !failure.chain || !ops.binary_rollback_safe() => {
-            return Err(fail(failure.reason, &left));
-        }
-        Err(failure) => failure.reason,
+    let (head, tail) = steps.split_at(steps.partition_point(|s| matches!(s, Step::Stop(_))));
+    let mut stopped = Vec::new();
+    let mut skipped = Vec::new();
+    let mut started = Vec::new();
+    let mut swapped = false;
+    let reversible = ops.binary_rollback_safe();
+    let verify = |i: &Instance, row: StatusRow, say: &mut dyn FnMut(String)| {
+        say(lifecycle::started(&row.name, row.pid, roles.how(i)));
+        ops.runs_target(i, row.pid)
+            .map_err(|why| format!("{}: {why}", i.name()))
     };
-    // A relay or core did not come up on the new file: stop what this run started, put the
-    // previous binary back and start the same roles on it.
-    say(format!("{failure}: rolling back to the previous binary"));
-    let mut started: Vec<&Instance> = tail
-        .iter()
-        .filter_map(|s| match s {
-            Step::Start(i) if !left.contains(&i.name()) && !not_ours.contains(&i.name()) => Some(i),
-            _ => None,
-        })
-        .collect();
-    started.reverse();
-    for instance in started {
-        match ops.stop(instance) {
-            Ok(_) => left.push(instance.name()),
-            Err(e) => return Err(fail(format!("{failure}; then {e}"), &left)),
-        }
-    }
-    if let Err(why) = ops.swap_back() {
-        let reason = format!("{failure}; the previous binary could not be put back: {why}");
-        return Err(fail(reason, &left));
-    }
-    say("put the previous binary back".to_owned());
-    let reason = match start_phase(tail, &not_ours, ops, sync_timeout, say, &mut left) {
-        Ok(()) => format!("{failure}: rolled back to the previous binary"),
-        Err(again) => format!("{failure}; after the rollback: {}", again.reason),
-    };
-    Err(fail(reason, &left))
-}
-
-/// Run the starts and sync waits of `tail`, each started process checked to run the file at the
-/// replaced path; `left` loses each role started and gains the roles a failure leaves stopped. A
-/// role in `not_ours` (found already stopped at its stop) is not started, and a sync wait for one
-/// fails at once.
-fn start_phase(
-    tail: &[Step],
-    not_ours: &[String],
-    ops: &dyn UpdateOps,
-    sync_timeout: Duration,
-    say: &mut dyn FnMut(String),
-    left: &mut Vec<String>,
-) -> Result<(), Failure> {
-    for (at, step) in tail.iter().enumerate() {
-        match step {
-            Step::Note(line) => say(line.clone()),
-            Step::Stop(_) => {}
-            Step::Start(instance) if not_ours.contains(&instance.name()) => {
-                say(lifecycle::stopped_by_another(&instance.name()));
-            }
-            Step::Start(instance) => {
-                let chain = matches!(instance.role, Role::Relay | Role::Core);
-                let name = instance.name();
-                let row = ops.start(instance).map_err(|e| Failure {
-                    reason: e.to_string(),
-                    chain,
-                })?;
-                left.retain(|n| *n != name);
-                say(lifecycle::started(&row.name, row.pid, ops.how(instance)));
-                if let Err(why) = ops.runs_target(instance, row.pid) {
-                    let reason = format!("{name}: {why}");
-                    return Err(Failure { reason, chain });
+    let run = (|| -> Result<Option<String>, String> {
+        for step in head {
+            let Step::Stop(i) = step else { continue };
+            match roles.stop(i).map_err(|e| e.to_string())? {
+                Stopped::Now => {
+                    say(lifecycle::stopped(&i.name()));
+                    stopped.push(i);
+                }
+                Stopped::Already => {
+                    say(lifecycle::already_stopped(&i.name()));
+                    say(lifecycle::stopped_by_another(&i.name()));
+                    skipped.push(i);
                 }
             }
-            Step::WaitSynced(instance) => {
-                let forger = tail.iter().skip(at + 1).any(|s| match s {
-                    Step::Start(i) => i.role == Role::Forger && !not_ours.contains(&i.name()),
-                    _ => false,
-                });
-                let waited = match not_ours.contains(&instance.name()) {
-                    true => Err(lifecycle::not_started_no_forger(&instance.name(), forger)),
-                    false => lifecycle::wait_synced(instance, ops, sync_timeout, forger),
-                };
-                if let Err(reason) = waited {
-                    let rest = tail.iter().skip(at + 1).filter_map(|s| match s {
-                        Step::Start(i) if !not_ours.contains(&i.name()) => Some(i.name()),
-                        _ => None,
+        }
+        ops.swap()?;
+        swapped = true;
+        for step in tail {
+            match step {
+                Step::Start(i) if !skipped.contains(&i) => {
+                    let row = roles.start(i);
+                    if reversible && !matches!(row, Err(ProcessError::AlreadyRunning { .. })) {
+                        started.push(i);
+                    }
+                    verify(i, row.map_err(|e| e.to_string())?, say)?;
+                    if !reversible {
+                        started.push(i);
+                    }
+                }
+                Step::WaitSynced(i) => {
+                    let forger = tail.iter().any(|s| match s {
+                        Step::Start(f) => f.role == Role::Forger && !skipped.contains(&f),
+                        _ => false,
                     });
-                    let rest: Vec<String> = rest.filter(|n| !left.contains(n)).collect();
-                    left.extend(rest);
-                    let chain = false;
-                    return Err(Failure { reason, chain });
+                    let waited = if skipped.contains(&i) {
+                        Err(lifecycle::not_started_no_forger(&i.name(), forger))
+                    } else {
+                        lifecycle::wait_synced(i, roles, sync_timeout, forger)
+                    };
+                    if let Err(reason) = waited {
+                        return Ok(Some(reason));
+                    }
+                    say(format!("synced: {}", i.name()));
                 }
-                say(format!("synced: {}", instance.name()));
+                Step::Note(line) => say(line.clone()),
+                Step::Stop(_) | Step::Start(_) => {}
             }
         }
+        Ok(None)
+    })();
+    let left = |running: &[&Instance]| {
+        let missing = stopped.iter().filter(|i| !running.contains(i));
+        missing.map(|i| i.name()).collect::<Vec<_>>()
+    };
+    let mut reason = match run {
+        Ok(None) => return Ok(()),
+        Ok(Some(why)) => {
+            let missing = tail.iter().filter_map(|s| match s {
+                Step::Start(i) if !started.contains(&i) && !skipped.contains(&i) => Some(i.name()),
+                _ => None,
+            });
+            return Err(fail(why, &missing.collect::<Vec<_>>()));
+        }
+        Err(why) if !swapped => format!("the binary was not replaced: {why}"),
+        Err(why) => why,
+    };
+    if !reversible {
+        return Err(fail(reason, &left(&started)));
     }
-    Ok(())
+    if swapped {
+        say(format!("{reason}: rolling back to the previous binary"));
+        while let Some(i) = started.pop() {
+            roles
+                .stop(i)
+                .map_err(|e| fail(format!("{reason}; then {e}"), &left(&started)))?;
+        }
+        if let Err(why) = ops.swap_back() {
+            return Err(fail(
+                format!("{reason}; the previous binary could not be put back: {why}"),
+                &left(&[]),
+            ));
+        }
+        say("put the previous binary back".to_owned());
+        reason.push_str(": rolled back to the previous binary");
+    }
+    // A stopped service requested only for the new release must stay down. Continue
+    // restoring other profiles even when one relay cannot come up or sync.
+    for step in tail {
+        let Step::Start(i) = step else { continue };
+        if !stopped.contains(&i) {
+            continue;
+        }
+        let restore = (|| {
+            if i.role == Role::Forger {
+                for step in tail {
+                    if let Step::WaitSynced(relay) = step
+                        && same_node(i, relay)
+                        && (head.contains(&Step::Stop(relay.clone()))
+                            || !tail.contains(&Step::Start(relay.clone())))
+                    {
+                        if skipped.contains(&relay)
+                            || (stopped.contains(&relay) && !started.contains(&relay))
+                        {
+                            return Err(format!("{} did not restart", relay.name()));
+                        }
+                        lifecycle::wait_synced(relay, roles, sync_timeout, true)?;
+                    }
+                }
+            }
+            let row = roles.start(i).map_err(|e| e.to_string())?;
+            verify(i, row, say)
+        })();
+        match restore {
+            Ok(()) => started.push(i),
+            Err(why) => reason.push_str(&format!("; after the rollback: {why}")),
+        }
+    }
+    Err(fail(reason, &left(&started)))
 }
 
-/// The program a restart of `instance` runs: its unit's `ExecStart` program, or the program of the
-/// command line its supervisor recorded (refused as its own `restart` refuses it).
-pub fn restart_program(instance: &Instance) -> Result<PathBuf, ProcessError> {
+/// The actual command of a unit, or the supervisor command with the requested passphrase file.
+pub fn restart_argv(
+    instance: &Instance,
+    file: Option<&Path>,
+) -> Result<Vec<OsString>, ProcessError> {
     let refused = |reason: String| ProcessError::Refused {
         name: instance.name(),
         reason,
@@ -358,23 +351,22 @@ pub fn restart_program(instance: &Instance) -> Result<PathBuf, ProcessError> {
             fs::read_to_string(&file).map_err(|e| refused(format!("{}: {e}", file.display())))?;
         let argv = exec_start(&text)
             .ok_or_else(|| refused(format!("{} has no ExecStart line", file.display())))?;
-        return argv
-            .into_iter()
-            .next()
-            .map(PathBuf::from)
-            .ok_or_else(|| refused(format!("the ExecStart line of {} is empty", file.display())));
+        return Ok(argv.into_iter().map(Into::into).collect());
     }
-    let argv = process::recorded_start(instance)?;
-    argv.into_iter()
-        .next()
-        .map(PathBuf::from)
-        .ok_or_else(|| refused("no command line was recorded".to_owned()))
+    lifecycle::start_argv(instance, file)
 }
 
 /// Refuse `instance` unless the program its restart runs is the file at `target`.
 pub fn check_program(instance: &Instance, target: &Path) -> Result<(), ProcessError> {
-    let program = restart_program(instance)?;
-    if fs::canonicalize(&program).is_ok_and(|path| path == target) {
+    let argv = restart_argv(instance, None)?;
+    let program = argv
+        .first()
+        .map(Path::new)
+        .ok_or_else(|| ProcessError::Refused {
+            name: instance.name(),
+            reason: "empty command line".into(),
+        })?;
+    if fs::canonicalize(program).is_ok_and(|path| path == target) {
         return Ok(());
     }
     Err(ProcessError::Refused {

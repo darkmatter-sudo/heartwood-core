@@ -136,6 +136,16 @@ pub struct Accepted {
     pub remote: Hello,
 }
 
+impl Accepted {
+    pub(crate) fn warn_activation(&self, peer: impl std::fmt::Display) {
+        if let (true, Some((height, version))) = (self.unknown_activation, self.remote.next) {
+            heartwood_kernel::error!(
+                "The peer {peer} announces an activation at height {height} to protocol version {version} that this node does not know. Run `heartwood update --check` now and upgrade before height {height} if confirmed by the release announcement."
+            );
+        }
+    }
+}
+
 /// Whether two nodes whose hellos state these protocol versions and announced activations can talk:
 /// the versions are equal, or exactly one side announces an activation whose version equals the
 /// other side's protocol version (the announcing side is about to pass what the other has

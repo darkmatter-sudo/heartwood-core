@@ -634,3 +634,64 @@ fn snapshot_rollback_refuses_a_missing_or_unbound_store_without_initializing_it(
     assert!(rollback().unwrap_err().contains("not this network"));
     assert_eq!(std::fs::read(&path).unwrap(), before);
 }
+
+#[test]
+fn a_missed_activation_is_offered_only_for_a_safe_plan_and_needs_separate_consent() {
+    struct Answer(bool, Vec<String>);
+    impl heartwood_cli::recovery::Confirm for Answer {
+        fn confirm(&mut self, question: &str) -> Option<bool> {
+            self.1.push(question.into());
+            Some(self.0)
+        }
+    }
+    let scratch = Scratch::new("missed-activation");
+    let net = Arc::new(Net::with_milestones(4, 2, milestones(false)));
+    let chain = (
+        net.chain_scope.chain.chain_id,
+        Some(net.pinned.genesis_hash),
+    );
+    let (blocks, _) = honest_chain(&net, thirteen_slots());
+    let node = start(&net, &scratch);
+    let handle = node.handle();
+    feed(&handle, &handle, &blocks);
+    node.stop().unwrap();
+    let original = chain_in(&scratch);
+    let text =
+        common::lifted::milestones_text(false, r#", {"height": 10, "validator.revokeDelay": 6}"#);
+    let changed = Milestones::load(&text, heartwood_primitives::Hrp::Tice).unwrap();
+    let attempt = |entries: &Milestones, answer: &mut Answer| {
+        snapshot::guarded(
+            &scratch.dir,
+            chain,
+            entries,
+            (None, None),
+            &mut |_, _| {},
+            Some(answer),
+        )
+    };
+    let mut answer = Answer(false, Vec::new());
+    assert_eq!(attempt(&net.milestones, &mut answer), Ok(true));
+    assert!(attempt(&changed_milestones(false, false), &mut answer).is_err());
+    let marker = finality_anchor::owed_in(&scratch.dir);
+    std::fs::write(&marker, "owed").unwrap();
+    assert_eq!(attempt(&changed, &mut answer), Ok(false));
+    std::fs::remove_file(&marker).unwrap();
+    assert!(answer.1.is_empty());
+    assert_eq!(chain_in(&scratch), original);
+    assert!(
+        attempt(&changed, &mut answer)
+            .unwrap_err()
+            .contains("declined")
+    );
+    assert_eq!(answer.1.len(), 1);
+    assert!(answer.1[0].contains("heartwood snapshot rollback --height 10`"));
+    assert_eq!(chain_in(&scratch), original);
+    answer.0 = true;
+    assert_eq!(attempt(&changed, &mut answer), Ok(true));
+    assert_eq!(answer.1.len(), 2);
+    assert!(chain_in(&scratch).0 < 10);
+    start_configured(&net, &scratch, changed)
+        .unwrap()
+        .stop()
+        .unwrap();
+}

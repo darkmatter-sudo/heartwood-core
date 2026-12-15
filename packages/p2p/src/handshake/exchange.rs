@@ -57,13 +57,7 @@ impl HelloExchange {
                 heartwood_p2p_wire::hello::decode(bytes).map_err(|_| HelloRefusal::BadHello)?;
             let accepted = check_hello(&local, &remote, authenticated)?;
             gate(&remote)?;
-            if let (true, Some((height, version))) =
-                (accepted.unknown_activation, accepted.remote.next)
-            {
-                heartwood_kernel::warning!(
-                    "The peer {authenticated} announces an activation at height {height} to protocol version {version} that this node does not know"
-                );
-            }
+            accepted.warn_activation(authenticated);
             Ok(())
         };
         Ok(HelloExchange {
