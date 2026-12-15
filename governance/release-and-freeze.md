@@ -55,6 +55,19 @@ only. A maintainer may lift the freeze or allow a named exception.
    `p2p.minimumVersions`, the protocol version or the store schema requires maintainer approval.
 7. If a freeze rule blocks a task, say so and stop. Do not look for a path around it.
 
+## Publication checkpoint
+
+A maintainer may publish a Core release only when all three conditions hold.
+
+1. The tagged commit has the same Git tree as the final head commit of the merged `dev` to `prod`
+   pull request.
+2. The pull request CI run for that head commit finished successfully before publication.
+3. The release record lists the tag, tagged commit, Git tree ID, pull request CI run ID, publication
+   time and artifact digests.
+
+The follow-up push CI run on the release commit must also succeed. It may finish after publication.
+If it fails, the maintainer withdraws the release and notes the withdrawal in the release record.
+
 ## Gates
 
 CI runs the `make check` parts, `make deny`, the ML-DSA-65 checks and the vendored-crate check.

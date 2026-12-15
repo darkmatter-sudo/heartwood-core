@@ -82,7 +82,7 @@ Runtime settings use `HEARTWOOD_*` environment variables and network configurati
 ## Governance, Security & Contributing
 
 - [Security Policy](SECURITY.md) - private vulnerability reporting channels and responsible disclosure rules.
-- [Contributing](CONTRIBUTING.md) - workflow, coding standards, and pull request requirements. Outside pull requests are not merged until the contributor licence agreement is live. Issues and private security reports are welcome.
+- [Contributing](CONTRIBUTING.md) - workflow, coding standards, and pull request requirements. Outside pull requests are welcome once you have signed the [CLA](CONTRIBUTING.md#contributor-license-agreement). Issues and private security reports are welcome.
 - [Validator Policy](VALIDATOR_POLICY.md) - validator operator expectations and one-validator-per-operator policy.
 - [Repository Policy](AGENTS.md) - engineering invariants and review rules (see also [governance/README.md](governance/README.md)).
 - [Code of Conduct](CODE_OF_CONDUCT.md) - community participation standards.
