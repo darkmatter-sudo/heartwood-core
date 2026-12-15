@@ -28,6 +28,11 @@ only. A maintainer may lift the freeze or allow a named exception.
   reported `4.3.1-heartwood.` followed by the crate version. From `v0.1.0-testnet.2` on a node reports
   the plain version. The workspace version is 0.1.0 (`Cargo.toml`). Check the version format and peer
   compatibility for the target network.
+- **Activation notice.** Publish a signed release that knows each new activation height at least
+  three days in advance (32,400 blocks at eight seconds per block on testnet). Check that
+  `heartwood update --check` offers that release before peers begin announcing the activation.
+  Name the exact activation height in the release announcement and tell operators to upgrade
+  before that block. If the lead time is too short, schedule a later height before publishing.
 - **Network data.** A release for a public test network carries `network.json` and `milestones.json`
   (both, or the build stops), and optionally `checkpoint.json` and `peers.json`, from
   `packages/kernel/networks/testnet/`. Use the network files supplied by a maintainer. Run
