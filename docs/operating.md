@@ -2379,7 +2379,14 @@ By symptom:
 - Run `heartwood <role> status`. If it says `errored`, read `heartwood <role> log --error` and the node's
   own log (section 18).
 - A message that names an old setting ("... is an old name: use HEARTWOOD_..." or "... is no longer
-  read"): rename the variable in `.env`, or delete the setting the message says is gone.
+  read: ..."): rename the variable in `.env`, or delete the setting and do what the message says
+  instead (an API setting, for example, is an option of the `heartwood-api` entry in `app.json`).
+- "the store belongs to another chain: the store holds chain N (genesis A, ...), this node runs chain N
+  (genesis B, ...)": the data directory holds the chain of another network or of another genesis (a
+  development network generated again with the same chain id, for example). Stop the relay, move
+  `<data>/database` aside, and delete `<data>/finality-anchor.json` and the two markers of an owed
+  anchor write of the old chain (section 20). Keep the keys, the configuration and the forger's signing
+  record. The next start syncs the configured chain from its genesis.
 - "... node-key.json is missing: the relay's wire is authenticated by its node key": make one
   (section 8).
 - A message that names `heartwood key encrypt`: a plaintext key on a network that is not a development

@@ -600,7 +600,9 @@ CHECKS=(
     # other finality values in the strict schema and the loader); it measures 2,539 before them.
     # heartwood-kernel goes from 2,650 to 2,800 for the public test network's data built into a release (the files of
     # networks/testnet/ read at build time, their strict check, and the release's seeds listed before the directory's); it measures 2,765.
-    "heartwood-kernel:packages/kernel/src:2800"
+    # heartwood-kernel goes from 2,800 to 2,850 for the earlier API and instance variables that name the app.json option
+    # or the flag that replaces them; it measures 2,806.
+    "heartwood-kernel:packages/kernel/src:2850"
     "heartwood-kernel utils:packages/kernel/src/utils:400"
     # heartwood-logger goes from 500 to 600 for the size limit of the live file with its bounded retries of a failed rotation and
     # the discard of a file that cannot be rotated; it measures 578 against 499 before.
@@ -805,7 +807,9 @@ CHECKS=(
     # heartwood-blockchain goes from 11,000 to 11,100 for the bad-body paths judging the signed head first and the
     # round start planned once per block; it measures 11,005.
     # Election milestone, historical reads, proof boundaries and pool previews. Measured 11,204 lines, rounded up to 11,250.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12300"
+    # heartwood-blockchain goes from 12,300 to 12,350 for the store identity message that names both geneses and the
+    # remedy; it measures 12,312.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12350"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
@@ -993,7 +997,8 @@ CHECKS=(
     # Allow the forger service first-start option and installation diagnostics.
     # Key-file errors, forger start refusals, and relay and service messages (12,465 lines).
     # The election upgrade check, committed tip and peer refresh at activation (12,686).
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13200"
+    # Passphrase advice per starting command, seed flag refusals and the readers' known keys (13,221).
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13250"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
