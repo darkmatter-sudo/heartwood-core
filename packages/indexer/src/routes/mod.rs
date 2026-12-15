@@ -335,8 +335,10 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
 ];
 
-/// The routes of `api.md` that read the pool or the live state: the relay serves them and the
-/// indexer answers `not_supported` with `details.served_by` set to `relay` (`indexer.md` section 1).
+/// The routes of `api.md` that read the pool or the live state, and the relay's document: the relay
+/// serves them and the indexer answers `not_supported` with `details.served_by` set to `relay`
+/// (`indexer.md` section 1), on every network (the relay's asset release routes are served only
+/// where their feature is in force).
 pub const RELAY_ONLY: &[&str] = &[
     "/mempool",
     "/mempool/transaction",
@@ -356,6 +358,25 @@ pub const RELAY_ONLY: &[&str] = &[
     "/finality/election",
     "/finality/configuration",
     "/finality/proof",
+    "/asset/exits",
+    "/lock",
+    "/account/locks",
+    "/api.json",
+];
+
+/// The routes of Mesh that neither process serves: the indexer answers them as the relay does, with
+/// `not_supported` and no `served_by` (`api.md` section 7.1).
+pub const NOT_SERVED: &[&str] = &[
+    "/account/coins",
+    "/call",
+    "/construction/derive",
+    "/construction/preprocess",
+    "/construction/metadata",
+    "/construction/payloads",
+    "/construction/combine",
+    "/construction/parse",
+    "/construction/hash",
+    "/construction/submit",
 ];
 
 /// An answer as plain values.
@@ -399,7 +420,7 @@ pub fn is_json_content_type(value: &str) -> bool {
 }
 
 /// The route a request names: `route_not_found` for another path (`not_supported` for a route of
-/// the relay), `method_not_allowed` for another method.
+/// the relay or of Mesh), `method_not_allowed` for another method.
 pub fn find(path: &str, method: &str) -> Result<&'static RouteSpec, ApiError> {
     // The event stream is `GET`; the server answers it before this, so a request that gets here
     // for it has another method.
@@ -409,6 +430,8 @@ pub fn find(path: &str, method: &str) -> Result<&'static RouteSpec, ApiError> {
     let Some(spec) = ROUTES.iter().find(|spec| spec.path == path) else {
         return Err(if RELAY_ONLY.contains(&path) {
             ApiError::new(ApiCode::NotSupported).with("served_by", "relay")
+        } else if NOT_SERVED.contains(&path) {
+            ApiError::new(ApiCode::NotSupported)
         } else {
             ApiError::new(ApiCode::RouteNotFound)
         });
