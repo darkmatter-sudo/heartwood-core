@@ -238,15 +238,61 @@ reading of `assets.md` section 7), and changes balances as follows:
 | `sender` | Address |
 | `fee` | Decimal string of base units of ROOT |
 | `memo` | Text, 0 to 255 bytes |
-| `size` | The length of the whole transaction, witness included, in bytes |
+| `size` | Original length in bytes, witness included. Absent on a sealed row if the exact length is unknown |
 | `body` | The operation's body in the view form of section 6 |
-| `witness` | List of `{ "member", "scheme", "signature_length", "key_id" }`; `key_id` is present only for an entry that carries the account key |
+| `witness` | List of `{ "member", "scheme", "signature_length", "key_id" }` with `key_id` only for an entry that carries the account key. Absent on a sealed row |
 | `confirmations` | In a block: `tip − height + 1`; absent in the pool |
 | `finalized` | In a block of a network that enforces finality: whether the block is at or below the finalized height of the answering process; absent in the pool and on every other network |
-| `raw` | Optional: the whole transaction in hexadecimal, only when the request sets `include_raw` |
+| `raw` | Optional whole transaction in hexadecimal. Present only with `include_raw: true` and never on a sealed row |
 
 `metadata` of the block-level transaction (`kind` is `block`) holds `kind` and `position`, which is
 the block's `number_of_transactions`. It is present only when it has an operation.
+
+#### Transaction history v1
+
+**Sealing is not active on any network.** The field names and refusal strings for history v1
+are fixed. The [response fixtures](../../vectors/sealed-v1/) exercise both forms.
+
+Read `/network/options` separately for each relay and indexer base URL. Only a process configured
+with a sealing height advertises `"history_versions": [1]` at the top level, even before it seals
+any rows. Otherwise the field is absent. Send the top-level integer `"history_version": 1` only
+when that process lists `1`. It applies to `/block` and `/block/transaction` on either process
+and [`/search/transactions`](indexer.md#21-searchtransactions) on the indexer. Pool reads are
+unchanged and do not accept the field.
+
+Without the field, a read of full transactions keeps its original shape. Two negotiation errors
+return HTTP 400, code 1000, `invalid_request`, with `retriable: false` and
+`details.field = "history_version"`.
+
+| `details.refusal` | When |
+|---|---|
+| `unknown_field` | The request sends `history_version` to an unconfigured process |
+| `history_version_required` | The request omits `history_version` and needs a sealed transaction |
+
+One sealed transaction requires negotiation for the whole block, even beyond the operation limit,
+or for the whole search page containing it. A single lookup depends only on the requested row.
+With `history_version: 1`, every returned row of `kind: "transaction"` adds these `metadata` fields.
+
+| Field | Value |
+|---|---|
+| `witness_status` | `"full"` when the original witness is available, `"sealed"` when it is not |
+| `unsigned` | Exact unsigned bytes `U` of [transactions.md](transactions.md) in lowercase hexadecimal |
+| `witness_digest` | Original witness leaf `TH("heartwood/witness-leaf/v1", W)` of [blocks.md](blocks.md), 64 lowercase hexadecimal digits |
+| `carried_key` | Optional account public key in lowercase hexadecimal, present only for a first send (nonce `"1"`) that carries it |
+
+Check each row. A full row keeps `witness`, `size` and, when requested, `raw`. Genesis and
+`SECOND_KEY_REGISTER`, `VALIDATOR_REGISTER`, `VALIDATOR_UPDATE`, `VALIDATOR_RESIGN`, `KEY_ROTATE`
+and `MULTISIG_REGISTER` stay full.
+
+A sealed row omits `witness` and `raw` even with `include_raw: true`. If the block's payload
+length and the retained data allow several original lengths, the row omits `size` entirely.
+The block's own `size` and `payload_length` retain their original values.
+
+Use `body` and `operations` to read a sealed transaction. Its id, sender, fee, nonce, memo and
+credits are unchanged. The digest cannot verify a discarded signature. Never decode `unsigned`
+as a signed transaction or resubmit it. The rules for `confirmations` and `finalized` are
+unchanged. A client waiting for finality must require `finalized: true` on the row itself.
+Block-level credits keep `kind: "block"` and gain no history fields.
 
 ### Block
 
@@ -342,7 +388,7 @@ code of the specification without a second table here.
 | 5002 | `method_not_allowed` | 405 | no | A method other than `POST` |
 | 5003 | `not_supported` | 501 | no | The route exists in Mesh or in the other process and is not served here |
 | 6000 | `internal_error` | 500 | no | A fault in the node; the cause is logged, not sent |
-| 6001 | `unavailable` | 503 | yes | The node is starting, stopping or overloaded |
+| 6001 | `unavailable` | 503 | yes | The node is starting, stopping or overloaded, or the indexer cannot match its snapshot to the primary (indexer.md, section 2.16) |
 
 `/network/options` lists exactly this table as `allow.errors`. A response never carries an error
 that the table does not list.
@@ -478,6 +524,7 @@ Served by relay and indexer. Request: `network_identifier`, optional `metadata`.
 |---|---|
 | `version` | `{ "api_version": "2", "node_version": text }` and, from the indexer, `"middleware_version"`: the indexer's own version |
 | `allow` | The `Allow` object below |
+| `history_versions` | Optional list of supported history versions. Only a process with a sealing height returns `[1]` (see [Transaction history v1](#transaction-history-v1)) |
 
 | `allow` field | Value |
 |---|---|
@@ -658,7 +705,8 @@ Errors: none beyond the common ones.
 ### 4.6 `/block`
 
 Served by relay and indexer. Request: `network_identifier`, `block_identifier` (a
-`PartialBlockIdentifier`, `{}` for the tip), optional `include_raw` (default `false`).
+`PartialBlockIdentifier`, `{}` for the tip), optional `include_raw` (default `false`) and
+`history_version` when advertised (see [Transaction history v1](#transaction-history-v1)).
 
 | Response field | Value |
 |---|---|
@@ -670,7 +718,7 @@ would exceed 2,000; the identifiers of the transactions that were left out, in b
 in `other_transactions`, to be read with `/block/transaction`, and the block-level transaction
 counts as the last transaction. A block whose transactions all fit has no `other_transactions`.
 Concatenating `block.transactions` and the transactions read through `other_transactions` gives
-the block's transactions in order. With `include_raw` set, each transaction's metadata has `raw`.
+the block's transactions in order. With `include_raw` set, only full transactions have `raw`.
 PROVISIONAL (api-shape): the 2,000-operation bound.
 
 Errors: `block_not_found`, `block_identifier_conflict`.
@@ -761,9 +809,10 @@ block's credits (`economics.md`): the reward of rank 1 is 1.8 ROOT, one donation
 
 ### 4.7 `/block/transaction`
 
-Served by relay and indexer. Request: `network_identifier`, `block_identifier` (a full
-`BlockIdentifier`), `transaction_identifier`, optional `include_raw`. Response: `transaction`, the
-`Transaction`. The block-level transaction is read by giving the block's own hash as the
+Both relay and indexer accept `network_identifier`, `block_identifier` (a full `BlockIdentifier`),
+`transaction_identifier`, optional `include_raw` and `history_version` when advertised
+(see [Transaction history v1](#transaction-history-v1)). The response holds the `Transaction`
+in `transaction`. The block-level transaction is read by giving the block's own hash as the
 transaction hash. A block identifier that is not on the chain is `block_not_found`; a transaction
 that the block does not contain is `transaction_not_found`.
 
@@ -1762,7 +1811,7 @@ request's own fields) or of a `transaction_refused` (for a submission).
 
 ### 6.2 The view form
 
-The view form is the `body` and `witness` that a read returns in a transaction's `metadata`. It
+The view form is the `body` and, when available, `witness` in a transaction's `metadata`. It
 differs from the submit form in these places only:
 
 | Submit form | View form |
@@ -1771,12 +1820,12 @@ differs from the submit form in these places only:
 | `proof` | Absent |
 | `NAME_CLAIM.authorization` entries | `{ "member", "scheme", "signature_length" }` |
 | `witness` entries | `{ "member", "scheme", "signature_length" }` and, for an entry that carries the account key, `key_id` |
-| `EVIDENCE.object` | `{ "kind", "accused", "a": { "height", "mhpf", "mhp", "block_id" }, "b": { ... } }`, `kind` being the contradiction of `docs/finality.md` section 8 (`DoubleForge`, `OverlappingVotes` or `PrevotedDecreased`); the bytes in `raw` |
+| `EVIDENCE.object` | `{ "kind", "accused", "a": { "height", "mhpf", "mhp", "block_id" }, "b": { ... } }`, `kind` being the contradiction of `docs/finality.md` section 8 (`DoubleForge`, `OverlappingVotes` or `PrevotedDecreased`). The bytes are in `raw` or `unsigned` when present |
 | `SWAP.offer_witness` | The same entries as `witness` has in the view form (`{ "member", "scheme", "signature_length" }` and `key_id` for the entry that carries the maker's key) |
 | `SWAP` | And, in the view form only, `offer_id`: the id of the offer (`assets.md` section 5), 64 hexadecimal digits |
 
-The whole transaction is available as `raw` (`include_raw`), from which the keys and signatures can
-be read with the layouts of `transactions.md`.
+For full transactions, routes accepting `include_raw` can return the whole transaction as `raw`.
+Read keys and signatures from those bytes with the layouts of `transactions.md`.
 
 ```json
 {
@@ -1809,9 +1858,9 @@ not a value an implementation accepts.
 |---|---|---|---|
 | `/network/list` | `/network/list` | relay, indexer | Yes |
 | `/network/status` | `/network/status` | relay, indexer | Yes, plus `metadata` |
-| `/network/options` | `/network/options` | relay, indexer | `version` has `api_version` in place of `rosetta_version`; `allow` as Mesh's |
-| `/block` | `/block` | relay, indexer | Yes, plus `include_raw`; `other_transactions` by operation count |
-| `/block/transaction` | `/block/transaction` | relay, indexer | Yes, plus `include_raw` |
+| `/network/options` | `/network/options` | relay, indexer | `version` has `api_version` in place of `rosetta_version`, `allow` as Mesh's, optional `history_versions` |
+| `/block` | `/block` | relay, indexer | Plus `include_raw` and conditional `history_version`, `other_transactions` by operation count |
+| `/block/transaction` | `/block/transaction` | relay, indexer | Plus `include_raw` and conditional `history_version` |
 | `/mempool` | `/mempool` | relay | Plus `offset`, `limit`, `total_count` |
 | `/mempool/transaction` | `/mempool/transaction` | relay | Yes, plus `include_raw` |
 | `/account/balance` | `/account/balance` | relay, indexer | Plus `timestamp`; historical lookup on the indexer only |
@@ -1820,7 +1869,7 @@ not a value an implementation accepts.
 | `/construction/*` | none | none | Not served; `/transaction/submit` replaces `/construction/submit` |
 | `/call` | none | none | Not served |
 | `/events/blocks` | `/events/blocks` | indexer | Yes |
-| `/search/transactions` | `/search/transactions` | indexer | Yes, plus filters |
+| `/search/transactions` | `/search/transactions` | indexer | Plus filters and conditional `history_version` |
 
 Routes with no Mesh counterpart: `/network/configuration`, `/network/fees`, `/account/details`,
 `/transaction/submit`, `/validator/*`, `/round/validators`, `/finality/status`, `/finality/stall`,
@@ -1904,6 +1953,6 @@ configuration, restated here for the reader.
 
 | Marker | Where | Statement | Depends on |
 |---|---|---|---|
-| api-shape | The whole file | Routes, field names, the paging bounds, the pool codes, the 2,000-operation bound, the checks C1 to C9 | Clients written against the API; the route corpus |
+| api-shape | The whole file | Routes, field names outside history v1, the paging bounds, the pool codes, the 2,000-operation bound, the checks C1 to C9 | Clients written against the API; the route corpus |
 | proof format | Section 4.28 | The bytes of a proof and its limits (4,194,304 bytes, 1,100 headers, 32 segments, 256 keys) | The first proofs measured on a network that enforces finality (`docs/finality.md` section 15) |
 | release-entry | 2, 4.3 to 4.6, 4.10 to 4.12, 4.19, 4.29, 5, 6.1 and 6.2 (the asset layer) | The names, nesting and request fields of the members and routes that the asset release adds (`assets.md` section 16): the `Asset` members, `/asset/exits`, the filters of `/asset/list`, the `locks` member and the balance types, `/lock`, `/account/locks`, `lock_not_found`, `asset_totals`, the `seedbed` member, the `units` of an estimate, the operations of the asset group, and the view and submit forms of the thirteen bodies | `assets.md` section 16 |

@@ -292,6 +292,7 @@ pub struct Served {
 /// What a test sets before the node starts.
 pub struct Setup {
     pub history: Option<u32>,
+    pub software_version: &'static str,
     pub seats: u8,
     pub others: usize,
     /// Blocks after the genesis block, one transfer each.
@@ -304,6 +305,7 @@ impl Setup {
     pub fn new(blocks: usize) -> Setup {
         Setup {
             history: None,
+            software_version: env!("CARGO_PKG_VERSION"),
             seats: 1,
             others: 4,
             blocks,
@@ -398,7 +400,7 @@ impl Served {
             config: setup.api,
             network: Arc::new(network),
             milestones: Arc::new(net.milestones.clone()),
-            software_version: env!("CARGO_PKG_VERSION").into(),
+            software_version: setup.software_version.into(),
             release: None,
             chain: Arc::new(Chain(
                 handle.clone(),
