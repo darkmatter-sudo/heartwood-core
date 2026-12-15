@@ -109,7 +109,7 @@ pub fn start(forger: ForgerConfig) -> Result<(), ForgerError> {
         &base.network,
         &base.token,
         forger.passphrase_file.as_deref(),
-        true,
+        None,
     )?;
     let relays = Options::from_json(&forger.forger).map_err(config)?;
     let runtime = Builder::new_multi_thread().enable_all().build();
@@ -569,13 +569,14 @@ fn test_plan(
 pub(crate) fn check_keys(
     instance: &heartwood_cli::instance::Instance,
     passphrase_file: Option<&Path>,
+    flag: Option<&str>,
 ) -> Result<(), ForgerError> {
     check_keys_in(
         &instance.paths.config,
         &instance.network,
         &instance.token,
         passphrase_file,
-        false,
+        Some((instance.role, flag)),
     )
 }
 
@@ -587,19 +588,20 @@ pub(crate) fn check_keys_in_dir(
     token: &str,
     passphrase_file: Option<&Path>,
 ) -> Result<(), ForgerError> {
-    check_keys_in(config_dir, network, token, passphrase_file, true)
+    check_keys_in(config_dir, network, token, passphrase_file, None)
 }
 
 /// The key file of `config_dir` for a forger on `network`: it must be there and read (its mode, its
 /// format, a key held once), list at least one validator, hold a plaintext seed only where the
 /// network accepts one, and, when a key is sealed, have a passphrase file to open it with in a
-/// process that has no terminal (`terminal` says whether this one may ask).
+/// process that has no terminal (`started`: the role started without one and the passphrase
+/// option of the command that starts it; `None` when this process may ask).
 fn check_keys_in(
     config_dir: &Path,
     network: &str,
     token: &str,
     passphrase_file: Option<&Path>,
-    terminal: bool,
+    started: Option<(Role, Option<&str>)>,
 ) -> Result<(), ForgerError> {
     // Before the key file or a passphrase is read.
     super::hardening::harden_process_for(network).map_err(config)?;
@@ -628,10 +630,11 @@ fn check_keys_in(
     let needs_passphrase = validators
         .iter()
         .any(|v| sealed(&v.enacted) || sealed(&v.pending));
-    if needs_passphrase && passphrase_file.is_none() && !terminal {
+    if let Some((role, flag)) = started.filter(|_| needs_passphrase && passphrase_file.is_none()) {
         return Err(config(format!(
-            "{} names an encrypted key file, and a started forger has no terminal to ask for its passphrase: give --passphrase-file (a service manager's credential), or run the forger in the foreground with `forger run`",
-            config_forger::path(config_dir).display()
+            "{} names an encrypted key file, and {}",
+            config_forger::path(config_dir).display(),
+            super::relay::no_terminal(role, flag)
         )));
     }
     Ok(())
@@ -848,11 +851,17 @@ mod tests {
         let dir = Scratch::new("forger-keys");
         keys(&dir);
         assert_eq!(
-            check_keys_in(dir.path(), "devnet", "heartwood", None, false),
+            check_keys_in(
+                dir.path(),
+                "devnet",
+                "heartwood",
+                None,
+                Some((Role::Forger, None))
+            ),
             Ok(())
         );
         assert_eq!(
-            check_keys_in(dir.path(), "devnet-two", "heartwood", None, true),
+            check_keys_in(dir.path(), "devnet-two", "heartwood", None, None),
             Ok(())
         );
     }
@@ -862,7 +871,7 @@ mod tests {
         let dir = Scratch::new("forger-plain");
         keys(&dir);
         for network in ["testnet", "mainnet"] {
-            let refused = check_keys_in(dir.path(), network, "heartwood", None, true).unwrap_err();
+            let refused = check_keys_in(dir.path(), network, "heartwood", None, None).unwrap_err();
             assert!(refused.to_string().contains(network), "{refused}");
         }
     }
@@ -870,7 +879,7 @@ mod tests {
     #[test]
     fn a_forger_without_a_key_file_does_not_start() {
         let dir = Scratch::new("forger-none");
-        let refused = check_keys_in(dir.path(), "devnet", "heartwood", None, true).unwrap_err();
+        let refused = check_keys_in(dir.path(), "devnet", "heartwood", None, None).unwrap_err();
         assert!(refused.to_string().contains("validators.json"), "{refused}");
     }
 

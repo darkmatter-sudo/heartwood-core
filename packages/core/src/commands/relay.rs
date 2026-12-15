@@ -166,7 +166,8 @@ pub fn run(command: RelayCommand) -> ExitCode {
                 }
                 // A started relay has no terminal: a sealed node key is opened here, where the
                 // operator is, by the rules of the relay's own start.
-                crate::app::relay::check_started_node_key(i, start.run.passphrase_file.as_deref())?;
+                let file = start.run.passphrase_file.as_deref();
+                crate::app::relay::check_started_node_key(i, file, Some("--passphrase-file"))?;
                 Ok(super::start(i, args, start.daemon, start.quiet)?)
             },
         ),

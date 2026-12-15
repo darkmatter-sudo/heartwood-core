@@ -209,7 +209,8 @@ pub fn run(command: ForgerCommand) -> ExitCode {
                 if super::unit_start(i, start.supervisor, &args, start.daemon, start.quiet)? {
                     return Ok(());
                 }
-                crate::app::forger::check_keys(i, passphrase_file.as_deref())?;
+                let flag = Some("--passphrase-file");
+                crate::app::forger::check_keys(i, passphrase_file.as_deref(), flag)?;
                 Ok(super::start(i, args, start.daemon, start.quiet)?)
             })
         }

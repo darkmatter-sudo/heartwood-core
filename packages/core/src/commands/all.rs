@@ -144,7 +144,11 @@ impl Lifecycle for Ops {
             return unit.check(instance, "start");
         }
         let argv = self.argv(instance)?;
-        super::start_checks(instance, &argv).map_err(|e| ProcessError::Refused {
+        let flag = match instance.role {
+            Role::Forger | Role::Core => "--passphrase-file",
+            Role::Relay | Role::Indexer => "--relay-passphrase-file",
+        };
+        super::start_checks(instance, &argv, Some(flag)).map_err(|e| ProcessError::Refused {
             name: instance.name(),
             reason: e.to_string(),
         })
