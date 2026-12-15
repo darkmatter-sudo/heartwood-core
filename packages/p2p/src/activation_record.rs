@@ -183,9 +183,10 @@ impl ActivationRecord {
 
     /// Note what the peer whose transport authenticated `authenticated` stated in `remote`, a hello
     /// of this node's chain, against `own`. A hello that names another node id is ignored, and so
-    /// is a peer whose key `seated` does not register. The statement replaces the peer's last; a
-    /// statement that announces nothing `own` lacks (no unknown `next`, no higher protocol
-    /// version) is not kept. Whether the statements changed.
+    /// is a peer whose key `seated` does not register. The statement replaces the peer's last, but
+    /// keeps the activation the last one announced once the peer has crossed it; a statement that
+    /// announces nothing `own` lacks (no unknown `next`, no higher protocol version) is not kept.
+    /// Whether the statements changed.
     pub fn note(
         &self,
         authenticated: NodeId,
@@ -197,13 +198,21 @@ impl ActivationRecord {
             return false;
         }
         let registered = seated.iter().any(|(_, ids)| ids.contains(&authenticated));
-        let statement = Stated::of(remote);
+        let mut stated = self.lock();
+        let before = stated.get(&authenticated).copied();
+        let mut statement = Stated::of(remote);
+        // A peer that crossed the activation it announced names it no more: the record keeps it,
+        // so the node still knows where it holds once the seats have crossed.
+        if statement.next.is_none()
+            && let Some(crossed) = before.and_then(|before| before.next)
+            && statement.protocol >= crossed.1
+        {
+            statement.next = Some(crossed);
+        }
         let unknown = statement
             .next
             .is_some_and(|next| next.1 > own.protocol && Some(next) != own.next);
         let relevant = unknown || statement.protocol > own.protocol;
-        let mut stated = self.lock();
-        let before = stated.get(&authenticated).copied();
         match registered && relevant {
             true if stated.len() < MOST || before.is_some() => {
                 stated.insert(authenticated, statement);

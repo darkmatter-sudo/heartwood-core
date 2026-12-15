@@ -325,3 +325,21 @@ fn a_hold_stops_the_block_at_its_height_and_none_below() {
     // A record without a quorum counts and never holds.
     assert_eq!(ActivationRecord::new().hold(), None);
 }
+
+#[test]
+fn a_seat_that_crossed_the_activation_it_announced_still_names_it() {
+    let seated = own_relays(53);
+    let record = ActivationRecord::holding(supermajority);
+    for n in 0..36 {
+        record.note(id(n), &hello(id(n), 2, Some(A)), &seated, OWN);
+    }
+    // Every one of them crosses: their hellos name no next activation any more.
+    for n in 0..36 {
+        record.note(id(n), &hello(id(n), 3, None), &seated, OWN);
+    }
+    let hold = holding(&count(&record, &seated), supermajority).expect("the hold stays");
+    assert_eq!(hold.height(), A.0);
+    // A peer that goes back to an older version does not keep it.
+    record.note(id(0), &hello(id(0), 2, None), &seated, OWN);
+    assert_eq!(record.stated(id(0)), None);
+}
