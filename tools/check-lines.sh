@@ -1071,7 +1071,8 @@ CHECKS=(
     # to the next 50, nothing trimmed.
     # Allow the forger service first-start option and installation diagnostics.
     # Compare key-file headers and report how the active forger was started (18,097 lines).
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18450"
+    # Find a network built into the release from its genesis block and exceptions (18,454 lines).
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18500"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
