@@ -2481,7 +2481,7 @@ reporting form, or by email to legal@mono-labs.org.
 | A command that registers or updates a validator's keys on the chain | Not built in the node: the wallet or SDK sends the transactions |
 | `network generate` without `--chain-only` | Not built ("not yet built"); `config publish` and `config node-key` make the instance files |
 | `service install` with a systemd credential | Not built: `--passphrase-file` takes an absolute path; for `%d/...` and `LoadCredentialEncrypted=`, edit the unit by hand |
-| Confirmation before forging with a missing or old signing record | Not built; a missing record is created empty |
+| Confirmation before forging with a missing or old signing record | On a chain that runs its rounds by slot, the forger refuses to sign without its record and `forger confirm-record` raises an old one (section 7, "The signing record"); on a chain that does not, a missing record is created empty |
 | Service units for anything but systemd | None: nodes run on Linux only |
 | Measured hardware minimums | Planning estimates (section 2); updated from public testnet telemetry |
 | Public testnet network facts (ports, seeds, release, announcements) | Published at [Run a testnet node](https://docs.iceroot.com/network/run-a-testnet-node/) and `https://iceroot.com/seeds.json` |
