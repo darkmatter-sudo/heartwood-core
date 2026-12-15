@@ -1007,7 +1007,9 @@ CHECKS=(
     # heartwood-update goes from 1,300 to 1,350 for the rollback that keeps the binary it replaces (Kept, put_back) and the
     # clear message of a channel file whose signature is missing; it measures 1,340 with them, rounded up to the next 50,
     # nothing trimmed.
-    "heartwood-update:packages/update/src:1350"
+    # heartwood-update goes from 1,350 to 1,400 for the removal of the temporary files a stopped update left; it measures
+    # 1,397.
+    "heartwood-update:packages/update/src:1400"
     # The start check of the key file and the holder of a node key's seed take heartwood-forger from
     # 4,000 to 4,150 (3,991 before, 4,113); nothing trimmed.
     # heartwood-forger goes from 4,150 to 4,400 for the block building and signing of header version 1 and the
