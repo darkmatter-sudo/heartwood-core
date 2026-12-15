@@ -9,6 +9,8 @@
 //! transactions the account has sent), and the account exists when it holds a balance above zero
 //! or has sent a transaction (`state.md`).
 
+use std::collections::BTreeMap;
+
 use heartwood_primitives::{Address, AssetId};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
@@ -20,6 +22,7 @@ use super::render;
 use super::request::{AskedCurrency, Fields, PartialBlock, account_identifier, asked_currency};
 use super::search::{corrupt, id32, u128_of};
 use super::{Answer, Context};
+use crate::writer::Tip;
 
 /// The most entries `currencies` may hold.
 const CURRENCIES_MAX: usize = 100;
@@ -202,18 +205,24 @@ fn nonce_metadata(
     }))
 }
 
-/// What both routes read: the stamp of the block read at, the balances and the metadata.
+/// What both routes read: the stamp of the block read at, the balances, the metadata and, for
+/// `/account/all-balances`, the entries of the locks.
 struct Read {
     stamp: Map<String, Value>,
     balances: Vec<Value>,
     metadata: Value,
+    locked: Vec<Value>,
 }
 
-/// The answer of both routes.
-fn answer(context: &Context, fields: &Fields) -> Result<Read, ApiError> {
+/// The answer of both routes; the entries of the locks only when `locks`.
+fn answer(context: &Context, fields: &Fields, locks: bool) -> Result<Read, ApiError> {
     let query = Query::read(context, fields)?;
     context.read_tip(|connection, tip| {
         let at = resolve(connection, tip, query.block)?.tip();
+        let locked = match locks {
+            true => locked_entries(context, connection, &query.address, at)?,
+            false => Vec::new(),
+        };
         let requested = match &query.currencies {
             Some(currencies) => Some(judge(connection, currencies)?),
             None => None,
@@ -270,27 +279,116 @@ fn answer(context: &Context, fields: &Fields) -> Result<Read, ApiError> {
             stamp: render::stamp(context, at),
             balances: list,
             metadata,
+            locked,
         })
     })
 }
 
+/// The entries `/account/all-balances` adds after `spendable` where a time-lock or hash-lock feature
+/// is in force for the block after `at` (`api.md` 4.11), read as if `at` were the tip, as every
+/// answer read at an earlier block is: `locked_as_sender` and `locked_as_recipient` over the locks
+/// opened at or below `at` and not closed at or below it, one amount per asset by asset id, and the
+/// `claimable_now` part of the second by the relay's rule for the block after `at` (a time lock
+/// whose unlock slot is at most that block's admission slot, a hash lock whose expiry is above the
+/// finalized height). An entry with no amount is not written.
+fn locked_entries(
+    context: &Context,
+    connection: &Connection,
+    address: &Address,
+    at: Tip,
+) -> Result<Vec<Value>, ApiError> {
+    let params = render::params_after_indexed(context, connection, at.height)?;
+    let features = params.seedbed_features();
+    if !(features.time_locks || features.htlc) {
+        return Ok(Vec::new());
+    }
+    let block_time = params.block_time.ok_or_else(ApiError::internal)?;
+    let slot = heartwood_state::slot_rounds::slot_of(at.timestamp, block_time)
+        .map_err(|_| ApiError::internal())?
+        .saturating_add(1);
+    let finalized = render::finalized_at(connection, at.height)?.unwrap_or(0);
+    let mut statement = connection.prepare(
+        "SELECT l.asset, l.amount, l.sender = ?1, l.recipient = ?1, l.kind, l.unlock_slot,
+                l.expiry_height
+         FROM locks l LEFT JOIN lock_closures c ON c.id = l.id AND c.height <= ?2
+         WHERE (l.sender = ?1 OR l.recipient = ?1) AND l.height <= ?2 AND c.id IS NULL",
+    )?;
+    type Row = (Vec<u8>, Vec<u8>, bool, bool, i64, Option<i64>, Option<i64>);
+    let rows = statement.query_map(
+        params![address.as_bytes().as_slice(), i64::from(at.height)],
+        |row| -> rusqlite::Result<Row> {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+            ))
+        },
+    )?;
+    // Held as sender, payable to the account, and the claimable part of the payable.
+    let mut totals: [BTreeMap<[u8; 32], u128>; 3] = Default::default();
+    for row in rows {
+        let (asset, amount, sent, payable, kind, unlock, expiry) = row?;
+        let (asset, amount) = (id32(asset)?, u128_of(amount)?);
+        let claimable = match (kind, unlock, expiry) {
+            (0, Some(unlock), _) => unlock <= i64::from(slot),
+            (_, _, Some(expiry)) if kind != 0 => i64::from(finalized) < expiry,
+            _ => return Err(corrupt("a lock without its slot or expiry")),
+        };
+        let wanted = [sent, payable, payable && claimable];
+        for (total, wanted) in totals.iter_mut().zip(wanted) {
+            if wanted {
+                let sum = total.entry(asset).or_default();
+                *sum = sum.checked_add(amount).ok_or_else(ApiError::internal)?;
+            }
+        }
+    }
+    let assets = totals.iter().flat_map(|total| total.keys().copied());
+    let facts = Facts::for_assets(connection, true, assets.collect::<Vec<_>>())?;
+    let list = |total: &BTreeMap<[u8; 32], u128>| {
+        (total.iter())
+            .map(|(asset, units)| render::amount_with(&facts, *units, false, asset))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let [held, payable, claimable] = &totals;
+    let mut entries = Vec::new();
+    if !held.is_empty() {
+        let balances = list(held)?;
+        entries.push(
+            json!({ "balance_type": "locked_as_sender", "balances": balances, "metadata": {} }),
+        );
+    }
+    if !payable.is_empty() {
+        entries.push(json!({
+            "balance_type": "locked_as_recipient",
+            "balances": list(payable)?,
+            "metadata": { "claimable_now": list(claimable)? },
+        }));
+    }
+    Ok(entries)
+}
+
 /// `/account/balance` (section 4.10).
 pub fn balance(context: &Context, fields: &Fields) -> Answer {
-    let read = answer(context, fields)?;
+    let read = answer(context, fields, false)?;
     let mut answer = read.stamp;
     answer.insert("balances".into(), Value::from(read.balances));
     answer.insert("metadata".into(), read.metadata);
     Ok(answer)
 }
 
-/// `/account/all-balances` (section 4.11): one `spendable` entry with the same balances.
+/// `/account/all-balances` (section 4.11): one `spendable` entry with the same balances, then the
+/// entries of the locks where a lock feature is in force.
 pub fn all_balances(context: &Context, fields: &Fields) -> Answer {
-    let read = answer(context, fields)?;
+    let read = answer(context, fields, true)?;
     let mut answer = read.stamp;
-    answer.insert(
-        "account_balances".into(),
-        json!([{ "balance_type": "spendable", "balances": read.balances, "metadata": {} }]),
-    );
+    let spendable =
+        json!({ "balance_type": "spendable", "balances": read.balances, "metadata": {} });
+    let entries: Vec<Value> = std::iter::once(spendable).chain(read.locked).collect();
+    answer.insert("account_balances".into(), Value::Array(entries));
     Ok(answer)
 }
 

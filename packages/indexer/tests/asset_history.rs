@@ -389,6 +389,26 @@ fn the_swap_list_shows_each_executed_swap_by_offer_id() {
     assert_eq!(by_offer(json!({ "min_block": 6 })), 0);
 }
 
+/// The swap list with `max_block` is stamped with that block, as if it were the tip, as
+/// `/asset/transactions` is; the received rows keep the indexed tip's stamp (`indexer.md` section 1).
+#[test]
+fn the_swap_list_is_stamped_with_its_max_block_and_the_received_rows_with_the_tip() {
+    let w = world("history-max-block");
+    let stamp = |path: &str, request: Value| {
+        let reply = w.fixture.ask(path, request);
+        answered(&reply)["block_identifier"]["index"].clone()
+    };
+    assert_eq!(stamp("/swap/list", json!({})), 6);
+    assert_eq!(stamp("/swap/list", json!({ "max_block": 4 })), 4);
+    let bob = json!({ "address": text_of(&w.bob) });
+    let received = json!({ "account_identifier": bob, "max_block": 3 });
+    assert_eq!(stamp("/account/received", received), 6);
+    assert_eq!(
+        stamp("/account/received", json!({ "account_identifier": bob })),
+        6
+    );
+}
+
 #[test]
 fn the_received_table_holds_the_asset_group_rows_with_the_currency_of_each_asset() {
     let w = world("history-received");
@@ -511,6 +531,58 @@ fn the_balances_list_every_asset_the_account_holds_and_judge_a_native_currency()
         }),
     );
     refused(&reply, 400, "currency_mismatch");
+}
+
+/// `/account/all-balances` adds the locks of the account after `spendable`, read at the block the
+/// request names: at block 3 alice holds 140 GLD in two open locks and bob may claim the 40 of the
+/// hash lock (the time lock opens at slot 10); at block 5 one hash lock of 20 is open; at the tip
+/// every lock is closed and only `spendable` is written.
+#[test]
+fn all_balances_add_the_open_locks_of_the_account_at_the_block_read() {
+    let w = world("history-locked-balances");
+    let entries = |actor: &Actor, block: Option<u32>| -> Vec<Value> {
+        let mut request = json!({ "account_identifier": { "address": text_of(actor) } });
+        if let Some(index) = block {
+            request["block_identifier"] = json!({ "index": index });
+        }
+        let reply = w.fixture.ask("/account/all-balances", request);
+        answered(&reply)["account_balances"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let gold = |value: &str| {
+        json!([{
+            "value": value,
+            "currency": { "symbol": "GLD", "decimals": 6, "metadata": { "asset_id": hex_of(&w.gold) } },
+        }])
+    };
+    let sender = entries(&w.alice, Some(3));
+    assert_eq!(sender.len(), 2);
+    assert_eq!(sender[0]["balance_type"], "spendable");
+    assert_eq!(
+        sender[1],
+        json!({ "balance_type": "locked_as_sender", "balances": gold("140"), "metadata": {} })
+    );
+    let recipient = entries(&w.bob, Some(3));
+    assert_eq!(
+        recipient[1],
+        json!({
+            "balance_type": "locked_as_recipient",
+            "balances": gold("140"),
+            "metadata": { "claimable_now": gold("40") },
+        })
+    );
+    assert_eq!(entries(&w.alice, Some(5))[1]["balances"], gold("20"));
+    assert_eq!(
+        entries(&w.bob, Some(5))[1]["metadata"]["claimable_now"],
+        gold("20")
+    );
+    for actor in [&w.alice, &w.bob, &w.creator] {
+        let tip = entries(actor, None);
+        assert_eq!(tip.len(), 1, "{tip:?}");
+        assert_eq!(tip[0]["balance_type"], "spendable");
+    }
 }
 
 #[test]

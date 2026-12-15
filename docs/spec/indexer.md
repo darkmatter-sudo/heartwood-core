@@ -84,21 +84,25 @@ same requests and responses: `/network/list`, `/network/status`, `/network/optio
 | `/network/status` | The tip is the indexed tip. `metadata.software_version` and optional `metadata.release` describe the indexer itself (section 2.16). `sync_status.target_index` is the relay's recently verified tip in this run. `metadata` gains `indexed_lag` (the relay's tip minus the indexed tip, a number). `sync_status.synced` is `true` only in the state `following` of `/indexer/status` (the follower calls itself synced and the indexed tip is not below the relay's); `stage` is `syncing` only while the indexer is catching up and `idle` otherwise (halted, wrong chain); `target_index` and `indexed_lag` are absent whenever section 2.16 omits `relay` |
 | `/network/options` | `historical_balance_lookup` is `true`; `version.middleware_version` is the indexer's own version. Where a feature of the asset release is in force at the indexed tip, `allow.errors` lists `lock_not_found` after `round_not_found`, as the relay's does |
 | `/network/configuration` | Read at the indexed tip. Where a feature of the asset release is in force there (judged from the values for the next block, as the relay judges them), the answer has the `seedbed` member of `api.md` section 4.4 |
-| `/account/balance`, `/account/all-balances` | A `block_identifier` names any block from the genesis block to the indexed tip; the balance is the sum of the account's operations in currency `x` in blocks 1 to that block (check C3 of `api.md`). A block above the indexed tip is `indexer_behind` |
+| `/account/balance`, `/account/all-balances` | A `block_identifier` names any block from the genesis block to the indexed tip; the balance is the sum of the account's operations in currency `x` in blocks 1 to that block (check C3 of `api.md`). The lock entries of `/account/all-balances` (`api.md` 4.11) are the locks open after that block, from the index's lock tables, with `claimable_now` judged for the block after it, as if it were the tip. A block above the indexed tip is `indexer_behind` |
 | `/network/fees` | Read at the indexed tip |
 | `/network/status`, `/block` | `finalized_height` and `finalized` are those of the indexer's own tally at the indexed tip; in a search read at an earlier block (`max_block`), `finalized` is that of the tally after that block, as its confirmations are |
 
 The routes of `api.md` that read the pool or the live state (`/mempool`, `/mempool/transaction`,
 `/transaction/submit`, `/account/details`, `/validator/list`, `/validator`, `/validator/voters`,
-`/round/validators`, `/name`, `/asset/list`, `/asset`, `/finality/status`, `/finality/stall`, `/finality/validator`, `/finality/evidence`,
-`/finality/election`, `/finality/configuration`, `/finality/proof`) are not served by the indexer; it answers them with `not_supported`
-and `details.served_by` set to `relay`.
+`/round/validators`, `/name`, `/asset/list`, `/asset`, `/asset/exits`, `/lock`, `/account/locks`, `/finality/status`,
+`/finality/stall`, `/finality/validator`, `/finality/evidence`, `/finality/election`, `/finality/configuration`,
+`/finality/proof`) and the relay's document `GET /api.json` are not served by the indexer; it answers them with `not_supported`
+and `details.served_by` set to `relay`, on every network. The routes of Mesh that neither process serves (`/account/coins`,
+`/call`, `/construction/*`) are answered `not_supported` without `served_by`, as the relay answers them.
 
 **Stamp.** Every answer carries `block_identifier` and `timestamp` of the block it was read at.
 Searches and measurements are read at the indexed tip unless the request has `max_block` (searches)
 or a `block_identifier` (measurements and names) naming an earlier block, in which case the answer is
-computed as if that block were the tip. A request that names a block above the indexed tip is
-refused with `indexer_behind`.
+computed as if that block were the tip. The searches are the `/search/*` routes, `/asset/transactions` and
+`/swap/list`. `/account/received`, `/account/keys` and `/lock/list` use `min_block` and `max_block` only to
+choose their rows and keep the indexed tip's stamp (a lock's state is its state at the indexed tip). A
+request that names a block above the indexed tip is refused with `indexer_behind`.
 
 **Filters common to searches.** `min_block` and `max_block` are heights (optional, inclusive). With
 neither, the whole indexed chain is searched. A search is ordered from the newest block to the
