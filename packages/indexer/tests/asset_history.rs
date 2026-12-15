@@ -389,6 +389,26 @@ fn the_swap_list_shows_each_executed_swap_by_offer_id() {
     assert_eq!(by_offer(json!({ "min_block": 6 })), 0);
 }
 
+/// The swap list with `max_block` is stamped with that block, as if it were the tip, as
+/// `/asset/transactions` is; the received rows keep the indexed tip's stamp (`indexer.md` section 1).
+#[test]
+fn the_swap_list_is_stamped_with_its_max_block_and_the_received_rows_with_the_tip() {
+    let w = world("history-max-block");
+    let stamp = |path: &str, request: Value| {
+        let reply = w.fixture.ask(path, request);
+        answered(&reply)["block_identifier"]["index"].clone()
+    };
+    assert_eq!(stamp("/swap/list", json!({})), 6);
+    assert_eq!(stamp("/swap/list", json!({ "max_block": 4 })), 4);
+    let bob = json!({ "address": text_of(&w.bob) });
+    let received = json!({ "account_identifier": bob, "max_block": 3 });
+    assert_eq!(stamp("/account/received", received), 6);
+    assert_eq!(
+        stamp("/account/received", json!({ "account_identifier": bob })),
+        6
+    );
+}
+
 #[test]
 fn the_received_table_holds_the_asset_group_rows_with_the_currency_of_each_asset() {
     let w = world("history-received");
