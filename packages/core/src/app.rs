@@ -10,6 +10,7 @@
 //! state), [`seed_start`] (the seed list's fetch, once, in the background) and
 //! [`hardening`] (what a process that holds a seed does first).
 
+pub mod activation_file;
 pub mod announce;
 pub mod api_views;
 pub mod chain;

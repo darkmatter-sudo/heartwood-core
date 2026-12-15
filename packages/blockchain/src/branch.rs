@@ -261,6 +261,15 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
         while let Some((_, queued)) = blocks.next() {
             let milestones = self.rules.milestones();
             let height = session.copy.height().saturating_add(1);
+            if (self.activations.as_ref()).is_some_and(|hold| hold.holds_after(height - 1)) {
+                // Held for an activation: the candidate ends with nothing live changed, and no
+                // fault is held against its blocks.
+                self.demote()?;
+                return Ok(Ok(SwitchOutcome::Refused {
+                    verdict: Verdict::HeldForActivation,
+                    code: None,
+                }));
+            }
             let database = self.store.database();
             // The chain the block extends, for header rule 3: the branch's own blocks replayed so
             // far above the common block, the store at or below it; never the live blocks above
@@ -425,6 +434,7 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
             clock,
             epoch_seconds,
             committed,
+            activations,
             ..
         } = self;
         let (mut observed, mut view) = (false, None);
@@ -482,6 +492,7 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
                     entries: &entries,
                     anchor,
                     checkpoint,
+                    hold: activations.as_deref(),
                 };
                 for queued in &blocks {
                     let now = now_secs(clock.as_ref(), *epoch_seconds);

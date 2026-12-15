@@ -51,6 +51,7 @@ use heartwood_state::undo::BlockUndo;
 use heartwood_state::{State, StateError};
 use tokio::sync::{oneshot, watch};
 
+use crate::activation_hold::ActivationHold;
 use crate::branch::{Session, chain_block};
 use crate::chain_state::{
     params_after_tip, params_at_round_start, pause_after_tip, pool_slots, round_after_tip,
@@ -118,6 +119,9 @@ pub(crate) struct Runtime<R: ChainRules, P: BlockProcess> {
     pub(crate) anchor: Option<finality_anchor::Writer>,
     /// The release checkpoint: a block of another id at its height is not written.
     pub(crate) checkpoint: Option<Checkpoint>,
+    /// The hold for an activation the node's software does not know: no block at or above its
+    /// height is applied.
+    pub(crate) activations: Option<Arc<dyn ActivationHold>>,
     /// Whether the node received each of its newest blocks in the block's own slot.
     pub(crate) receipts: ReceiptFlags,
     /// The candidate branch being replayed on its isolated copy of the state, at most one
@@ -228,6 +232,8 @@ pub(crate) struct Apply<'a, R, P> {
     pub(crate) anchor: Option<(u32, BlockId)>,
     /// The release checkpoint: a block of another id at its height is not applied.
     pub(crate) checkpoint: Option<Checkpoint>,
+    /// The hold for an activation the node's software does not know.
+    pub(crate) hold: Option<&'a dyn ActivationHold>,
 }
 
 impl<R: ChainRules, P: BlockProcess> Apply<'_, R, P> {
@@ -244,6 +250,13 @@ impl<R: ChainRules, P: BlockProcess> Apply<'_, R, P> {
     ) -> Result<Result<(), ProcessError>, NodeFatal> {
         let (rules, state) = (self.rules, &mut *self.state);
         let height = state.height().saturating_add(1);
+        // Held: the block is not judged, so nothing is taken back and nothing is held against it.
+        if self
+            .hold
+            .is_some_and(|hold| hold.holds_after(state.height()))
+        {
+            return Ok(Err(ProcessError::HeldForActivation { height }));
+        }
         // The chain the block extends, as the open chunk holds it, for header rule 3.
         let below = |at: u32| chain_block(chunk.producer_at(at));
         let ctx = ProcessContext::new(rules, height, now).with_chain(&below);
@@ -839,6 +852,7 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
             receipts,
             pairs,
             checkpoint,
+            activations,
             ..
         } = self;
         let entries = entry_rows(rules.milestones());
@@ -858,6 +872,7 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
                 entries: &entries,
                 anchor,
                 checkpoint: *checkpoint,
+                hold: activations.as_deref(),
             };
             let mut blocks = job.into_iter().peekable();
             // A refusal ends nothing: the blocks behind it are judged too, so a duplicate or a
@@ -915,6 +930,8 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
                             });
                         }
                     }
+                    // Held for an activation: the block waits for the software that knows it.
+                    Verdict::HeldForActivation => {}
                     Verdict::NotJudged => {
                         let mut again = queued;
                         if again.unjudged == 0 {

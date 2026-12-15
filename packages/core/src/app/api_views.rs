@@ -1537,12 +1537,31 @@ impl PeerSource for RelayPeers {
     }
 
     fn unknown_activation(&self) -> Option<UnknownActivation> {
-        let found = self.activations.leading(self.view.as_ref())?;
+        let chain = self.view.as_ref();
+        let tip = heartwood_p2p::ChainView::network_tip(chain).0;
+        // The hold is judged again on each read, so the answer follows the seats and the tip.
+        let (found, quorum, held) = match self.activations.assess(chain) {
+            Some(hold) => (
+                hold.announced,
+                hold.quorum,
+                tip.saturating_add(1) >= hold.height(),
+            ),
+            None => {
+                let found = self.activations.leading(chain)?;
+                (
+                    found,
+                    heartwood_blockchain::activation_quorum(found.of),
+                    false,
+                )
+            }
+        };
         Some(UnknownActivation {
             height: found.height,
             protocol_version: found.protocol_version,
             seats: found.seats,
             of: found.of,
+            quorum,
+            upgrade_required: held,
         })
     }
 }

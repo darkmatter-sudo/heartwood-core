@@ -219,6 +219,12 @@ impl<N: Network, H: Handoff> Follower<N, H> {
             }
             from = self.from()?;
         }
+        if self.p.node.held_after(from.height.max(tip_height)) {
+            // Held for an activation this node's software does not know: nothing above is
+            // downloaded, and the check that follows pauses before it looks again.
+            self.empties = 0;
+            return Ok(Event::AtHeight);
+        }
         let parallel = self.pace().await;
         if parallel == 0 {
             return Ok(Event::Quiet);
@@ -789,7 +795,7 @@ impl<N: Network, H: Handoff> Follower<N, H> {
             self.note_lost(tip.height);
         }
         self.expire_far_wait(tip.height);
-        if self.far_until.is_some() {
+        if self.far_until.is_some() || self.p.node.held_after(tip.height) {
             return Ok(None);
         }
         let request = Request {

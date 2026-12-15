@@ -385,6 +385,9 @@ pub struct RelayServices {
     pub clock: Arc<dyn Clock>,
     /// The transactions the pool accepted, to be offered to the peers.
     pub announce: Arc<Announcements>,
+    /// The activations seated validators announce that the node's software does not know, and
+    /// the hold they make.
+    pub activations: Arc<heartwood_p2p::activation_record::ActivationRecord>,
 }
 
 /// The slot whose unplanned round the relay last named in its log.
@@ -452,7 +455,12 @@ impl RelayServices {
 
 impl NodeServices for RelayServices {
     fn forging_held(&self) -> bool {
-        self.node.below_anchor().is_some()
+        let tip = heartwood_p2p::ChainView::network_tip(self.view.as_ref()).0;
+        self.node.below_anchor().is_some() || self.activations.holds_after(tip)
+    }
+
+    fn holds_after(&self, tip: u32) -> bool {
+        self.activations.holds_after(tip)
     }
 
     fn is_booted(&self) -> bool {
@@ -1030,6 +1038,7 @@ mod tests {
             bus: EventBus::new(),
             clock: Arc::new(SystemClock),
             announce: Arc::new(Announcements::new(Arc::new(SystemClock), 40)),
+            activations: Arc::default(),
         }
     }
 

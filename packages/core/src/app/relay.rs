@@ -760,6 +760,9 @@ pub struct AssembleParts {
     pub clock: Arc<dyn Clock>,
     /// The node API's port; 0 offers none.
     pub api_port: u16,
+    /// The record of announced activations the node reads its hold from; `None` makes one that
+    /// counts and never holds.
+    pub activations: Option<Arc<ActivationRecord>>,
 }
 
 /// The relay's peer-to-peer parts, bound and serving.
@@ -823,9 +826,10 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         bus,
         clock,
         api_port,
+        activations,
     } = parts;
     let known_ids = Arc::clone(&known);
-    let activations = Arc::new(ActivationRecord::new());
+    let activations = activations.unwrap_or_else(|| Arc::new(ActivationRecord::new()));
     let hello = heartwood_p2p::handshake::HelloIdentity {
         node_id: identity.node_id(),
         validator: None,
@@ -913,6 +917,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
             Arc::clone(&clock),
             options.max_transactions_per_request,
         )),
+        activations: Arc::clone(&activations),
     });
     let as_node: Arc<dyn NodeServices> = services.clone();
     // The attestations the forger's links post feed the same online record as the peers' do,
@@ -996,7 +1001,9 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         Arc::clone(&services.view),
         signal.clone(),
     );
+    let assessing = (Arc::clone(&activations), Arc::clone(&chain), signal.clone());
     let tasks = vec![
+        tokio::spawn(assess(assessing.0, assessing.1, assessing.2)),
         tokio::spawn(async move { serving.0.serve(serving.1).await }),
         tokio::spawn(async move { status.run(signal).await }),
         tokio::spawn(announce::run(
@@ -1020,6 +1027,53 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         shutdown,
         tasks,
     })
+}
+
+/// How often the hold for an announced activation is judged again besides each hello: the seats
+/// and the tip move with the chain.
+const ASSESS_TICK: Duration = Duration::from_secs(2);
+
+/// Judge the hold for an announced activation every [`ASSESS_TICK`] until `stop`.
+async fn assess(
+    record: Arc<ActivationRecord>,
+    chain: Arc<dyn heartwood_p2p::ChainView>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut tick = tokio::time::interval(ASSESS_TICK);
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                record.assess(chain.as_ref());
+            }
+            _ = stop.changed() => return,
+        }
+    }
+}
+
+/// What the node reads of the relay's record of announced activations: the hold.
+struct RecordHold(Arc<ActivationRecord>);
+
+impl heartwood_blockchain::ActivationHold for RecordHold {
+    fn hold_height(&self) -> Option<u32> {
+        self.0.hold_height()
+    }
+
+    fn holds_after(&self, tip: u32) -> bool {
+        self.0.holds_after(tip)
+    }
+}
+
+/// The relay's record of announced activations: it holds at the finality supermajority of the
+/// seats, and keeps its statements in the data directory `data` across restarts, read back here.
+fn activation_record(data: &std::path::Path, chain_id: u64, genesis: [u8; 32]) -> ActivationRecord {
+    let path = super::activation_file::path_in(data);
+    let restored = super::activation_file::read(&path, chain_id, &genesis);
+    let keeper: heartwood_p2p::activation_record::Keeper = Box::new(move |entries| {
+        super::activation_file::write(&path, chain_id, &genesis, entries);
+    });
+    let record = ActivationRecord::holding(heartwood_blockchain::activation_quorum).kept(keeper);
+    record.restore(restored);
+    record
 }
 
 /// A relay that is serving: the node thread, the snapshot made of what it publishes, and the
@@ -1158,6 +1212,13 @@ impl Serving {
         let mut parts = NodeParts::new(Arc::clone(&clock));
         parts.anchor_path = extras.anchor_path(&config.paths.data);
         parts.checkpoint = config.checkpoint;
+        let genesis_hash = pinned.genesis_hash;
+        let activations = Arc::new(activation_record(
+            &config.paths.data,
+            network.chain_id,
+            genesis_hash,
+        ));
+        parts.activations = Some(Arc::new(RecordHold(Arc::clone(&activations))));
         if !extras.no_pool {
             let pool = open_pool(pool, &config.pool_marker(), &config.paths.data)?;
             parts.pool = Some(Box::new(pool));
@@ -1211,6 +1272,9 @@ impl Serving {
                 store: Arc::new(peer_readers),
                 node: Some(handle.clone()),
             });
+            // The statements read back make the hold before any peer is met: the node applies
+            // nothing above it after a restart of the same software either.
+            activations.assess(view.as_ref());
             let (queue_tx, queue) = watch::channel(QueueState::default());
             let (stop_publisher, stop_signal) = watch::channel(false);
             let relay = assemble(AssembleParts {
@@ -1226,6 +1290,7 @@ impl Serving {
                 bus: bus.clone(),
                 clock: Arc::clone(&clock),
                 api_port,
+                activations: Some(Arc::clone(&activations)),
             })
             .await?;
             let publisher = tokio::spawn(publish::run(
@@ -1646,6 +1711,7 @@ mod tests {
             bus: EventBus::new(),
             clock: Arc::new(heartwood_kernel::SystemClock),
             api_port: 0,
+            activations: None,
         })
         .await
         .unwrap();

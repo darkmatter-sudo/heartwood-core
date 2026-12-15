@@ -293,6 +293,14 @@ pub trait NodeServices: Send + Sync {
         false
     }
 
+    /// Whether the node holds the block after `tip` for an activation its software does not know
+    /// and enough seats announce ([`crate::activation_record`]): its forgers are refused that
+    /// block's round. The default holds nothing.
+    fn holds_after(&self, tip: u32) -> bool {
+        let _ = tip;
+        false
+    }
+
     /// A public request's AwaitBlock step ended, as `record` says: nothing, except in a harness
     /// build, which appends the record to its start's file as one JSON line. Internal routes pass
     /// the step without a record.
