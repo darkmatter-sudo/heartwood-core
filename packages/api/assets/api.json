@@ -3,7 +3,7 @@
   "info": {
     "title": "IceRoot node API",
     "version": "2",
-    "description": "The relay and indexer HTTP API. Paths are relative to /api. Conditional operations depend on the network features in force for the next block. Check /network/configuration for the active features."
+    "description": "The relay and indexer HTTP API. Paths are relative to /api. Conditional operations depend on the network features in force for the next block. Check /network/configuration for the active features. Sealed transaction history v1 is not active on any network. Check /network/options separately on each relay and indexer before sending history_version."
   },
   "servers": [
     {
@@ -131,7 +131,7 @@
         "tags": [
           "Network"
         ],
-        "description": "Served by the relay and indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the relay and indexer. Only a node configured with a sealing height advertises history_versions at the top level. Omit history_version unless this node advertises 1.",
         "requestBody": {
           "required": true,
           "content": {
@@ -162,6 +162,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "$ref": "#/components/responses/IndexUnavailable"
           }
         }
       }
@@ -254,7 +257,7 @@
         "tags": [
           "Blocks"
         ],
-        "description": "Served by the relay and indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the relay and indexer. Without history_version, one sealed transaction prevents the entire block read, even if the transaction would only appear in other_transactions. With history_version 1 a block can contain both sealed and full rows.",
         "requestBody": {
           "required": true,
           "content": {
@@ -276,6 +279,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/HistoryBadRequest"
+          },
           "default": {
             "description": "The error (Mesh `Error`; the HTTP status follows the code)",
             "content": {
@@ -285,6 +291,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "$ref": "#/components/responses/IndexUnavailable"
           }
         }
       }
@@ -295,7 +304,7 @@
         "tags": [
           "Blocks"
         ],
-        "description": "Served by the relay and indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the relay and indexer. A sealed transaction requires history_version 1. A retained transaction or a block credit in the same block can still be read without it.",
         "requestBody": {
           "required": true,
           "content": {
@@ -317,6 +326,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/HistoryBadRequest"
+          },
           "default": {
             "description": "The error (Mesh `Error`; the HTTP status follows the code)",
             "content": {
@@ -326,6 +338,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "$ref": "#/components/responses/IndexUnavailable"
           }
         }
       }
@@ -1217,7 +1232,7 @@
         "tags": [
           "Indexer"
         ],
-        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the indexer. Without history_version, one sealed transaction on the requested page prevents the entire page read. With history_version 1 a page can contain both sealed and full rows. Search never returns raw bytes and does not accept include_raw.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1234,10 +1249,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/IndexerSearchTransactionsResponse"
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/HistoryBadRequest"
           },
           "default": {
             "description": "The error (Mesh `Error`; the HTTP status follows the code)",
@@ -1258,6 +1276,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "$ref": "#/components/responses/IndexUnavailable"
           }
         }
       }
@@ -1931,7 +1952,7 @@
         "tags": [
           "Indexer"
         ],
-        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the indexer. A configured indexer reports sealing progress separately from synchronization with the relay. During cleanup the indexer can serve a matching snapshot with positive lag, masking witnesses the primary has discarded.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1955,6 +1976,32 @@
                     },
                     "release": {
                       "$ref": "#/components/schemas/ReleaseLabel"
+                    },
+                    "sealing": {
+                      "type": "object",
+                      "description": "Omitted without a configured sealing height. Each cursor is the last height sealed in that store. Lag is the number of heights the index still has to process.",
+                      "properties": {
+                        "primary_cursor": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4294967295
+                        },
+                        "index_cursor": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4294967295
+                        },
+                        "lag": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4294967295
+                        }
+                      },
+                      "required": [
+                        "primary_cursor",
+                        "index_cursor",
+                        "lag"
+                      ]
                     }
                   }
                 }
@@ -1980,6 +2027,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "$ref": "#/components/responses/IndexUnavailable"
           }
         }
       }
@@ -2092,7 +2142,7 @@
         "tags": [
           "Indexer"
         ],
-        "description": "Served by the indexer; a server-sent event stream (`docs/spec/indexer.md`).",
+        "description": "Served by the indexer as a server-sent event stream (docs/spec/indexer.md). In-place sealing preserves the stream epoch and emits no event. A fresh index has a new epoch. When resuming with a different epoch, handle the reset and refresh history.",
         "responses": {
           "200": {
             "description": "A stream of events",
@@ -2113,6 +2163,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "$ref": "#/components/responses/IndexUnavailable"
           }
         }
       }
@@ -2658,7 +2711,184 @@
             }
           },
           "metadata": {
-            "type": "object"
+            "type": "object",
+            "description": "History v1 adds witness_status, unsigned, witness_digest and any carried_key to transaction rows only. The id, operations, body, sender, fee, nonce, memo, confirmations and finality keep their meanings. Block credits keep only kind and position. Sealing is not active on any network.",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "transaction",
+                  "block"
+                ]
+              },
+              "position": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "witness_status": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "sealed"
+                ],
+                "description": "Present only with history_version 1. Full rows retain the original witness. Genesis, second-key registration, validator registration, updates and resignation, key rotation and multisig registration stay full. Sealed rows omit witness and raw even with include_raw. Never verify or submit a sealed row as a signed transaction."
+              },
+              "unsigned": {
+                "type": "string",
+                "pattern": "^([0-9a-f]{2})+$",
+                "description": "Exact unsigned transaction bytes in lowercase hexadecimal."
+              },
+              "witness_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "The 32-byte witness leaf of the original witness. The digest cannot prove the signature."
+              },
+              "carried_key": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{3904}$",
+                "description": "Account public key in lowercase hexadecimal, only when carried by the first send."
+              },
+              "witness": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                },
+                "description": "Witness entries in view form."
+              },
+              "raw": {
+                "type": "string",
+                "pattern": "^([0-9a-f]{2})+$",
+                "description": "Original transaction bytes in lowercase hexadecimal, only when include_raw is true and the witness is available."
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Original length in bytes including the witness. Omitted if the signed length is ambiguous."
+              },
+              "finalized": {
+                "type": "boolean",
+                "description": "Present for confirmed transactions where finality is enforced. Only true confirms finality."
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "oneOf": [
+              {
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "block"
+                    ]
+                  },
+                  "position": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "position"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "transaction"
+                    ]
+                  }
+                },
+                "required": [
+                  "witness",
+                  "size"
+                ],
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "witness_status"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "unsigned"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "witness_digest"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "carried_key"
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "transaction"
+                    ]
+                  },
+                  "witness_status": {
+                    "type": "string",
+                    "enum": [
+                      "full"
+                    ]
+                  }
+                },
+                "required": [
+                  "witness_status",
+                  "unsigned",
+                  "witness_digest",
+                  "witness",
+                  "size"
+                ]
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "transaction"
+                    ]
+                  },
+                  "witness_status": {
+                    "type": "string",
+                    "enum": [
+                      "sealed"
+                    ]
+                  }
+                },
+                "required": [
+                  "witness_status",
+                  "unsigned",
+                  "witness_digest"
+                ],
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "witness"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "raw"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
           }
         },
         "required": [
@@ -2819,7 +3049,17 @@
             "type": "boolean"
           },
           "details": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "refusal": {
+                "type": "string",
+                "description": "Specific reason for a refused request."
+              },
+              "field": {
+                "type": "string",
+                "description": "Field name or dotted path when a field caused the refusal."
+              }
+            }
           }
         },
         "required": [
@@ -3213,6 +3453,13 @@
           "metadata"
         ]
       },
+      "HistoryVersion": {
+        "type": "integer",
+        "enum": [
+          1
+        ],
+        "description": "Sealed transaction history v1 is not active on any network. Send the integer 1 only if this endpoint lists 1 in /network/options history_versions. Omit the field otherwise."
+      },
       "NetworkOptionsResponse": {
         "type": "object",
         "properties": {
@@ -3236,6 +3483,16 @@
           },
           "metadata": {
             "type": "object"
+          },
+          "history_versions": {
+            "type": "array",
+            "description": "Supported history versions. A node configured with a sealing height returns [1]. Other nodes omit this field.",
+            "items": {
+              "$ref": "#/components/schemas/HistoryVersion"
+            },
+            "example": [
+              1
+            ]
           }
         },
         "required": [
@@ -4608,7 +4865,12 @@
             "$ref": "#/components/schemas/PartialBlockIdentifier"
           },
           "include_raw": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Request the original transaction bytes where available. Sealed rows always omit raw.",
+            "default": false
+          },
+          "history_version": {
+            "$ref": "#/components/schemas/HistoryVersion"
           }
         },
         "required": [
@@ -4630,7 +4892,12 @@
             "$ref": "#/components/schemas/TransactionIdentifier"
           },
           "include_raw": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Request the original transaction bytes where available. Sealed rows always omit raw.",
+            "default": false
+          },
+          "history_version": {
+            "$ref": "#/components/schemas/HistoryVersion"
           }
         },
         "required": [
@@ -5089,6 +5356,50 @@
           "network_identifier"
         ]
       },
+      "IndexerSearchTransactionsResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "transactions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "block_identifier": {
+                  "$ref": "#/components/schemas/BlockIdentifier"
+                },
+                "transaction": {
+                  "$ref": "#/components/schemas/Transaction"
+                }
+              },
+              "required": [
+                "block_identifier",
+                "transaction"
+              ]
+            }
+          },
+          "total_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "transactions",
+          "total_count"
+        ]
+      },
       "IndexerSearchTransactionsRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -5152,6 +5463,9 @@
           },
           "memo": {
             "type": "string"
+          },
+          "history_version": {
+            "$ref": "#/components/schemas/HistoryVersion"
           }
         },
         "required": [
@@ -6399,6 +6713,52 @@
           "last_inactive_round",
           "earliest_revoke_height"
         ]
+      }
+    },
+    "responses": {
+      "HistoryBadRequest": {
+        "description": "For history negotiation, code 1000 (invalid_request) names history_version in details.field. Sending the field to an unconfigured node gives unknown_field. Omitting it when reading a sealed row gives history_version_required.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "history_version_required": {
+                "value": {
+                  "code": 1000,
+                  "message": "invalid_request",
+                  "retriable": false,
+                  "details": {
+                    "refusal": "history_version_required",
+                    "field": "history_version"
+                  }
+                }
+              },
+              "unknown_field": {
+                "value": {
+                  "code": 1000,
+                  "message": "invalid_request",
+                  "retriable": false,
+                  "details": {
+                    "refusal": "unknown_field",
+                    "field": "history_version"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "IndexUnavailable": {
+        "description": "An index read or stream subscription returns 6001 (unavailable) during a rebuild or when the snapshot does not match the primary. Other temporary failures also use this status.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       }
     }
   },

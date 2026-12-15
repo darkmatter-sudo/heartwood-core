@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 
 use heartwood_api::routes::{Method, ROUTES, Route};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn check_request(document: &Value, path: &str, allowed: &[&str], required: &[&str], network: bool) {
     let post = &document["paths"][path]["post"];
@@ -16,9 +16,27 @@ fn check_request(document: &Value, path: &str, allowed: &[&str], required: &[&st
         .expect("request definition");
     let fields = schema["properties"].as_object().expect("request fields");
     assert_eq!(schema["additionalProperties"], false, "{path}");
+    // The route tables describe unconfigured nodes. Both dispatchers add this
+    // optional field only on history reads when a sealing height is configured.
+    let mut expected: BTreeSet<_> = allowed.iter().copied().collect();
+    assert!(!expected.contains("history_version"), "{path}");
+    if matches!(
+        path,
+        "/block" | "/block/transaction" | "/search/transactions"
+    ) {
+        expected.insert("history_version");
+        assert_eq!(
+            fields["history_version"]["$ref"],
+            "#/components/schemas/HistoryVersion"
+        );
+        assert_eq!(
+            post["responses"]["400"]["$ref"],
+            "#/components/responses/HistoryBadRequest"
+        );
+    }
     assert_eq!(
         fields.keys().map(String::as_str).collect::<BTreeSet<_>>(),
-        allowed.iter().copied().collect(),
+        expected,
         "allowed on {path}"
     );
     let mandatory: BTreeSet<_> = schema["required"]
@@ -33,11 +51,46 @@ fn check_request(document: &Value, path: &str, allowed: &[&str], required: &[&st
         "required on {path}"
     );
     assert_eq!(mandatory.contains("network_identifier"), network, "{path}");
+    assert!(!mandatory.contains("history_version"), "{path}");
     if network {
         assert_eq!(
             fields["network_identifier"]["$ref"],
             "#/components/schemas/NetworkIdentifier"
         );
+    }
+}
+
+#[test]
+fn history_discovery_and_refusals_match_both_processes() {
+    let document: Value =
+        serde_json::from_str(include_str!("../../api/assets/api.json")).expect("OpenAPI");
+    let schemas = &document["components"]["schemas"];
+    let options = &schemas["NetworkOptionsResponse"];
+    let versions = &options["properties"]["history_versions"];
+    assert_eq!(versions["type"], "array");
+    assert_eq!(
+        versions["items"]["$ref"],
+        "#/components/schemas/HistoryVersion"
+    );
+    assert_eq!(schemas["HistoryVersion"]["type"], "integer");
+    assert_eq!(schemas["HistoryVersion"]["enum"], json!([1]));
+    assert!(
+        !options["required"]
+            .as_array()
+            .expect("required options")
+            .contains(&json!("history_versions"))
+    );
+
+    let bad_request = &document["components"]["responses"]["HistoryBadRequest"];
+    let examples = &bad_request["content"]["application/json"]["examples"];
+    for refusal in ["unknown_field", "history_version_required"] {
+        let relay = heartwood_api::ApiError::invalid(refusal, Some("history_version"));
+        let indexer =
+            heartwood_indexer::routes::errors::ApiError::invalid(refusal, Some("history_version"));
+        assert_eq!(relay.status(), 400);
+        assert_eq!(indexer.status(), 400);
+        assert_eq!(examples[refusal]["value"], relay.body());
+        assert_eq!(examples[refusal]["value"], indexer.body());
     }
 }
 

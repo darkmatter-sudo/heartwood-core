@@ -52,14 +52,24 @@ a relay.
 
 **The index file and its schema version.** The file holds its schema version, and an indexer opens only
 a file of the version it reads. A file of another version is refused at the start, with a message that
-names the file's version and the version read. The index is derived data and is not converted: for a
-file of an older version the message gives the path of the file and says to stop the indexer, delete
+names the file's version and the version read. On a network without a sealing height, an older
+index must be rebuilt. The message gives the file path and says to stop the indexer, delete
 the two directories of the indexer, `<data>/indexer` (the index file) and `<data>/database` (the indexer's
 own copy of the chain, which an empty index would not fit), and nothing else in the data directory, and
 start it again, so that the chain is indexed again from the relay. The data directory is shared by the
 roles that run under one token and network: it also holds the forger's signing record and the validator
-records, which stay. A file of
-a newer version is the newer indexer's.
+records, which stay. A file of a newer version is the newer indexer's.
+
+**Transaction history v1.** Sealing is **not active on any network**. A configured indexer
+requires a [stopped upgrade](../sealing.md#stopped-migration) of existing stores, first its own
+primary chain database from v4 to v5, then the index from v6 to v7. This in-place upgrade preserves
+the stream epoch. A newly built index gets a fresh epoch (section 4).
+
+Read the indexer's own `/network/options` independently of its relay. Only an indexer configured
+with a sealing height returns the top-level `"history_versions": [1]`. The
+[history v1 contract](api.md#transaction-history-v1) fixes the field names and refusal strings for
+`/block`, `/block/transaction` and `/search/transactions`. The indexer accepts `history_version`
+only on these three routes and only when configured.
 
 **Process and port.** The indexer listens on `ports.indexer` (`config.md`) and serves the base path
 `/api` with the same transport rules as the relay (`api.md`, section 1).
@@ -141,6 +151,7 @@ The Mesh transaction search, with added filters. Request:
 | `sender` | Optional address: the transaction's sender |
 | `recipient` | Optional address: the transaction credits the address, by the received table (section 3, transaction-borne kinds) |
 | `memo` | Optional text: the transaction's memo is exactly this text |
+| `history_version` | Optional integer `1` when the indexer's `history_versions` contains `1`. Selects the transaction representation without changing the filters or paging |
 
 **Matching.** A condition on the transaction (`transaction_identifier`, `sender`, `memo`) is tested
 on the transaction. A condition on an operation (`account_identifier`, `address`, `currency`,
@@ -153,10 +164,22 @@ independently. With no condition given, every transaction matches, the block-lev
 sub-account at present; if both are given, both must hold. A `sub_account` is refused
 (`sub_account_unknown`); `coin_identifier` is not a field (`unknown_field`).
 
-Response: `transactions`, a list of `{ "block_identifier", "transaction" }` with `transaction` as
-in `api.md` (view form, `confirmations` present); `total_count`; `next_offset`; and the stamp.
+The response contains `transactions`, a list of `{ "block_identifier", "transaction" }` with
+`transaction` as in `api.md` (view form), plus `total_count`, `next_offset` when more matches
+remain, and the stamp.
 
-Errors: `indexer_behind`, `sub_account_unknown`.
+With `history_version: 1`, a page can mix sealed and full transactions. Check each transaction's
+`metadata.witness_status` for `"sealed"` or `"full"`. Both forms carry `unsigned`, `witness_digest`
+and, for a first send that carries a key, `carried_key`. Sealed rows omit `witness` and omit `size`
+when the original length is ambiguous. Search never accepts `include_raw` or returns `raw`.
+Block-level credits keep their usual form. Read `confirmations` and `finalized` at the search
+height as in section 1.
+
+Errors include `indexer_behind` and `sub_account_unknown`. If the requested page contains a sealed
+transaction and the client omits `history_version`, the indexer refuses the entire page with
+`details.refusal` set to `history_version_required`. An unconfigured indexer refuses the field
+with `unknown_field`. Both return HTTP 400, code 1000, `invalid_request`, with
+`details.field = "history_version"`.
 
 ```json
 {
@@ -754,6 +777,18 @@ Request: `network_identifier`. Response:
 | `events` | `{ "oldest_id": number, "newest_id": number }`: the retained range of the event stream, absent while empty |
 | `software_version` | The indexer's software version |
 | `release` | Optional exact build stamp of the indexer, subject to the same limits as `metadata.release` in [api.md](api.md#42-networkstatus) |
+| `sealing` | Optional object `{ "primary_cursor", "index_cursor", "lag" }` of nonnegative integers. Present only with a configured sealing height |
+
+`primary_cursor` and `index_cursor` give the heights through which the primary and index have
+processed sealing, starting at zero. `lag` is `primary_cursor − index_cursor` in blocks. It is
+independent of `indexed_lag` in `/network/status`. While the index catches up, reads use the
+primary cursor to hide discarded witnesses, even if the index still holds their bytes.
+Sealing in place emits no events.
+
+During a pending rebuild, or if the indexed tip does not match the primary at that height,
+snapshot reads and new `GET /api/events` requests return HTTP 503, code 6001, `unavailable`.
+An open stream waits and retries without advancing its position. A positive sealing lag alone
+allows reads and streams to continue.
 
 While following, the indexer checks its configured relay on each 30-second peer discovery round,
 even if the relay answered recently. If the relay is missing, the indexer retries its configured
@@ -1397,7 +1432,7 @@ beyond section 6, and its field names carry no judgement.
 
 | Marker | Where | Statement | Depends on |
 |---|---|---|---|
-| api-shape | The whole file | Routes, field names, the paging bounds, the event retention, the shape of `payouts` | Clients written against the interface; the route corpus |
+| api-shape | The whole file | Routes, field names outside history v1, the paging bounds, the event retention, the shape of `payouts` | Clients written against the interface; the route corpus |
 | api-shape | 2.15, 6.7 | `per_weight_ppb` and `weight_days` | The vote library's use of measured payouts |
 | release-entry | 2.19 to 2.22, 3 | The routes `/asset/transactions`, `/asset/holders`, `/lock/list` and `/swap/list`, the received kinds `asset_create`, `time_lock_claim`, `htlc_claim`, `htlc_refund` and `swap`, and the indexer's table of native assets | `assets.md` section 16 and `api.md` section 9 |
 | api-shape | 2.10 to 2.12 | `block_identifier` on the terms, sharing and declarations routes | Clients that read a measurement as of a block |
