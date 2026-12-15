@@ -655,7 +655,9 @@ CHECKS=(
     # order); it measures 2,453.
     # heartwood-pool goes from 2,460 to 2,500 for the seat set of the online record (the votes the offline rule is held
     # to: the field, its setter and the answer of `expects_online`), with nothing trimmed; it measures 2,464.
-    "heartwood-pool:packages/pool/src:2500"
+    # heartwood-pool goes from 2,500 to 2,550 for the limits a re-added block keeps over the sender's held transactions;
+    # it measures 2,502.
+    "heartwood-pool:packages/pool/src:2550"
     # heartwood-finality is new (the tally, its undo, the expected prevoted height, the contradiction predicate and the comparison of two branches, the threshold and
     # the seated-set lookup trait at the root); the plan's whole crate is 3,200 (later groups add the evidence, the set change, the stall rule and the proof);
     # the share built here is estimated at 1,210 and gets 1,250.
