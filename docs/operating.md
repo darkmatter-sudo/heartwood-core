@@ -286,8 +286,9 @@ network files is published with the
 save typing, put `{"token": "...", "network": "..."}` in a `config.json` one level up,
 `${XDG_CONFIG_HOME:-$HOME/.config}/<token>/config.json`. Use the `heartwood` directory for
 defaults when you omit `--token`. If nothing names the network and exactly one network directory under
-the token's configuration directory holds a complete `crypto` directory, that network is used by the
-commands that manage an instance (`start`, `stop`, `restart`, `status`, `log`, `env`, `config`,
+the token's configuration directory holds a complete `crypto` directory (all four files, or for a network
+built into the release `genesisBlock.json` and `exceptions.json`, since the release carries the other two),
+that network is used by the commands that manage an instance (`start`, `stop`, `restart`, `status`, `log`, `env`, `config`,
 `service`, `checkpoint`, `snapshot rollback`). For `run` commands, give `--network` or name it in
 `config.json`.
 The colon spellings of the earlier node (`relay:start`, `config:forger`) work for every command. This guide
@@ -1959,12 +1960,12 @@ You run it, and `--yes --restart` makes it run without questions. The release th
 `v0.1.0-testnet.3`, is installed by hand (the steps above); later releases can be installed with it.
 
 ```text
-heartwood update --check                   is a newer release published? changes nothing
-heartwood update                           the newest release, with a question for each running role
-heartwood update --yes --restart           install and start compatible known roles without prompting
-heartwood update --to v0.2.0-testnet.1     that release once published
-heartwood update --rollback                put the previous binary back
-heartwood update --reinstall               download, check and install the installed release again
+heartwood update --network testnet --check                 is a newer release published? changes nothing
+heartwood update --network testnet                         the newest release, with a question for each running role
+heartwood update --network testnet --yes --restart         install and start compatible known roles without prompting
+heartwood update --network testnet --to v0.2.0-testnet.1   that release once published
+heartwood update --network testnet --rollback              put the previous binary back
+heartwood update --network testnet --reinstall             download, check and install the installed release again
 ```
 
 | Flag | What it does |
@@ -2085,11 +2086,12 @@ name the path need no change.
 **Join files.** On networks built into the binary, the updater moves the selected profiles'
 `crypto/network.json` and `crypto/milestones.json` into a fresh `crypto/join-<time>-<pid>/` directory
 before the switch. It prints the backup path. Both binaries use their own network files, including
-after a failed update. Networks that require files on disk keep them in place.
+after a failed update. Networks that require files on disk keep them in place. The commands that find
+the network by themselves still find such a network from its `genesisBlock.json` and `exceptions.json`.
 
 **Missed activation.** Stop the node and back up the database before any chain rollback.
 For example, if the first missing milestone is at height 36000, use the release that knows it
-and run `heartwood snapshot rollback --height 36000`. This removes the affected round and all
+and run `heartwood snapshot rollback --network testnet --height 36000`. This removes the affected round and all
 later blocks. During an interactive update of one profile, a compatible release can offer this
 command while the roles are stopped. It checks the local store and finality anchor, shows the
 target height and asks separately before deleting blocks. Declining aborts the update.

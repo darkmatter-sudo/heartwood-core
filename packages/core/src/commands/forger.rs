@@ -30,7 +30,7 @@ pub struct ForgerRun {
     #[arg(long, help = heartwood_cli::instance::TOKEN_HELP)]
     pub token: Option<String>,
     /// The network.
-    #[arg(long, help = heartwood_cli::instance::NETWORK_HELP)]
+    #[arg(long, help = heartwood_cli::instance::RUN_NETWORK_HELP)]
     pub network: Option<String>,
     /// The environment's name.
     #[arg(long)]
@@ -105,7 +105,10 @@ pub struct ForgerConfirmRecord {
     #[arg(long, help = heartwood_cli::instance::TOKEN_HELP)]
     pub token: Option<String>,
     /// The network.
-    #[arg(long, help = heartwood_cli::instance::NETWORK_HELP)]
+    #[arg(
+        long,
+        help = "The network, such as testnet (from config.json when not given)"
+    )]
     pub network: Option<String>,
     /// The environment's name.
     #[arg(long)]
