@@ -807,7 +807,9 @@ CHECKS=(
     # heartwood-blockchain goes from 11,000 to 11,100 for the bad-body paths judging the signed head first and the
     # round start planned once per block; it measures 11,005.
     # Election milestone, historical reads, proof boundaries and pool previews. Measured 11,204 lines, rounded up to 11,250.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12300"
+    # heartwood-blockchain goes from 12,300 to 12,350 for the store identity message that names both geneses and the
+    # remedy; it measures 12,312.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12350"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
