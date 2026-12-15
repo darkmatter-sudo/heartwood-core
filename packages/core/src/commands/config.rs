@@ -217,6 +217,7 @@ fn forger(f: &Forger, config_dir: &std::path::Path, network: &str) -> Result<(),
         if f.promote_consensus_seed
             || !f.consensus_seed.is_empty()
             || !f.consensus_seed_file.is_empty()
+            || !f.consensus_keystore.is_empty()
         {
             return refuse("--next-consensus-seed stands alone beside --address");
         }
@@ -233,7 +234,10 @@ fn forger(f: &Forger, config_dir: &std::path::Path, network: &str) -> Result<(),
         let [address] = addresses.as_slice() else {
             return refuse("--promote-consensus-seed takes exactly one --address");
         };
-        if !f.consensus_seed.is_empty() || !f.consensus_seed_file.is_empty() {
+        if !f.consensus_seed.is_empty()
+            || !f.consensus_seed_file.is_empty()
+            || !f.consensus_keystore.is_empty()
+        {
             return refuse("--promote-consensus-seed stands alone beside --address");
         }
         let id = v2::promote_pending_consensus_seed(config_dir, address)?;
@@ -341,6 +345,34 @@ mod tests {
             shown[0].enacted.as_ref().map(|(id, _)| *id),
             Some(key.key_id())
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_key_file_beside_a_pending_seed_flag_is_refused_before_anything_is_written() {
+        let dir = dir("pending-keystore");
+        let config = dir.join("config");
+        let next = Forger {
+            next_consensus_seed: Some(Zeroizing::new(String::new())),
+            consensus_keystore: vec!["k3.json".into()],
+            ..flags(&[1], vec![])
+        };
+        let promote = Forger {
+            promote_consensus_seed: true,
+            consensus_keystore: vec!["k3.json".into()],
+            ..flags(&[1], vec![])
+        };
+        for (f, flag) in [
+            (next, "--next-consensus-seed"),
+            (promote, "--promote-consensus-seed"),
+        ] {
+            let refused = forger(&f, &config, "devnet").unwrap_err().to_string();
+            assert!(
+                refused.contains(&format!("{flag} stands alone beside --address")),
+                "{refused}"
+            );
+            assert!(!config.join("validators.json").exists());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

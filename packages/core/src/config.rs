@@ -171,8 +171,8 @@ impl Package {
             Package::Database => ("database", &["apiConnectionTimeout", "connection"]),
             Package::State => ("state", &["maxSavedStates", "maxSavedStateAge", "savedStatesPath", "storage", "walletSync"]),
             Package::Transactions => ("transactions", &[]),
-            Package::Pool => ("pool", &["enabled", "storage", "maxTransactionsInPool", "maxTransactionsPerSender", "allowedSenders", "maxTransactionsPerRequest", "maxTransactionAge", "maxTransactionBytes", "dynamicFees", "workerPool"]),
-            Package::P2p => ("p2p", &["server", "minimumVersions", "minimumNetworkReach", "verifyTimeout", "getBlocksTimeout", "maxSameSubnetPeers", "maxPeersPerSubnet", "maxSubnetConnections", "maxSubnetHandshakes", "maxAddressConnections", "maxInboundConnections", "reservedInboundConnections", "pinnedPeers", "hiddenPeers", "maxPeerSequentialErrors", "whitelist", "blacklist", "remoteAccess", "dns", "ntp", "rateLimit", "rateLimitPostTransactions", "networkStart", "disableDiscovery", "skipDiscovery", "ignoreMinimumNetworkReach", "minimumValidatorReach", "finalityConflictDisconnectSeconds"]),
+            Package::Pool => ("pool", &["enabled", "storage", "maxTransactionsInPool", "maxTransactionsPerSender", "allowedSenders", "maxTransactionsPerRequest", "maxTransactionAge", "workerPool"]),
+            Package::P2p => ("p2p", &["server", "minimumVersions", "minimumNetworkReach", "verifyTimeout", "getBlocksTimeout", "maxSameSubnetPeers", "maxPeersPerSubnet", "maxSubnetConnections", "maxSubnetHandshakes", "maxAddressConnections", "maxInboundConnections", "reservedInboundConnections", "pinnedPeers", "hiddenPeers", "maxPeerSequentialErrors", "whitelist", "blacklist", "remoteAccess", "dns", "ntp", "rateLimit", "rateLimitPostTransactions", "networkStart", "disableDiscovery", "skipDiscovery", "ignoreMinimumNetworkReach", "minimumValidatorReach", "finalityConflictDisconnectSeconds", "relayRole", "sentries", "idleAfterHelloSeconds"]),
             Package::Blockchain => ("blockchain", &["databaseRollback", "missedBlocksLookback", "networkStart"]),
             Package::Api => ("api", &["server", "plugins", "options"]),
             Package::Logger => ("logger", &["emojify", "levels", "fileRotator"]),
@@ -875,6 +875,7 @@ mod tests {
         let limits = serde_json::json!({
             "maxPeersPerSubnet": 16, "maxInboundConnections": 512,
             "reservedInboundConnections": 128, "maxAddressConnections": 8,
+            "relayRole": "public", "idleAfterHelloSeconds": 30,
         });
         let p2p = serde_json::json!({"package": "heartwood-p2p", "options": limits});
         let plugins: Vec<_> = ["logger", "state", "database", "transactions", "pool"]
@@ -890,6 +891,43 @@ mod tests {
         assert!(
             warnings.iter().all(|text| !text.contains("heartwood-p2p")),
             "{warnings:?}"
+        );
+    }
+
+    /// The known keys are the keys the readers read: the peer-to-peer reader's relay role,
+    /// sentries and idle time, and no pool key that the pool's reader drops.
+    #[test]
+    fn the_known_options_are_the_options_the_readers_read() {
+        let (_, p2p) = Package::P2p.describe();
+        for key in ["relayRole", "sentries", "idleAfterHelloSeconds"] {
+            assert!(p2p.contains(&key), "{key}");
+        }
+        let (_, pool) = Package::Pool.describe();
+        for key in ["maxTransactionBytes", "dynamicFees"] {
+            assert!(!pool.contains(&key), "{key}");
+        }
+        let tree = crate::app::testing::Tree::new("pool-unread-options");
+        let package = |name: &str| serde_json::json!({"package": format!("heartwood-{name}")});
+        let unread = serde_json::json!({"maxTransactionBytes": 1, "maxTransactionsInPool": 10});
+        let pool = serde_json::json!({"package": "heartwood-pool", "options": unread});
+        let plugins: Vec<_> = ["logger", "state", "database", "transactions"]
+            .into_iter()
+            .map(package)
+            .chain([pool, package("p2p"), package("blockchain"), package("api")])
+            .collect();
+        let profile = serde_json::json!({"plugins": []});
+        let relay = serde_json::json!({"plugins": plugins});
+        let app = serde_json::json!({"core": profile, "relay": relay, "forger": profile});
+        fs::write(tree.config().join("app.json"), app.to_string()).unwrap();
+        let warnings: Vec<_> = tree
+            .load()
+            .warnings
+            .into_iter()
+            .filter(|text| text.contains("heartwood-pool"))
+            .collect();
+        assert_eq!(
+            warnings,
+            ["the heartwood-pool option maxTransactionBytes is not known and is not read"]
         );
     }
 

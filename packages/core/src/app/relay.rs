@@ -663,6 +663,7 @@ pub(super) fn warn_weak_key(path: &Path, weak: bool) {
 pub(crate) fn check_started_node_key(
     instance: &heartwood_cli::instance::Instance,
     passphrase_file: Option<&Path>,
+    flag: Option<&str>,
 ) -> Result<(), RelayError> {
     // Before the key file or the passphrase is read.
     super::hardening::harden_process_for(&instance.network).map_err(config)?;
@@ -679,12 +680,27 @@ pub(crate) fn check_started_node_key(
         )
         .map_err(config)?;
         return Err(config(format!(
-            "{} names an encrypted key file, and a started relay has no terminal to ask for its passphrase: give --passphrase-file (a service manager's credential), or run the relay in the foreground with `relay run`",
-            node_key::path(dir).display()
+            "{} names an encrypted key file, and {}",
+            node_key::path(dir).display(),
+            no_terminal(instance.role, flag)
         )));
     }
     let unlock = Unlocker::new(passphrase_file.map(Path::to_path_buf));
     open_node_key(dir, &instance.network, &instance.token, &unlock).map(|_| ())
+}
+
+/// Why a started `role` cannot open a sealed key, and what to do: give `flag`, the option of the
+/// command that starts it (`None`: the command takes none, so start the role again with one), or
+/// run the role in the foreground.
+pub(crate) fn no_terminal(role: Role, flag: Option<&str>) -> String {
+    let name = role.name();
+    let give = match flag {
+        Some(flag) => format!("give {flag}"),
+        None => format!("stop it and start it with `{name} start --passphrase-file PATH`"),
+    };
+    format!(
+        "a started {name} has no terminal to ask for its passphrase: {give} (a service manager's credential), or run the {name} in the foreground with `{name} run`"
+    )
 }
 
 /// The addresses the host itself has, which are never peers: Linux's local IPv4 routes and its
@@ -1481,6 +1497,27 @@ mod tests {
     use heartwood_primitives::mldsa::MlDsaSeed;
     use std::sync::atomic::Ordering;
     use zeroize::Zeroizing;
+
+    /// The refusal of a sealed key names the option of the command that started the role and the
+    /// role's own foreground command.
+    #[test]
+    fn a_sealed_key_refusal_names_the_commands_own_option_and_the_roles_run() {
+        let indexer = no_terminal(Role::Indexer, Some("--relay-passphrase-file"));
+        assert!(
+            indexer.contains("give --relay-passphrase-file"),
+            "{indexer}"
+        );
+        assert!(indexer.contains("a started indexer"), "{indexer}");
+        assert!(indexer.contains("`indexer run`"), "{indexer}");
+        let restarted = no_terminal(Role::Relay, None);
+        assert!(
+            restarted.contains("`relay start --passphrase-file PATH`"),
+            "{restarted}"
+        );
+        assert!(!restarted.contains("give --"), "{restarted}");
+        let core = no_terminal(Role::Core, Some("--passphrase-file"));
+        assert!(core.contains("`core run`"), "{core}");
+    }
 
     mod curve;
 
