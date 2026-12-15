@@ -892,7 +892,9 @@ CHECKS=(
     # connections and one per client, the request clock, connection life and body budget of the guarded connection, the
     # snapshot page measured once per block, the event streams on one index connection); it measures 12,084.
     # Election milestone, inactivity events and historical queries. Measured 12,158 lines, rounded up to 12,200.
-    "heartwood-indexer:packages/indexer/src:13600"
+    # heartwood-indexer goes from 13,600 to 13,700 for the lock entries of /account/all-balances and the routes of the
+    # relay and of Mesh it answers not_supported; it measures 13,674.
+    "heartwood-indexer:packages/indexer/src:13700"
     "heartwood-api in-memory listings:packages/api/src/search:"
     "heartwood-api store listings:packages/api/src/controllers/validator_history.rs packages/api/src/controllers/rounds.rs packages/api/src/controllers/votes.rs packages/api/src/controllers/blockchain.rs packages/api/src/resources/missed_block.rs packages/api/src/resources/round.rs packages/api/src/resources/fee_statistics.rs:"
     # heartwood-core goes from 5,050 to 5,100: the relay builds the TLS side of its listener and its
