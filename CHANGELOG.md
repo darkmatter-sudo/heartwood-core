@@ -9,6 +9,7 @@
 - Relay `/asset/list` accepts `holder` for current asset authorities and `pending` for proposals. An account can find both even with a zero balance.
 - A relay's `/network/status` reports `synced: true` only while its own tip is current. A relay left level with peers that are as stuck as it is now reports `synced: false`.
 - A relay counts the seated validators that announce an activation its software does not know. The peer warning, `metadata.unknown_activation` in `/network/status` and the doctor's `sync.state` name the activation and its count of seats.
+- When 36 of 53 seats (the finality supermajority) announce an activation a relay's software does not know, the relay stops below its height, refuses its forgers the rounds there and reports stage `upgrade_required`. Fewer seats change nothing. The relay keeps the announcements across restarts, takes no block back, and follows on once it runs the release that schedules the activation.
 
 ## v0.2.0-testnet.1
 

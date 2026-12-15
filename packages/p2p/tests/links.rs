@@ -106,6 +106,8 @@ struct LinkNode {
     view_for_others: std::sync::atomic::AtomicBool,
     /// Whether the node holds its forgers back (a relay below its finality anchor).
     held: std::sync::atomic::AtomicBool,
+    /// The first height the node holds below for an activation it does not know; 0 holds nothing.
+    hold_below: std::sync::atomic::AtomicU32,
 }
 
 impl LinkNode {
@@ -117,6 +119,7 @@ impl LinkNode {
             wakeups: std::sync::atomic::AtomicUsize::new(0),
             view_for_others: std::sync::atomic::AtomicBool::new(false),
             held: std::sync::atomic::AtomicBool::new(false),
+            hold_below: std::sync::atomic::AtomicU32::new(0),
         })
     }
 
@@ -268,6 +271,11 @@ impl NodeServices for LinkNode {
     }
     fn forging_held(&self) -> bool {
         self.held.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn holds_after(&self, tip: u32) -> bool {
+        let below = self.hold_below.load(std::sync::atomic::Ordering::SeqCst);
+        below != 0 && tip + 1 >= below
     }
 }
 
@@ -512,6 +520,37 @@ async fn a_forger_that_announces_no_activation_is_refused_from_the_block_before_
     // is served the same routes (the other forging routes have a test each, below).
     relay.open_with(2, &hello_at(50, &ACTIVATING));
     assert_eq!(relay.slot(2, &key(0, 0)).await.unwrap(), b"5");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_holds_for_an_unknown_activation_refuses_the_round_from_its_height() {
+    let relay = Relay::at(2);
+    relay.open_with(1, &hello_at(50, &BEFORE));
+    // The seats announce an activation at 100 that the relay does not know: it holds below 100.
+    relay
+        .node
+        .hold_below
+        .store(100, std::sync::atomic::Ordering::SeqCst);
+    for tip in [50, 98] {
+        relay.tip_at(tip, &BEFORE);
+        assert!(relay.round(1).await.is_ok(), "served at tip {tip}");
+    }
+    for tip in [99, 100, 150] {
+        relay.tip_at(tip, &BEFORE);
+        let (status, message) = refused(relay.round(1).await);
+        assert_eq!(status, 499, "tip {tip}");
+        assert_eq!(
+            message,
+            heartwood_p2p::attestation_links::HELD_FOR_ACTIVATION
+        );
+        assert!(!message.contains(HelloRefusal::IncompatibleProtocol.code()));
+    }
+    // Upgraded: the hold is gone and the round is served again.
+    relay
+        .node
+        .hold_below
+        .store(0, std::sync::atomic::Ordering::SeqCst);
+    assert!(relay.round(1).await.is_ok());
 }
 
 /// A relay whose tip is the block before the activation, with socket 1 held by a forger of the

@@ -1898,7 +1898,13 @@ Upgrade one validator at a time and check sync and finality between upgrades.
 3. On an older relay, a warning that a peer `announces an activation` unknown to this node
    is a signal to check the announcement immediately. The warning names how many of the seated
    validators announce it, and so do `metadata.unknown_activation` in the relay's
-   `/network/status` and the doctor's `sync.state`. At the transition, look for
+   `/network/status` and the doctor's `sync.state`. Once 36 of 53 seats (the finality
+   supermajority) announce it, the old relay holds: it applies no block from H, refuses its
+   forgers the rounds from H, and reports `synced: false` with stage `upgrade_required`. The
+   log says `Holding below height H`. Upgrade the relay; the hold lifts when it runs the
+   release that schedules the activation, and it follows on from H−1. A relay that had already
+   stored blocks at or beyond H holds at its tip and never takes them back by itself: see
+   item 4. At the transition, look for
    `incompatible_protocol` in the node log (`heartwood log relay --network testnet --node --no-follow`).
    The old relay logs a refused incoming hello at debug level. It may show only the earlier
    warning on an outgoing connection. An old forger can report `The relay refused the round`.

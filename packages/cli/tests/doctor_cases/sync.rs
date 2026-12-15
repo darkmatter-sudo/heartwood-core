@@ -45,7 +45,20 @@ fn announced(seats: u32) -> FakeView {
             protocol_version: 3,
             seats,
             of: 53,
+            held: false,
         });
+    }
+    view
+}
+
+/// A relay that holds below the activation the seats announce: not synced.
+fn held(seats: u32) -> FakeView {
+    let mut view = announced(seats);
+    if let Ok(status) = view.api_status.as_mut() {
+        status.synced = false;
+        if let Some(activation) = status.activation.as_mut() {
+            activation.held = true;
+        }
     }
     view
 }
@@ -128,6 +141,12 @@ pub fn cases() -> Vec<Case> {
             announced(1),
             Status::Warn,
             "activation-announced",
+        ),
+        state(
+            "state: held below an activation 36 of 53 seats announce",
+            held(36),
+            Status::Fail,
+            "upgrade-required",
         ),
         state(
             "state: synced, whatever the log says",

@@ -232,8 +232,10 @@ The first hello has no validator, no scheduled activation, ports 27668 to 27670 
 1000 to protocol version 2, and has all three ports 0. Both use chain id 27668, the stand-in genesis
 hash of `README.md` and the node id of the key `alice` above.
 
-A node may also warn its operator when a peer announces an activation it does not know; it never
-halts or forges because of what peers claim. A separate minimum software version,
+A node may also warn its operator when a peer announces an activation it does not know. Fewer
+than the finality supermajority of the seats never make it halt or refuse to forge; at that
+supermajority a relay holds below the activation (see "Announced activations"). A separate
+minimum software version,
 `p2p.minimumVersions`, keeps known-bad software off the network (`config.md`).
 When the election entry is scheduled, advertise `next = (H, 3)` before H. From a local
 tip of H, require protocol 3 or a compatible announced transition and software
@@ -249,8 +251,27 @@ for a peer whose hello announces `(H, v)`, or whose hello states a `protocolVers
 more (a peer that has crossed, which the node refuses as `incompatible_protocol`). A relay that
 hosts several validators counts once for each of them; a peer whose key no seated validator
 registered counts for nothing. What a peer stated is kept after its session closes and is replaced
-by its next hello. The warning, the relay's `/network/status` (`api.md`, section 4.2) and the
-doctor's `sync.state` name the activation with its count of seats.
+by its next hello; once a peer has crossed the activation it announced, its hello names it no
+more and the node keeps it. The warning, the relay's `/network/status` (`api.md`, section 4.2) and
+the doctor's `sync.state` name the activation with its count of seats.
+
+A relay holds when the seats that count toward one such activation `(H, v)` reach the finality
+supermajority of the network's seats (`threshold(seats)` of `finality.md`, 36 of 53), and never
+for fewer. Of the activations that reach it, the lowest `H` holds. While it holds:
+
+- it applies no block at or above `H`: a block there, or a branch that needs one, is refused
+  with no fault held against the block or its sender, and no block below `H` is taken back;
+- it refuses its forgers the round of every block at or above `H` (`upgrade_required`), and the
+  forger's network state reads as held;
+- `/network/status` reports `synced: false` with stage `upgrade_required`.
+
+A relay whose tip is already at or above `H` when it learns of the activation holds at its tip
+and says so; it takes nothing back by itself (`heartwood snapshot rollback --height H` after the
+upgrade, if the new release refuses that store). The relay keeps what the seats stated in its data
+directory (`activation-record.json`, readable by its own user only), so a restart of the same
+software holds again before any peer speaks. The hold lifts when the relay runs software whose
+milestones schedule the activation, or when fewer seats announce it. The hold is the node's own
+policy, not a rule of the chain: to the network a held relay is a relay that is behind.
 A hello below the milestone floor is answered with `incompatible_protocol`, the same
 code as a protocol mismatch. Check existing sessions again when the protocol changes.
 A release stamp such as `v0.2.0-testnet.1` never replaces the plain `0.2.0` in the hello.

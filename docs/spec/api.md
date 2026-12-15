@@ -345,8 +345,8 @@ totals of `economics.md` stay in the members above.
 |---|---|
 | `current_index` | The height of the last applied block |
 | `target_index` | On a relay, the median of the known, nonzero heights its connected peers report, no higher than the greatest height the relay's clock allows when the chain gives that bound; with an even number of heights, the higher of the two middle ones. Absent when no peer reports such a height |
-| `stage` | `idle` or `syncing` |
-| `synced` | On a relay, `true` when `target_index` is absent or `current_index` is not below it, and the relay's own tip is current (`stage` is `idle`): a relay level with the peers it still has, while its tip is older than its follower allows, is not synced. An indexer also needs to be following its relay (`indexer.md`, section 1): until then it is `false` |
+| `stage` | `idle`, `syncing`, or `upgrade_required` on a relay that holds below an activation its software does not know (`metadata.unknown_activation`) |
+| `synced` | On a relay, `true` when `target_index` is absent or `current_index` is not below it, and the relay's own tip is current (`stage` is `idle`): a relay level with the peers it still has, while its tip is older than its follower allows, is not synced, and neither is a relay that holds. An indexer also needs to be following its relay (`indexer.md`, section 1): until then it is `false` |
 
 ## 3. Errors
 
@@ -507,10 +507,14 @@ at or below the highest figure the node has served (on an indexer, since it star
 
 `metadata.unknown_activation` is present on a relay when seated validators announce, in their
 hellos, an activation that the relay's software does not know (`wire.md`, "Announced
-activations"): `{ "height": number, "protocol_version": number, "seats": number, "of": number }`,
-the activation that the most seats announce, the seated validators that announce it or already run
-its version, and the network's seats. It tells the operator to check for a release; it changes
-nothing else in the answer.
+activations"): `{ "height": number, "protocol_version": number, "seats": number, "of": number,
+"quorum": number, "upgrade_required": boolean }`: the activation the relay holds for, else the one
+the most seats announce; the seated validators that announce it or already run its version; the
+network's seats; the seats that make the relay hold (the finality supermajority); and whether it
+holds. Below `quorum` it tells the operator to check for a release and changes nothing else in the
+answer. With `upgrade_required` the relay's next block is at or above `height`: it applies no
+block, its forgers sign nothing, and `sync_status` says `synced: false` with stage
+`upgrade_required`, until it runs a release that knows the activation.
 
 ```json
 {
