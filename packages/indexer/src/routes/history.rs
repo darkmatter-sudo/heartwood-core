@@ -404,6 +404,8 @@ pub fn swap_list(context: &Context, fields: &Fields) -> Answer {
         let tip = snapshot.tip.ok_or_else(ApiError::unavailable)?;
         let (min, max) = heights(fields, tip.height)?;
         let connection = snapshot.connection;
+        // Read as if `max_block` were the tip, as every search is (`indexer.md` section 1).
+        let tip = read_at(connection, tip, max)?;
         let mut filter = Where::default();
         filter.and("s.height >= ? AND s.height <= ?", [int(min), int(max)]);
         if let Some(offer) = &offer {

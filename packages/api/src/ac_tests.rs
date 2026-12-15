@@ -469,6 +469,22 @@ fn the_asset_list_orders_filters_and_shows_the_members_of_the_layer() {
     let silver = &list["assets"][2];
     assert_eq!(silver["authorities"], json!({ "asset": "renounced" }));
     assert_eq!(silver["metadata"], Value::Null);
+    // The served document's `Asset` has every member an answer of the layer carries, and no other.
+    let document: Value = serde_json::from_str(include_str!("../assets/api.json")).expect("schema");
+    let described: std::collections::BTreeSet<&str> =
+        document["components"]["schemas"]["Asset"]["properties"]
+            .as_object()
+            .expect("properties")
+            .keys()
+            .map(String::as_str)
+            .collect();
+    let answered: std::collections::BTreeSet<&str> = list["assets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|asset| asset.as_object().unwrap().keys().map(String::as_str))
+        .collect();
+    assert_eq!(described, answered);
 
     // The filters.
     let document: Value = serde_json::from_str(include_str!("../assets/api.json")).expect("schema");
@@ -818,7 +834,7 @@ fn the_openapi_document_is_pinned() {
     let digest = heartwood_primitives::hash::sha256(text.as_bytes());
     assert_eq!(
         heartwood_primitives::hex::encode(&digest),
-        "c9a815c5af846eb7f20a42ce55c0a55da0283474295141446cc807a0226a2137"
+        "35e5105d71d54b8c7ce14c3a0bf9c9d03c0425da0d1ce3b835227e71dd054b68"
     );
 }
 

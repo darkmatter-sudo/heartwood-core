@@ -437,16 +437,22 @@ pub(crate) fn unit_start(
 
 /// The checks the start of `instance` with the node command line `argv` makes, as its own `start`
 /// makes them: the forger's key file, the relay's node key, both for the core role, each opened
-/// with the passphrase file the command line names.
-pub(crate) fn start_checks(instance: &Instance, argv: &[OsString]) -> Result<(), RoleError> {
+/// with the passphrase file the command line names. `flag` is the option of the command that
+/// gives that file for this role, for the refusal's advice (`None`: the command takes none).
+pub(crate) fn start_checks(
+    instance: &Instance,
+    argv: &[OsString],
+    flag: Option<&str>,
+) -> Result<(), RoleError> {
     let file = heartwood_cli::lifecycle::flag_value(argv, "--passphrase-file");
     let file = file.as_deref();
+    use crate::app::{forger::check_keys, relay::check_started_node_key as node_key};
     match instance.role {
-        Role::Forger => crate::app::forger::check_keys(instance, file)?,
-        Role::Relay | Role::Indexer => crate::app::relay::check_started_node_key(instance, file)?,
+        Role::Forger => check_keys(instance, file, flag)?,
+        Role::Relay | Role::Indexer => node_key(instance, file, flag)?,
         Role::Core => {
-            crate::app::forger::check_keys(instance, file)?;
-            crate::app::relay::check_started_node_key(instance, file)?;
+            check_keys(instance, file, flag)?;
+            node_key(instance, file, flag)?;
         }
     }
     Ok(())
@@ -553,7 +559,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                     e => e,
                 })?;
                 // Checked before anything is stopped, as the role's own start checks.
-                start_checks(i, &argv)?;
+                start_checks(i, &argv, None)?;
                 process::stop(i)?;
                 process::start(i, &argv, &Vec::new(), true)?;
                 process::settled(i)?;

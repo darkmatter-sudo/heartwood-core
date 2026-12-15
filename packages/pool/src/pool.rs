@@ -910,7 +910,8 @@ impl Pool {
     /// rule are not judged again; the rules of the state are (the fee floor among them), in
     /// sequence on the confirmed state the revert left, and the first transaction of a sender
     /// that no longer applies ends that sender's queue there. The pool's limits hold: a sender's
-    /// share and the pool's size cut a sender's re-added run short. A claim comes back only when
+    /// share and the pool's size cut the sender's queue, the re-added run first and then what it
+    /// held, and what follows the cut goes. A claim comes back only when
     /// its holder has nothing in the pool, and a transaction of a holder puts a pending claim
     /// out. A pool that is off puts nothing back.
     pub fn readd(
@@ -984,7 +985,8 @@ impl Pool {
                 .options
                 .max_transactions_in_pool
                 .saturating_sub(self.index.counted_len().saturating_sub(held.len()));
-            reverted.truncate(share.min(room));
+            let limit = share.min(room);
+            reverted.truncate(limit);
             if reverted.is_empty() {
                 continue;
             }
@@ -1007,6 +1009,8 @@ impl Pool {
                 // The view could not be built: leave the sender as it was.
                 continue;
             };
+            // The held transactions after the re-added run count against the same limits.
+            let applying = applying.min(limit);
             for gone in held.iter().map(Pooled::id) {
                 self.index.remove(&gone);
             }

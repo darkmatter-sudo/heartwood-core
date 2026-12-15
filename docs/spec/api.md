@@ -37,8 +37,8 @@ Other **PROVISIONAL** marks name their own topic. The list of every mark is at t
 Every route is under the base path `/api` and answers `POST` with a request body of
 `Content-Type: application/json` and a response of `application/json; charset=utf-8`. The
 exceptions are `GET /api/api.json` and, on the indexer, the event stream `GET /api/events`. Any
-other method on a route is refused with HTTP 405 (`method_not_allowed`), any other path with HTTP
-404 (`route_not_found`), and a request whose content type is not JSON with HTTP 415
+other method on a route is refused with HTTP 405 (`method_not_allowed`), any path that is not a route
+of either process or of Mesh with HTTP 404 (`route_not_found`), and a request whose content type is not JSON with HTTP 415
 (`unsupported_media_type`). A route named in this file
 without a prefix is relative to the base path: `/block` is `POST /api/block`.
 
@@ -121,8 +121,9 @@ body of an HTTP 200 answer unless the text says otherwise.
 **Which process serves what.** The relay serves the routes of section 4. The indexer serves the
 same `network/*`, `block`, `block/transaction`, `account/balance` and `account/all-balances`
 routes over its own database, so a client can use either for them, and adds the search,
-event and measurement routes. A route that the process addressed does not serve is answered with HTTP 501 and the error `not_supported`, whose
-`details.served_by` names `relay` or `indexer`.
+event, measurement and asset history routes. A route that the process addressed does not serve is answered with HTTP 501 and the error `not_supported`, whose
+`details.served_by` names `relay` or `indexer`; a route of Mesh that neither process serves
+(section 7.1) is answered the same way without `served_by`, by both.
 
 ## 2. Models
 
@@ -1874,10 +1875,10 @@ not a value an implementation accepts.
 Routes with no Mesh counterpart: `/network/configuration`, `/network/fees`, `/account/details`,
 `/transaction/submit`, `/validator/*`, `/round/validators`, `/finality/status`, `/finality/stall`,
 `/finality/validator`, `/finality/evidence`, `/finality/election`, `/finality/configuration`, `/finality/proof`,
-`/name`, `/asset/*` on the relay;
+`/name`, `/asset`, `/asset/list`, `/asset/exits`, `/lock` and `/account/locks` on the relay;
 `/search/blocks`, `/search/missed-slots`, `/search/votes`, `/account/received`, `/account/keys`, `/name/list`,
-`/validator/*` measurement routes, `/validator/penalties`, `/finality/rounds`, `/indexer/status` and `GET /api/events`
-on the indexer. They
+`/validator/*` measurement routes, `/validator/penalties`, `/finality/rounds`, `/indexer/status`,
+`/asset/transactions`, `/asset/holders`, `/lock/list`, `/swap/list` and `GET /api/events` on the indexer. They
 use the same request fields (`network_identifier`), identifiers, amounts, paging and errors.
 
 ### 7.2 Differences from Mesh

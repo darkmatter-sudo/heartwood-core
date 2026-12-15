@@ -286,8 +286,9 @@ network files is published with the
 save typing, put `{"token": "...", "network": "..."}` in a `config.json` one level up,
 `${XDG_CONFIG_HOME:-$HOME/.config}/<token>/config.json`. Use the `heartwood` directory for
 defaults when you omit `--token`. If nothing names the network and exactly one network directory under
-the token's configuration directory holds a complete `crypto` directory, that network is used by the
-commands that manage an instance (`start`, `stop`, `restart`, `status`, `log`, `env`, `config`,
+the token's configuration directory holds a complete `crypto` directory (all four files, or for a network
+built into the release `genesisBlock.json` and `exceptions.json`, since the release carries the other two),
+that network is used by the commands that manage an instance (`start`, `stop`, `restart`, `status`, `log`, `env`, `config`,
 `service`, `checkpoint`, `snapshot rollback`). For `run` commands, give `--network` or name it in
 `config.json`.
 The colon spellings of the earlier node (`relay:start`, `config:forger`) work for every command. This guide
@@ -552,7 +553,9 @@ heartwood forger confirm-record --validator <address> --height <H> --prevoted <P
   a block of the other forger with a higher prevoted height (signed on a branch that had prevoted
   more) can still be contradicted. If you cannot read the other record, give values you know to
   be at or above everything that forger signed.
-- Use the file only on the forger host. A relay on another machine never needs it.
+- Keep the seeds, and the key files the file names, only on the forger host. A relay on another machine
+  needs no seed: it reads `validators.json`, when it is there, only to learn which validators it hosts
+  (a private relay, hardening guide), and `heartwood doctor` warns about the file there (`keys.stray`).
 - Typing a seed with `config forger --consensus-seed` or `--next-consensus-seed` can leave it in your
   shell history and expose it in the process list while the command runs. These flags accept seeds
   only on a development network. On a public network the refusal tells you to treat the typed seed
@@ -1514,6 +1517,22 @@ once. These limits are provisional defaults and will be tuned using public testn
 
 A relay that a peer asks to judge a fork block that opens a later round (the peer verifier, [finality.md](finality.md) section 7) works within local limits that are set in the code and are not rules of the chain: it rewinds its own copy of the state by at most 5,000 blocks, and never below its finalized height on a network that enforces finality: a question about a block below that height is answered at once as a conflict with local finality ([finality.md](finality.md) section 7, Conflicting peers), with no copy; it makes at most one such copy at a time, and after a copy that took a time `t` it makes no further copy for the longer of one second and ten times `t`, at most sixty seconds; and it turns away the subnet that caused the last copy while another subnet's question is waiting. The fork choice's replay of a candidate branch ([finality.md](finality.md) section 7) has its own bound: one branch at a time, the best claim first; it does not take the verifier's turn, and the verifier's copies do not take its turn. A candidate that ends without the relay reaching its tip is remembered by the id of that tip, in memory only, and is not chosen again for 600 seconds after it ended, whichever peer names it; at most 64 such tips are remembered, the oldest forgotten first, and another tip that the same peer names is judged afresh. Ending a candidate blames no peer: a peer is held to account only for what it served ([finality.md](finality.md) section 7, Bad objects and bad branches), never for a branch that grew too deep, did not link or did not win. Another implementation may choose other limits.
 
+### The other peer-to-peer options
+
+These options are also in the `heartwood-p2p` entry of `app.json`; none has an environment name.
+
+| What | Default | Option |
+| --- | --- | --- |
+| The addresses a peer must match to be accepted, as the kernel's address globs | every address (`["*"]`) | `whitelist` |
+| The addresses refused, as the same globs; an entry that is not a glob the node can match stops the start | none | `blacklist` |
+| How long a new peer's ping may take, and the ping of a full check of the peer list, in milliseconds | 60,000 (60 s) | `verifyTimeout` |
+| How long a `getBlocks` request that names no timeout of its own may take, in milliseconds | 30,000 (30 s) | `getBlocksTimeout` |
+| Accept no candidate peer and run no discovery (also `--disable-discovery` of `relay run`) | off | `disableDiscovery` |
+| The fewest active validators the node's peers must carry together; with fewer, the network state the relay gives its forger is "below the minimum of validators" (status 1 of `getNetworkState`) | half the seated validators, rounded down, plus one | `minimumValidatorReach` |
+
+`dns` (a list of IP addresses) and `ntp` (a list of texts) are accepted and checked for their form, and nothing reads
+them: the node resolves names and keeps time through the host.
+
 ### Pinning, hiding and sentries
 
 `pinnedPeers` lists `<ip>@<node id>` entries: the node at that address must prove it holds the key
@@ -1959,12 +1978,12 @@ You run it, and `--yes --restart` makes it run without questions. The release th
 `v0.1.0-testnet.3`, is installed by hand (the steps above); later releases can be installed with it.
 
 ```text
-heartwood update --check                   is a newer release published? changes nothing
-heartwood update                           the newest release, with a question for each running role
-heartwood update --yes --restart           install and start compatible known roles without prompting
-heartwood update --to v0.2.0-testnet.1     that release once published
-heartwood update --rollback                put the previous binary back
-heartwood update --reinstall               download, check and install the installed release again
+heartwood update --network testnet --check                 is a newer release published? changes nothing
+heartwood update --network testnet                         the newest release, with a question for each running role
+heartwood update --network testnet --yes --restart         install and start compatible known roles without prompting
+heartwood update --network testnet --to v0.2.0-testnet.1   that release once published
+heartwood update --network testnet --rollback              put the previous binary back
+heartwood update --network testnet --reinstall             download, check and install the installed release again
 ```
 
 | Flag | What it does |
@@ -2080,16 +2099,22 @@ so a process still running from it is untouched, or a copy). All profiles using 
 `<binary>.d/update/installed.json`, which records the installed tag, the previous tag, the SHA-256
 of both files and the time. The updater then renames the new file over the path. If preparation
 fails before that rename, the earlier rollback file and record stay available. Unit files that
-name the path need no change.
+name the path need no change. An update stopped before its end (a kill, a power loss) can leave
+temporary files named after its process beside the binary (`.heartwood.new.<pid>`,
+`.heartwood.prev.<pid>`, `.heartwood.saved.<pid>` and the like). The next `heartwood update`
+removes them under its lock before it writes anything. A `.heartwood.saved.<pid>` is the
+`heartwood.prev` that the stopped update had set aside: when it, and not `heartwood.prev`, is the
+previous binary that `installed.json` names, it is put back as `heartwood.prev`.
 
 **Join files.** On networks built into the binary, the updater moves the selected profiles'
 `crypto/network.json` and `crypto/milestones.json` into a fresh `crypto/join-<time>-<pid>/` directory
 before the switch. It prints the backup path. Both binaries use their own network files, including
-after a failed update. Networks that require files on disk keep them in place.
+after a failed update. Networks that require files on disk keep them in place. The commands that find
+the network by themselves still find such a network from its `genesisBlock.json` and `exceptions.json`.
 
 **Missed activation.** Stop the node and back up the database before any chain rollback.
 For example, if the first missing milestone is at height 36000, use the release that knows it
-and run `heartwood snapshot rollback --height 36000`. This removes the affected round and all
+and run `heartwood snapshot rollback --network testnet --height 36000`. This removes the affected round and all
 later blocks. During an interactive update of one profile, a compatible release can offer this
 command while the roles are stopped. It checks the local store and finality anchor, shows the
 target height and asks separately before deleting blocks. Declining aborts the update.
@@ -2363,7 +2388,14 @@ By symptom:
 - Run `heartwood <role> status`. If it says `errored`, read `heartwood <role> log --error` and the node's
   own log (section 18).
 - A message that names an old setting ("... is an old name: use HEARTWOOD_..." or "... is no longer
-  read"): rename the variable in `.env`, or delete the setting the message says is gone.
+  read: ..."): rename the variable in `.env`, or delete the setting and do what the message says
+  instead (an API setting, for example, is an option of the `heartwood-api` entry in `app.json`).
+- "the store belongs to another chain: the store holds chain N (genesis A, ...), this node runs chain N
+  (genesis B, ...)": the data directory holds the chain of another network or of another genesis (a
+  development network generated again with the same chain id, for example). Stop the relay, move
+  `<data>/database` aside, and delete `<data>/finality-anchor.json` and the two markers of an owed
+  anchor write of the old chain (section 20). Keep the keys, the configuration and the forger's signing
+  record. The next start syncs the configured chain from its genesis.
 - "... node-key.json is missing: the relay's wire is authenticated by its node key": make one
   (section 8).
 - A message that names `heartwood key encrypt`: a plaintext key on a network that is not a development
@@ -2481,7 +2513,7 @@ reporting form, or by email to legal@mono-labs.org.
 | A command that registers or updates a validator's keys on the chain | Not built in the node: the wallet or SDK sends the transactions |
 | `network generate` without `--chain-only` | Not built ("not yet built"); `config publish` and `config node-key` make the instance files |
 | `service install` with a systemd credential | Not built: `--passphrase-file` takes an absolute path; for `%d/...` and `LoadCredentialEncrypted=`, edit the unit by hand |
-| Confirmation before forging with a missing or old signing record | Not built; a missing record is created empty |
+| Confirmation before forging with a missing or old signing record | On a chain that runs its rounds by slot, the forger refuses to sign without its record and `forger confirm-record` raises an old one (section 7, "The signing record"); on a chain that does not, a missing record is created empty |
 | Service units for anything but systemd | None: nodes run on Linux only |
 | Measured hardware minimums | Planning estimates (section 2); updated from public testnet telemetry |
 | Public testnet network facts (ports, seeds, release, announcements) | Published at [Run a testnet node](https://docs.iceroot.com/network/run-a-testnet-node/) and `https://iceroot.com/seeds.json` |

@@ -68,8 +68,8 @@ LoadCredentialEncrypted=key-passphrase:/etc/credstore.encrypted/key-passphrase.c
 ExecStart=/usr/local/bin/heartwood forger run --token=heartwood --network=NETWORK --passphrase-file=%d/key-passphrase
 ```
 
-`16M` is a generous figure, not a measured one: the lock is exact, a page for the passphrase and one for
-each key, so 1 MiB covers two hundred keys. Replace the generated `ExecStart` line with the one
+`16M` is a generous figure, not a measured one: the lock is exact, a page for the passphrase and two for
+each key (the forger holds one copy for signing and one for TLS), so 1 MiB covers more than a hundred keys. Replace the generated `ExecStart` line with the one
 here, which adds `--passphrase-file`. Under a unit the service manager's variables make `heartwood <role> status` report
 `online (systemd)`.
 

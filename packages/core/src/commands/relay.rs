@@ -30,7 +30,7 @@ pub struct RelayRun {
     #[arg(long, help = heartwood_cli::instance::TOKEN_HELP)]
     pub token: Option<String>,
     /// The network.
-    #[arg(long, help = heartwood_cli::instance::NETWORK_HELP)]
+    #[arg(long, help = heartwood_cli::instance::RUN_NETWORK_HELP)]
     pub network: Option<String>,
     /// The environment's name.
     #[arg(long)]
@@ -166,7 +166,8 @@ pub fn run(command: RelayCommand) -> ExitCode {
                 }
                 // A started relay has no terminal: a sealed node key is opened here, where the
                 // operator is, by the rules of the relay's own start.
-                crate::app::relay::check_started_node_key(i, start.run.passphrase_file.as_deref())?;
+                let file = start.run.passphrase_file.as_deref();
+                crate::app::relay::check_started_node_key(i, file, Some("--passphrase-file"))?;
                 Ok(super::start(i, args, start.daemon, start.quiet)?)
             },
         ),

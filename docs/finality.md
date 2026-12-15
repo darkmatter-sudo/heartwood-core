@@ -1253,9 +1253,10 @@ A milestone entry, compiled into a release:
   block must not become invalid for that reason. The test comes first: ordinary gated set changes
   raise the sequence exactly when the chain keeps finalizing, so a record that finality has
   overtaken can have a stale sequence by then. Only a record that finality has not overtaken is
-  judged on the other two conditions: a record whose set sequence is not above the parent's, or
-  whose anchor is not an ancestor of the parent, makes the block that would apply it invalid; any
-  other is applied.
+  judged on the other three conditions, in this order: a record whose set sequence is not above the
+  parent's, whose anchor is not an ancestor of the parent, or that lists an account that is not a
+  registered validator in the parent's state, makes the block that would apply it invalid; any other
+  is applied.
 * **Effect.** The tally is re-anchored at the anchor block: counts cleared, `expected` set to the
   anchor height, per-validator fields reset, any pending set change dropped. The chain tip does
   not move: the first block after the transition is applied at the old tip plus one, and the
@@ -1623,7 +1624,7 @@ figures below: the verifier's trusted point is recent enough (a point older than
 the weak-subjectivity limit of section 14), and at most the safety bound of section 11 are Byzantine.
 
 **Sizes.** The suffix alone, for a finalization lag of 71 to 108 heights, is 72 to 109 signed
-headers: 256,392 to 388,149 bytes (250,056 to 378,557 at the 161-byte header of the signed block
+headers: 256,392 to 388,149 bytes (253,512 to 383,789 at the 209-byte header of the signed block
 before the finality fields and the set hash). A complete 53-key table adds
 103,456 bytes of raw keys. Every change above the trusted point adds one segment of about 80
 headers, about 285,000 bytes. On 53 seats, with the target near the end of a chain of 16 rounds and

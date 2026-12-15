@@ -96,7 +96,7 @@ pub enum StartError {
         if *.height == 1 {
             "Verify the network and genesis. A rollback cannot change the first entry.".to_owned()
         } else {
-            format!("Stop the node, back up the store and run `heartwood snapshot rollback --height {height}` with the correct release. If refused, resync.")
+            format!("Stop the node, back up the store and run `heartwood snapshot rollback --network <network> --height {height}` with the correct release. If refused, resync.")
         }
     )]
     Milestones {

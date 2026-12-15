@@ -600,7 +600,9 @@ CHECKS=(
     # other finality values in the strict schema and the loader); it measures 2,539 before them.
     # heartwood-kernel goes from 2,650 to 2,800 for the public test network's data built into a release (the files of
     # networks/testnet/ read at build time, their strict check, and the release's seeds listed before the directory's); it measures 2,765.
-    "heartwood-kernel:packages/kernel/src:2800"
+    # heartwood-kernel goes from 2,800 to 2,850 for the earlier API and instance variables that name the app.json option
+    # or the flag that replaces them; it measures 2,806.
+    "heartwood-kernel:packages/kernel/src:2850"
     "heartwood-kernel utils:packages/kernel/src/utils:400"
     # heartwood-logger goes from 500 to 600 for the size limit of the live file with its bounded retries of a failed rotation and
     # the discard of a file that cannot be rotated; it measures 578 against 499 before.
@@ -655,7 +657,9 @@ CHECKS=(
     # order); it measures 2,453.
     # heartwood-pool goes from 2,460 to 2,500 for the seat set of the online record (the votes the offline rule is held
     # to: the field, its setter and the answer of `expects_online`), with nothing trimmed; it measures 2,464.
-    "heartwood-pool:packages/pool/src:2500"
+    # heartwood-pool goes from 2,500 to 2,550 for the limits a re-added block keeps over the sender's held transactions;
+    # it measures 2,502.
+    "heartwood-pool:packages/pool/src:2550"
     # heartwood-finality is new (the tally, its undo, the expected prevoted height, the contradiction predicate and the comparison of two branches, the threshold and
     # the seated-set lookup trait at the root); the plan's whole crate is 3,200 (later groups add the evidence, the set change, the stall rule and the proof);
     # the share built here is estimated at 1,210 and gets 1,250.
@@ -805,7 +809,9 @@ CHECKS=(
     # heartwood-blockchain goes from 11,000 to 11,100 for the bad-body paths judging the signed head first and the
     # round start planned once per block; it measures 11,005.
     # Election milestone, historical reads, proof boundaries and pool previews. Measured 11,204 lines, rounded up to 11,250.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12300"
+    # heartwood-blockchain goes from 12,300 to 12,350 for the store identity message that names both geneses and the
+    # remedy; it measures 12,312.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12350"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
@@ -892,7 +898,9 @@ CHECKS=(
     # connections and one per client, the request clock, connection life and body budget of the guarded connection, the
     # snapshot page measured once per block, the event streams on one index connection); it measures 12,084.
     # Election milestone, inactivity events and historical queries. Measured 12,158 lines, rounded up to 12,200.
-    "heartwood-indexer:packages/indexer/src:13600"
+    # heartwood-indexer goes from 13,600 to 13,700 for the lock entries of /account/all-balances and the routes of the
+    # relay and of Mesh it answers not_supported; it measures 13,674.
+    "heartwood-indexer:packages/indexer/src:13700"
     "heartwood-api in-memory listings:packages/api/src/search:"
     "heartwood-api store listings:packages/api/src/controllers/validator_history.rs packages/api/src/controllers/rounds.rs packages/api/src/controllers/votes.rs packages/api/src/controllers/blockchain.rs packages/api/src/resources/missed_block.rs packages/api/src/resources/round.rs packages/api/src/resources/fee_statistics.rs:"
     # heartwood-core goes from 5,050 to 5,100: the relay builds the TLS side of its listener and its
@@ -993,7 +1001,8 @@ CHECKS=(
     # Allow the forger service first-start option and installation diagnostics.
     # Key-file errors, forger start refusals, and relay and service messages (12,465 lines).
     # The election upgrade check, committed tip and peer refresh at activation (12,686).
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13200"
+    # Passphrase advice per starting command, seed flag refusals and the readers' known keys (13,221).
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13250"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
@@ -1005,7 +1014,9 @@ CHECKS=(
     # heartwood-update goes from 1,300 to 1,350 for the rollback that keeps the binary it replaces (Kept, put_back) and the
     # clear message of a channel file whose signature is missing; it measures 1,340 with them, rounded up to the next 50,
     # nothing trimmed.
-    "heartwood-update:packages/update/src:1350"
+    # heartwood-update goes from 1,350 to 1,400 for the removal of the temporary files a stopped update left; it measures
+    # 1,397.
+    "heartwood-update:packages/update/src:1400"
     # The start check of the key file and the holder of a node key's seed take heartwood-forger from
     # 4,000 to 4,150 (3,991 before, 4,113); nothing trimmed.
     # heartwood-forger goes from 4,150 to 4,400 for the block building and signing of header version 1 and the
@@ -1067,7 +1078,8 @@ CHECKS=(
     # to the next 50, nothing trimmed.
     # Allow the forger service first-start option and installation diagnostics.
     # Compare key-file headers and report how the active forger was started (18,097 lines).
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18450"
+    # Find a network built into the release from its genesis block and exceptions (18,454 lines).
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18500"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"

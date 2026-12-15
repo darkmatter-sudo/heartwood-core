@@ -1,7 +1,8 @@
 //! The shipped schema covers the union of both dispatchers, including conditional routes.
 use std::collections::BTreeSet;
 
-use heartwood_api::routes::{Method, ROUTES, Route};
+use heartwood_api::routes::{Method, ROUTES, Route, Served};
+use heartwood_indexer::routes::errors::ApiCode;
 use serde_json::{Value, json};
 
 fn check_request(document: &Value, path: &str, allowed: &[&str], required: &[&str], network: bool) {
@@ -174,4 +175,46 @@ fn nested_request_objects_and_filter_bounds_match_the_readers() {
         schemas["AssetListRequest"]["properties"]["symbol"]["pattern"],
         "^[A-Z0-9]{1,12}$"
     );
+}
+
+/// Each process answers a route that only the other serves with `not_supported` naming the other,
+/// and a route of Mesh that neither serves with `not_supported` naming none.
+#[test]
+fn each_process_names_the_other_for_the_routes_it_does_not_serve() {
+    // The indexer's event stream is answered before its JSON dispatcher.
+    let indexer: BTreeSet<&str> = (heartwood_indexer::routes::ROUTES.iter())
+        .map(|route| route.path)
+        .chain(["/events"])
+        .collect();
+    let relay: BTreeSet<&str> = (ROUTES.iter())
+        .filter(|route| !matches!(route.route, Route::Unsupported(_)))
+        .map(|route| route.path)
+        .collect();
+    let answered = |served: Served| -> BTreeSet<&str> {
+        (ROUTES.iter())
+            .filter(|route| route.route == Route::Unsupported(served))
+            .map(|route| route.path)
+            .collect()
+    };
+    let only_indexer: BTreeSet<&str> = indexer.difference(&relay).copied().collect();
+    assert_eq!(answered(Served::Indexer), only_indexer);
+    for path in relay.difference(&indexer) {
+        let method = if *path == "/api.json" { "GET" } else { "POST" };
+        let error = heartwood_indexer::routes::find(path, method)
+            .err()
+            .expect(path);
+        assert_eq!(error.code, ApiCode::NotSupported, "{path}");
+        assert_eq!(
+            error.details.get("served_by"),
+            Some(&json!("relay")),
+            "{path}"
+        );
+    }
+    for path in answered(Served::Nobody) {
+        let error = heartwood_indexer::routes::find(path, "POST")
+            .err()
+            .expect(path);
+        assert_eq!(error.code, ApiCode::NotSupported, "{path}");
+        assert!(error.details.is_empty(), "{path}");
+    }
 }

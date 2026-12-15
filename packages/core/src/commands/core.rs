@@ -102,8 +102,9 @@ pub fn run(command: CoreCommand) -> ExitCode {
                 // The relay's node key is checked by the relay's rules, one passphrase for both.
                 let file = (start.run.relay.passphrase_file.as_deref())
                     .map(|file| std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf()));
-                crate::app::forger::check_keys(i, file.as_deref())?;
-                crate::app::relay::check_started_node_key(i, file.as_deref())?;
+                let flag = Some("--passphrase-file");
+                crate::app::forger::check_keys(i, file.as_deref(), flag)?;
+                crate::app::relay::check_started_node_key(i, file.as_deref(), flag)?;
                 Ok(super::start(i, args, start.daemon, start.quiet)?)
             },
         ),

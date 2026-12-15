@@ -2655,7 +2655,7 @@
           },
           "type": {
             "type": "string",
-            "description": "One of the operation types of `/network/options`; `EVIDENCE` only on a network that enforces finality.",
+            "description": "One of the operation types of `/network/options`; `EVIDENCE` only on a network that enforces finality. The asset types (ASSET_CREATE to ASSET_EXIT) only from the block at which their feature of the asset release is in force.",
             "enum": [
               "GENESIS_ISSUE",
               "EVIDENCE",
@@ -2673,7 +2673,20 @@
               "SHARE_DECLARE",
               "FEE",
               "REWARD",
-              "DONATION"
+              "DONATION",
+              "ASSET_CREATE",
+              "ASSET_METADATA_UPDATE",
+              "AUTHORITY_PROPOSE",
+              "AUTHORITY_ACCEPT",
+              "AUTHORITY_CANCEL",
+              "AUTHORITY_RENOUNCE",
+              "TIME_LOCK_TRANSFER",
+              "TIME_LOCK_CLAIM",
+              "HTLC_LOCK",
+              "HTLC_CLAIM",
+              "HTLC_REFUND",
+              "SWAP",
+              "ASSET_EXIT"
             ]
           },
           "status": {
@@ -3002,6 +3015,7 @@
               2003,
               2004,
               2005,
+              2006,
               3000,
               4000,
               4001,
@@ -3031,6 +3045,7 @@
               "name_not_found",
               "asset_not_found",
               "round_not_found",
+              "lock_not_found",
               "transaction_refused",
               "node_syncing",
               "indexer_behind",
@@ -3155,6 +3170,12 @@
           {
             "code": 2005,
             "message": "round_not_found",
+            "status": 404,
+            "retriable": false
+          },
+          {
+            "code": 2006,
+            "message": "lock_not_found",
             "status": 404,
             "retriable": false
           },
@@ -3316,6 +3337,105 @@
               "burned_fees",
               "donations"
             ]
+          },
+          "name": {
+            "type": "string",
+            "description": "Where the asset layer is in force: the asset's name (ROOT: Root)."
+          },
+          "supply_policy": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "protocol"
+            ],
+            "description": "Where the asset layer is in force: fixed for a native asset, protocol for ROOT."
+          },
+          "metadata": {
+            "type": "object",
+            "nullable": true,
+            "description": "Where the asset layer is in force: the asset's metadata pointer, or null (always null for ROOT).",
+            "properties": {
+              "uri": {
+                "type": "string"
+              },
+              "content_hash": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "uri",
+              "content_hash"
+            ],
+            "additionalProperties": false
+          },
+          "authorities": {
+            "type": "object",
+            "description": "Where the asset layer is in force: the asset authority, an object with the holder and the pending holder, the text renounced, or the text protocol (ROOT).",
+            "properties": {
+              "asset": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "holder": {
+                        "type": "string",
+                        "description": "Bech32m text with the network's prefix."
+                      },
+                      "pending": {
+                        "type": "string",
+                        "description": "Bech32m text with the network's prefix.",
+                        "nullable": true
+                      }
+                    },
+                    "required": [
+                      "holder",
+                      "pending"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "renounced",
+                      "protocol"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "asset"
+            ],
+            "additionalProperties": false
+          },
+          "locked": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Where the asset layer is in force: the units in open locks (0 when no lock feature is in force)."
+          },
+          "created": {
+            "type": "object",
+            "description": "Where the asset layer is in force: the creation of a native asset, from the store's asset index; absent for ROOT.",
+            "properties": {
+              "transaction_identifier": {
+                "$ref": "#/components/schemas/TransactionIdentifier"
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "creator": {
+                "type": "string",
+                "description": "Bech32m text with the network's prefix."
+              }
+            },
+            "required": [
+              "transaction_identifier",
+              "height",
+              "creator"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

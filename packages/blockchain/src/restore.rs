@@ -154,10 +154,7 @@ fn check_identity(
     let tip = db(database.tip_height())?;
     match (db(database.meta())?, tip) {
         (Some(stored), _) if stored != meta => {
-            return Err(StartError::Identity(format!(
-                "the store holds chain {} with state format {}, this node runs chain {} with format {}",
-                stored.chain_id, stored.state_format, meta.chain_id, meta.state_format
-            )));
+            return Err(StartError::Identity(identity_text(&stored, &meta)));
         }
         (None, Some(_)) => {
             return Err(StartError::Identity(
@@ -167,6 +164,29 @@ fn check_identity(
         _ => {}
     }
     Ok((meta, tip))
+}
+
+/// Both sides of a store that is not this node's chain, every member the comparison reads, and for
+/// a store of another chain or genesis what to do (`docs/operating.md`, section 21).
+fn identity_text(stored: &ChainMeta, meta: &ChainMeta) -> String {
+    let side = |m: &ChainMeta| {
+        format!(
+            "chain {} (genesis {}, state format {}, schema {})",
+            m.chain_id,
+            crate::finality_anchor::hex(&m.genesis_id),
+            m.state_format,
+            m.schema_version
+        )
+    };
+    let mut text = format!(
+        "the store holds {}, this node runs {}",
+        side(stored),
+        side(meta)
+    );
+    if (stored.chain_id, stored.genesis_id) != (meta.chain_id, meta.genesis_id) {
+        text.push_str(": to follow the configured chain, stop the relay and move <data>/database aside with the finality anchor files of the old chain (operating guide, section 21), then start it to sync from genesis");
+    }
+    text
 }
 
 fn check_first(
@@ -702,6 +722,33 @@ mod tests {
         let mut book = PenaltyBook::default();
         book.apply(delta);
         book
+    }
+
+    /// A store of a chain with the same id and another genesis names both geneses and the remedy;
+    /// a store that differs in its format alone names both formats and no remedy.
+    #[test]
+    fn a_store_of_another_genesis_names_both_geneses_and_the_remedy() {
+        let ours = ChainMeta {
+            schema_version: 3,
+            chain_id: 27668,
+            genesis_id: [0xbb; 32],
+            state_format: 2,
+        };
+        let theirs = ChainMeta {
+            genesis_id: [0xaa; 32],
+            ..ours
+        };
+        let text = identity_text(&theirs, &ours);
+        assert!(text.contains(&"aa".repeat(32)), "{text}");
+        assert!(text.contains(&"bb".repeat(32)), "{text}");
+        assert!(text.contains("move <data>/database aside"), "{text}");
+        let older = ChainMeta {
+            state_format: 1,
+            ..ours
+        };
+        let text = identity_text(&older, &ours);
+        assert!(text.contains("state format 1") && text.contains("state format 2"));
+        assert!(!text.contains("aside"), "{text}");
     }
 
     /// The decision on plain values. At the genesis tip a book with the validators' key histories
