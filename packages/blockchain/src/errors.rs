@@ -92,7 +92,13 @@ pub enum StartError {
     },
     /// An applied milestone entry differs from the configuration, or is missing from the store:
     /// the configuration changed under a chain that already applied it.
-    #[error("the milestone entry at height {height} differs from the one this chain applied")]
+    #[error("the milestone entry at height {height} differs from the one this chain applied. {}",
+        if *.height == 1 {
+            "Verify the network and genesis. A rollback cannot change the first entry.".to_owned()
+        } else {
+            format!("Stop the node, back up the store and run `heartwood snapshot rollback --height {height}` with the correct release. If refused, resync.")
+        }
+    )]
     Milestones {
         /// The lowest height at which the check failed.
         height: u32,

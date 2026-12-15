@@ -429,7 +429,21 @@ fn a_start_refuses_a_store_of_another_chain_and_a_changed_applied_milestone_entr
     };
     let error = restore(&mut store, &changed, &net.pinned, &net.genesis.bytes).unwrap_err();
     assert_eq!(error, StartError::Milestones { height: 1 });
+    assert!(!error.to_string().contains("snapshot rollback"));
     // The unchanged configuration still starts.
     let restored = restore(&mut store, &net, &net.pinned, &net.genesis.bytes).expect("a start");
     assert_eq!(restored.state, state);
+}
+
+#[test]
+fn startup_names_the_first_missed_activation_in_the_recovery_command() {
+    let error = StartError::Milestones { height: 36_000 }.to_string();
+    assert!(
+        error.contains("milestone entry at height 36000 differs"),
+        "{error}"
+    );
+    assert!(
+        error.contains("`heartwood snapshot rollback --height 36000`"),
+        "{error}"
+    );
 }

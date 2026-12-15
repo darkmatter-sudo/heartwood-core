@@ -62,14 +62,7 @@ impl HelloGate {
         let judged = judge_hello(&self.identity, &*chain, payload, self.peer, self.kind);
         match judged {
             Ok(accepted) => {
-                if let (true, Some((height, version))) =
-                    (accepted.unknown_activation, accepted.remote.next)
-                {
-                    heartwood_kernel::warning!(
-                        "The peer at {} announces an activation at height {height} to protocol version {version} that this node does not know",
-                        self.ip
-                    );
-                }
+                accepted.warn_activation(format_args!("at {}", self.ip));
                 let own = self
                     .identity
                     .local(&*chain)
