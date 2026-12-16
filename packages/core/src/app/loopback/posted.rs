@@ -509,14 +509,17 @@ impl Pair {
     /// answer or an error is asked again for up to twenty seconds, because on a busy machine the
     /// request (which has a two-second limit of its own) can miss its time once. A peer with a
     /// violation (`FAULT_WINDOW_MS`) or set aside (`ASIDE_MS`) stays out for far longer than the
-    /// wait, so the retry cannot turn such a peer into a source.
+    /// wait, so the retry cannot turn such a peer into a source. Each request is also bounded by
+    /// what is left of the twenty seconds: a request waits, before its own limit starts, for the
+    /// client's getBlocks rate limit to the peer, which B's own follower and checks share, and on a
+    /// machine with little CPU to spare that wait alone could outlast the test.
     async fn assert_usable_source(&self, name: &str, height: u32) {
         let limit = tokio::time::Instant::now() + Duration::from_secs(20);
         let monitor = &self.b.relay.monitor;
         let block = loop {
-            let answer = monitor
-                .download_block_at_height(IpAddr::V4(self.a_ip), height)
-                .await;
+            let left = limit.saturating_duration_since(tokio::time::Instant::now());
+            let asked = monitor.download_block_at_height(IpAddr::V4(self.a_ip), height);
+            let answer = tokio::time::timeout(left, asked).await.unwrap_or(Ok(None));
             if matches!(answer, Ok(Some(_))) || tokio::time::Instant::now() >= limit {
                 break answer.unwrap_or_else(|error| panic!("{name}: {error:?}"));
             }
