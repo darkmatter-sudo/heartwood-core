@@ -183,8 +183,9 @@ preset has no such entry. The reward entry at 32,437 is independent.
 Upgrade all relays and forgers before H. A node without the new schedule may accept the same
 blocks but compute a different state from A, then reject a changed roster. A relay without the
 schedule stops at H−1 once the finality supermajority of the seats (36 of 53) announce the
-activation to it, and stays there until it runs the release that schedules it (`spec/wire.md`,
-"Announced activations"); with fewer seats announcing it, it does not stop.
+activation to it, through their relays' hellos or in the online attestations their consensus keys
+sign, each seat counted once, and stays there until it runs the release that schedules it
+(`spec/wire.md`, "Announced activations"); with fewer seats announcing it, it does not stop.
 Older software can refuse the scheduled configuration with `finality.inactivityRounds is not a
 known key` or a store that has reached H with `the milestone entry at height H differs from the
 one this chain applied`. Stop an incompatible signer, retain its signing records and use the
