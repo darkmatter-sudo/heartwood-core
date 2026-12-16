@@ -659,7 +659,9 @@ CHECKS=(
     # to: the field, its setter and the answer of `expects_online`), with nothing trimmed; it measures 2,464.
     # heartwood-pool goes from 2,500 to 2,550 for the limits a re-added block keeps over the sender's held transactions;
     # it measures 2,502.
-    "heartwood-pool:packages/pool/src:2550"
+    # heartwood-pool goes from 2,550 to 2,600 for the activation tag of the attestation's version text (its form within
+    # the 32 bytes, the compact release and the reading of both); it measures 2,563, nothing trimmed.
+    "heartwood-pool:packages/pool/src:2600"
     # heartwood-finality is new (the tally, its undo, the expected prevoted height, the contradiction predicate and the comparison of two branches, the threshold and
     # the seated-set lookup trait at the root); the plan's whole crate is 3,200 (later groups add the evidence, the set change, the stall rule and the proof);
     # the share built here is estimated at 1,210 and gets 1,250.
