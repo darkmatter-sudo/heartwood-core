@@ -717,13 +717,14 @@ Current public testnet seed entries (address, port `17668`, and pinned 64-hex `n
 
 On a second machine of its own, with a separate token so that it does not collide with the first
 machine's instance, the follower's steps are: `config publish --token follower --network devnet-guide`,
-copy the network's `crypto` directory, write its `peers.json` with the first machine's address and node
-id, bind the first machine's relay to a reachable address (`HEARTWOOD_P2P_HOST`, default `0.0.0.0` in the
-template), and start it:
+copy the network's `crypto` directory, make its node key (`config node-key`, as in section 6), write its
+`peers.json` with the first machine's address and node id, bind the first machine's relay to a reachable
+address (`HEARTWOOD_P2P_HOST`, default `0.0.0.0` in the template), and start it:
 
 ```text
 heartwood config publish --token follower --network devnet-guide
 scp -r ~/.config/heartwood/devnet-guide/crypto forger-host:.config/follower/devnet-guide/
+heartwood config node-key --token follower --network devnet-guide
 heartwood env set --token follower --network devnet-guide --key HEARTWOOD_P2P_ALLOW_PRIVATE_IP_RANGES --value true
 heartwood relay start --token follower --network devnet-guide
 ```
@@ -1687,6 +1688,11 @@ forgers stopped and the command exits with status 1
 (`<name> not synced after 10m (...): no forger was started`); a wait that no forger follows says the
 same without the last words. A relay that serves no API (a relay profile without `heartwood-api`) can
 never be read for its sync: the wait fails at once, with `--no-wait` named when no forger follows.
+`restart all` and `start all --forger` refuse in that case before any role is stopped or started
+(`... cannot be waited for (it serves no API to read its sync from): nothing was stopped or started`),
+for every token if one of them has such a relay. To do the same by hand, stop the forger, restart
+the relay, wait until it is synced, then start the forger; for a start, start the relay, wait, then
+start the forger.
 
 - **Relay or core.** They never run together. When both have state and neither runs, `start all`
   takes the one that stands when only one does (it has a unit, or its supervisor's last run did not
@@ -2493,7 +2499,8 @@ By symptom:
 - "<forger>: its unit wants <relay>, which does not run ...": see section 17, "Several roles at once":
   start the relay, wait for its sync, run the update again.
 - The message "it serves no API to read its sync from" means a planned forger restart needs to
-  check its relay's sync.
+  check its relay's sync. `heartwood update`, `restart all` and `start all --forger` refuse with it
+  before any role is stopped or started.
   Run `heartwood update --no-restart`. Then stop the forger, restart the relay, wait for its sync
   and start the forger manually.
 

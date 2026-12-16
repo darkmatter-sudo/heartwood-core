@@ -594,6 +594,37 @@ pub fn check_wants(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), ProcessErr
     Ok(())
 }
 
+/// Refuse, before anything is stopped or started, a plan whose sync wait can never be read (the
+/// relay serves no API) when running it would leave a role behind: a plan that stops a role, or one
+/// that starts a forger after the wait. A plain `start all` is let through: the relay starts and
+/// the wait then fails at once, naming `--no-wait`.
+pub fn check_sync_readable(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), String> {
+    let stops = steps.iter().any(|s| matches!(s, Step::Stop(_)));
+    for step in steps {
+        let Step::WaitSynced(instance) = step else {
+            continue;
+        };
+        let Some(why) = ops.sync_unreadable(instance) else {
+            continue;
+        };
+        let forger_follows = !steps_after(steps, step).is_empty();
+        if !stops && !forger_follows {
+            continue;
+        }
+        let name = instance.name();
+        let by_hand = match stops {
+            true => {
+                "To restart by hand, stop the forger, restart the relay, wait until it is synced, then start the forger."
+            }
+            false => "Start the relay by hand, wait until it is synced, then start the forger.",
+        };
+        return Err(format!(
+            "{name} cannot be waited for ({why}): nothing was stopped or started. {by_hand}"
+        ));
+    }
+    Ok(())
+}
+
 /// Run `steps` on `ops`, each line said through `say`, a sync wait taking at most `sync_timeout`.
 /// Every start is checked first ([`Lifecycle::check_start`]); a failed check or step ends the run.
 pub fn execute(
@@ -615,6 +646,7 @@ pub fn execute(
     }
     check_wants(steps, ops)
         .map_err(|e| fail(format!("{e}: nothing was stopped or started"), &[]))?;
+    check_sync_readable(steps, ops).map_err(|why| fail(why, &[]))?;
     let mut left: Vec<String> = Vec::new();
     let mut not_ours: Vec<String> = Vec::new();
     for step in steps {
