@@ -447,7 +447,7 @@ fn install_persists_the_assertion_and_warns_only_about_missing_records() {
 #[ignore = "integration"]
 fn plain_service_start_signs_the_first_slot_after_a_foreground_trial() {
     use std::process::{Child, Stdio};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use heartwood_forger::signing_record_by_validator::{SigningRecordByValidator, record_path};
     use heartwood_primitives::Address;
@@ -521,8 +521,11 @@ fn plain_service_start_signs_the_first_slot_after_a_foreground_trial() {
     );
     let records = record_path(&node.root.join("data"), &Address::ZERO);
     let records = records.parent().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !records.is_dir() && Instant::now() < deadline {
+    // At most 20 s, in steps of 25 ms.
+    for _ in 0..800 {
+        if records.is_dir() {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(25));
     }
     assert!(records.is_dir(), "{}", fs::read_to_string(&log).unwrap());

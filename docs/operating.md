@@ -805,14 +805,15 @@ validator's key is one it holds. Notes for a real split:
 - A host name is not accepted in `relays` or in `remoteAccess`; list plain IP addresses.
 - `heartwood doctor` checks the forger's relays, link and history (section 21).
 - The forger tells a relay of its own events (`forger.started`, `block.forged`, `forger.failed`; the
-  route `emitEvent` of [wire.md](spec/wire.md)) only if the address text of one entry of `relays`, as
-  written in `app.json`, contains `127.0.0.1` or `::1`. The test is on the text and not on the
-  address: `127.0.0.10`, `127.0.0.100` and a global IPv6 address that contains `::1` in its text pass,
-  and `127.1.0.1`, `0:0:0:0:0:0:0:1` and `::ffff:7f00:1` do not. The event is sent to the relay the
-  forger has selected (the first ready relay in the list), not to the entry that passed the test. A
-  forger with no entry that passes sends nothing and logs `emitEvent: unable to find any local hosts`
-  for each event. The rule is kept as the forger of the earlier node has it; nothing secret is in an
-  event, and the relay already knows the validators of a link from its hello.
+  route `emitEvent` of [wire.md](spec/wire.md)) only if one entry of `relays` is a loopback address
+  of the machine: any address of `127.0.0.0/8` (`127.0.0.1`, `127.1.0.1`, `127.13.0.31`), `::1`
+  however it is written (`0:0:0:0:0:0:0:1`), or an IPv4 loopback address mapped into IPv6
+  (`::ffff:127.0.0.1`). The test is on the address, not on its text: a global IPv6 address whose text
+  contains `::1` is not one. `relays` holds IP addresses only, so a host name such as `localhost` is
+  refused there before this applies. The event is sent to the relay the forger has selected (the
+  first ready relay in the list), not to the entry that passed the test. A forger with no entry that
+  passes sends nothing and logs `emitEvent: unable to find any local hosts` for each event. Nothing
+  secret is in an event, and the relay already knows the validators of a link from its hello.
 
 ## 10. Five nodes on one machine
 
