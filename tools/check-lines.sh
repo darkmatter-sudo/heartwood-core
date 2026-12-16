@@ -1088,7 +1088,9 @@ CHECKS=(
     # Allow the forger service first-start option and installation diagnostics.
     # Compare key-file headers and report how the active forger was started (18,097 lines).
     # Find a network built into the release from its genesis block and exceptions (18,454 lines).
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18500"
+    # heartwood-cli goes from 18,500 to 18,550 for the sync wait that takes a relay level with its peers on an old tip as a
+    # halted network (the read of the relay's status and the minute of reads); it measures 18,540.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18550"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
