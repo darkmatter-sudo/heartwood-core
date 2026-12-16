@@ -253,10 +253,10 @@ pub fn execute(
                     } else {
                         lifecycle::wait_synced(i, roles, sync_timeout, forger)
                     };
-                    if let Err(reason) = waited {
-                        return Ok(Some(reason));
+                    match waited {
+                        Ok(waited) => say(waited.line(&i.name())),
+                        Err(reason) => return Ok(Some(reason)),
                     }
-                    say(format!("synced: {}", i.name()));
                 }
                 Step::Note(line) => say(line.clone()),
                 Step::Stop(_) | Step::Start(_) => {}
@@ -319,7 +319,10 @@ pub fn execute(
                         {
                             return Err(format!("{} did not restart", relay.name()));
                         }
-                        lifecycle::wait_synced(relay, roles, sync_timeout, true)?;
+                        let waited = lifecycle::wait_synced(relay, roles, sync_timeout, true)?;
+                        if waited != lifecycle::Waited::Synced {
+                            say(waited.line(&relay.name()));
+                        }
                     }
                 }
             }

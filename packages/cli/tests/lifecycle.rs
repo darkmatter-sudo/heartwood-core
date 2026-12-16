@@ -2,15 +2,15 @@
 //! fake of the process operations: the forger rule, the relay or core tie-break, the order of
 //! several tokens, the sync wait, and a failed step that ends the run.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::time::Duration;
 
 use heartwood_cli::errors::ProcessError;
 use heartwood_cli::instance::{InstanceFlags, resolve};
 use heartwood_cli::lifecycle::{
-    Known, Lifecycle, PlanError, Step, execute, parse_duration, plan_restart, plan_start,
-    plan_stop, pretty_duration, without_held,
+    HALT_POLLS, Known, Lifecycle, PlanError, Step, execute, parse_duration, plan_restart,
+    plan_start, plan_stop, pretty_duration, without_held,
 };
 use heartwood_cli::process::Stopped;
 use heartwood_cli::seams::{Instance, Role, StatusRow, SupervisedStatus};
@@ -55,6 +55,12 @@ struct Fake {
     no_api: bool,
     /// Whether the forger's unit wants a relay that does not run.
     wants_relay: bool,
+    /// The height an unsynced relay stands level with its peers at on an old tip.
+    level: Option<u32>,
+    /// Whether that height climbs by one on each read (a relay that still downloads).
+    climbing: bool,
+    /// The reads of the level so far.
+    level_reads: Cell<u32>,
 }
 
 impl Lifecycle for Fake {
@@ -112,6 +118,13 @@ impl Lifecycle for Fake {
             true => Ok(true),
             false => Err("no API answer".into()),
         }
+    }
+
+    fn level_on_old_tip(&self, _: &Instance) -> Option<u32> {
+        let reads = self.level_reads.get();
+        self.level_reads.set(reads + 1);
+        let climbed = if self.climbing { reads } else { 0 };
+        self.level.map(|height| height + climbed)
     }
 
     fn sync_unreadable(&self, _: &Instance) -> Option<String> {
@@ -620,6 +633,48 @@ fn a_failed_sync_wait_names_the_forger_only_when_one_follows() {
     let error = run(&followed, &fake).0.unwrap_err();
     assert!(error.contains("not synced after 3s"), "{error}");
     assert!(error.contains("no forger was started"), "{error}");
+}
+
+#[test]
+fn after_a_halt_a_relay_level_with_its_peers_on_an_old_tip_for_a_minute_lets_the_forger_start() {
+    let with_forger = [
+        known("heartwood", Role::Relay, false, Some(10)),
+        known("heartwood", Role::Forger, false, Some(11)),
+    ];
+    let steps = plan_start(&with_forger, true, true).unwrap();
+    // Every relay of a halted network stands at its old tip: the wait takes it as caught up after
+    // a minute of reads at one height, and the forger starts.
+    let halted = Fake {
+        level: Some(4_200),
+        ..Fake::default()
+    };
+    let (done, lines) = run(&steps, &halted);
+    assert_eq!(done, Ok(()));
+    let line = lines.iter().find(|l| l.starts_with("halted network: "));
+    let line = line.expect("the halt is said");
+    assert!(line.contains("heartwood-devnet-relay"), "{line}");
+    assert!(line.contains("at height 4200"), "{line}");
+    let done_acts = acts(&halted);
+    let reads = done_acts
+        .iter()
+        .filter(|c| c.starts_with("synced?"))
+        .count();
+    assert_eq!(reads, HALT_POLLS as usize);
+    assert_eq!(done_acts.last().unwrap(), "start heartwood-devnet-forger");
+    // A relay whose height still moves is downloading, not halted: the wait times out as before.
+    let climbing = Fake {
+        level: Some(4_200),
+        climbing: true,
+        ..Fake::default()
+    };
+    let error = run(&steps, &climbing).0.unwrap_err();
+    assert!(error.contains("not synced after 3s"), "{error}");
+    assert!(error.contains("no forger was started"), "{error}");
+    assert!(
+        !acts(&climbing)
+            .iter()
+            .any(|c| c.contains("start heartwood-devnet-forger"))
+    );
 }
 
 #[test]

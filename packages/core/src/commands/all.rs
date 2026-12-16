@@ -191,6 +191,11 @@ impl Lifecycle for Ops {
         Ok(status.map_err(|e| e.to_string())?.synced)
     }
 
+    fn level_on_old_tip(&self, instance: &Instance) -> Option<u32> {
+        let api = api_address(instance).ok()?;
+        loopback().level_on_old_tip(api).ok()?
+    }
+
     fn sync_unreadable(&self, instance: &Instance) -> Option<String> {
         api_address(instance).err().filter(|why| why == NO_API)
     }
