@@ -15,7 +15,9 @@ weight.
 u8 n ‖ n × ( u8 name_len ‖ [name_len] name ‖ u16 basis_points )
 ```
 
-The milestone values in force at the block's height:
+The milestone values in force at the block's height. The four `vote.` keys below are the members of the one `vote` object of the
+milestone file (`config.md`), which carries all four; a milestone file that names one of them as a key of its own is refused
+(`unknown_key`).
 
 | Value | Key | At the fresh genesis | Unit |
 |---|---|---:|---|

@@ -38,7 +38,7 @@ moves (`operations.md`).
 | `resigned` | the height of the latest automatic temporary resignation or `VALIDATOR_RESIGN` of any kind, zero if none. The revoke delay reads it (`operations.md`, RS-2) |
 | consensus key | the key in force for the current round, with the height it was registered (`since`) |
 | node key | the key of the validator's relay, in force at once, with its `since` |
-| pending consensus key | a replacement waiting for its round: key id, `since` (the registration height) and `at_round` (the round whose start enacts it) |
+| pending consensus key | a replacement waiting for its round: key id, `since` (the registration height) and `at_round` (the round whose start enacts it, as the rule for rounds by height of `operations.md`, `VALIDATOR_UPDATE`, gives it from the carrying height; on a chain that counts its rounds by slot the same number is stored and is not read, because that section says when the key is enacted) |
 | terms | optional: share (`u16` basis points), interval in days (`u8`, 1 or 7), payout address, the height of the last change |
 | registered | the height of the registration |
 | `produced` | blocks produced, `u32` |

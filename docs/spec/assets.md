@@ -1218,9 +1218,8 @@ burned instead of credited, which raises ROOT's `issued` and `burned` by the sha
   `TH("heartwood/csd2/height/v1", u32 height ‖ the section hashes of state.md present at the height, in their order ‖ the
   hash of assets when it is present ‖ the hash of escrow when it is present)`. The two sections come after the finality sections: in the
   section table of `state.md` they are numbers 11 (`assets`) and 12 (`escrow`), after `finality-rules` (10), whether or not the
-  finality sections are present at a height. `state.md` says that a section added by a later milestone "is appended after `names`",
-  which it wrote before the two finality sections followed `names`; the asset release's layout step writes the two sections into
-  its table and rewords the sentence to "after the last section of this table", and until then the order stated here governs. The `accounts` section lists
+  finality sections are present at a height. `state.md` appends a section added by a later milestone after the last section of its table, and
+  its table lists these two as rows 11 and 12. The `accounts` section lists
   the accounts that exist (section 1), ascending by address, each with its non-zero balances in ascending AssetID order
   (ROOT, the zero id, first), as `state.md` writes it. The four counters of every registered asset, ROOT included, are
   in the `supply` section of `state.md` and only there; the `assets` section does not repeat them.
@@ -1237,8 +1236,8 @@ burned instead of credited, which raises ROOT's `issued` and `burned` by the sha
 
   Section hashes are those of `state.md`: `TH("heartwood/csd2/section/v1", u8 len(name) ‖ name ‖ payload)` with the
   names `assets` and `escrow`. The origin byte holds the native value, 0, the only one, and is kept (the record of `state.md` keeps
-  `origin` native, section 9.1). **PROVISIONAL (release-entry)**: at the asset release's layout step `state.md` copies these two byte
-  lists verbatim into rows 11 and 12 of its table, and this section keeps its own, so that each file describes its layout
+  `origin` native, section 9.1). `state.md` carries these two byte
+  lists verbatim in rows 11 and 12 of its table, and this section keeps its own, so that each file describes its layout
   completely; the two texts are the same bytes, and a test of the model's worked examples checks that they agree.
 
 ```example digest_sections
