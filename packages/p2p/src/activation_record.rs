@@ -402,6 +402,11 @@ impl ActivationRecord {
         attestation: (Address, u32),
         activation: Option<(u32, u16)>,
     ) {
+        // The usual attestation names nothing, of a validator the record holds nothing for: no
+        // read of the chain.
+        if activation.is_none() && self.lock().attested.is_empty() {
+            return;
+        }
         let milestones = chain.milestones();
         let known = |height: u32, version: u16| scheduled(milestones, height, version);
         let seated = seat_keys(chain);
