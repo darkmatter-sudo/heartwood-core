@@ -232,8 +232,8 @@ The first hello has no validator, no scheduled activation, ports 27668 to 27670 
 1000 to protocol version 2, and has all three ports 0. Both use chain id 27668, the stand-in genesis
 hash of `README.md` and the node id of the key `alice` above.
 
-A node may also warn its operator when a peer announces an activation it does not know. Fewer
-than the finality supermajority of the seats never make it halt or refuse to forge; at that
+A node may also warn its operator when a peer or a seat announces an activation it does not know.
+Fewer than the finality supermajority of the seats never make it halt or refuse to forge; at that
 supermajority a relay holds below the activation (see "Announced activations"). A separate
 minimum software version,
 `p2p.minimumVersions`, keeps known-bad software off the network (`config.md`).
@@ -252,8 +252,25 @@ more (a peer that has crossed, which the node refuses as `incompatible_protocol`
 hosts several validators counts once for each of them; a peer whose key no seated validator
 registered counts for nothing. What a peer stated is kept after its session closes and is replaced
 by its next hello; once a peer has crossed the activation it announced, its hello names it no
-more and the node keeps it. The warning, the relay's `/network/status` (`api.md`, section 4.2) and
-the doctor's `sync.state` name the activation with its count of seats.
+more and the node keeps it.
+
+A seat also announces for itself, in the online attestation its consensus key signs (see "Online
+attestation, version 2"). A forger whose milestones schedule an activation names it in the version
+text: the entry above height 1 with the highest height that raises the protocol version, as
+`+at.H.v`. The text is the same every round and stays after `H`, so a seat that has crossed still
+names it. A seated validator of the node's round counts toward `(H, v)` when its own newest
+verified attestation names `(H, v)`, whichever peer carried it: only the validator's consensus key
+can make that signature, the signing message is bound to the chain id and genesis, and an
+attestation counts only in its round or the next. An attestation of a lower round than the one the
+node holds for the validator changes nothing; a newer one replaces it, so a seat whose newer
+attestation names nothing, or another activation, no longer counts toward `(H, v)`. A tag for an
+activation the node's milestones schedule, or with `v` at or below the node's own protocol version,
+is ignored, and so are the attestations of validators that hold no seat. A seat counts once,
+whether its relay's hello, its own attestation or both vouch for it. A relay that predates the
+tag verifies and forwards the attestation unchanged and shows its text as an opaque version.
+
+The warning, the relay's `/network/status` (`api.md`, section 4.2) and the doctor's `sync.state`
+name the activation with its count of seats.
 
 A relay holds when the seats that count toward one such activation `(H, v)` reach the finality
 supermajority of the network's seats (`threshold(seats)` of `finality.md`, 36 of 53), and never
@@ -267,9 +284,10 @@ for fewer. Of the activations that reach it, the lowest `H` holds. While it hold
 
 A relay whose tip is already at or above `H` when it learns of the activation holds at its tip
 and says so; it takes nothing back by itself (`heartwood snapshot rollback --height H` after the
-upgrade, if the new release refuses that store). The relay keeps what the seats stated in its data
-directory (`activation-record.json`, readable by its own user only), so a restart of the same
-software holds again before any peer speaks. The hold lifts when the relay runs software whose
+upgrade, if the new release refuses that store). The relay keeps what the peers stated and what
+the seats' attestations announce in its data directory (`activation-record.json`, readable by its
+own user only; a file of the earlier format, statements only, is still read), so a restart of the
+same software holds again before any peer speaks. The hold lifts when the relay runs software whose
 milestones schedule the activation, or when fewer seats announce it. The hold is the node's own
 policy, not a rule of the chain: to the network a held relay is a relay that is behind.
 A hello below the milestone floor is answered with `incompatible_protocol`, the same
@@ -320,10 +338,23 @@ Each identifier contains one or more ASCII letters, digits or hyphens. The entir
 still fits in 32 bytes. A forger with no stamp, an invalid stamp or a combination that would be
 too long signs the software version alone. It never truncates a stamp.
 
+**Optional announced activation.** A forger whose milestones schedule a protocol activation
+(see "Announced activations") signs `software_version+at.H.v`, for example `0.3.0+at.36000.3`,
+with `H` and `v` written in decimal without leading zeros, neither 0. The release then follows in
+compact form when it fits: `.r` when the release is `v` followed by the software version, and
+`.r.pre` when it is `v`, the software version, `-` and the prerelease identifiers `pre`, for
+example `0.3.0+at.36000.3.r.testnet.1` (28 bytes) for the release `v0.3.0-testnet.1`. A reader
+rebuilds the release from the software version. A release of any other form, or one that would
+not fit, is left out: the activation comes first, and while a forger announces one its release
+label may be missing from the signed text. When `+at.H.v` itself would not fit, the forger signs
+the text without it (and so announces nothing) and logs that once at its start. A text with `+at.`
+that does not follow this form is an opaque software version that announces nothing.
+
 The length and all version bytes are signed together. A reader verifies the original bytes before
 interpreting the text for display. Any other printable version within the existing bounds remains
-an opaque software version with no release. Earlier relays verify and forward either form unchanged
-and may display the combined text. Appending bytes after the witness would invalidate the object.
+an opaque software version with no release. Earlier relays verify and forward any of these forms
+unchanged and may display the combined text: a relay from before the activation tag shows
+`0.3.0+at.36000.3.r.testnet.1` as the software version, with no release. Appending bytes after the witness would invalidate the object.
 The peer hello and the software version gate continue to use the plain software version.
 
 **Signer and validity.** The signature is made by the validator's consensus key that is active for

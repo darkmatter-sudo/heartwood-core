@@ -880,7 +880,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         rules: Arc::clone(&rules),
         repository: Arc::clone(&repository),
         chain: Arc::clone(&chain),
-        online: Arc::new(super::chain::OnlineRecord(Arc::clone(&online))),
+        online: announcing(&online, &activations, &chain),
         attestations: attestations.clone(),
         events: Arc::clone(&events),
         options: Arc::clone(&options),
@@ -925,7 +925,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
     // online here as it does on the other nodes.
     let mut session = AttestationLinks::new(Arc::clone(&as_node), Arc::clone(&clock))
         .with_store(attestations)
-        .with_online(Arc::new(super::chain::OnlineRecord(Arc::clone(&online))));
+        .with_online(announcing(&online, &activations, &chain));
     if let Some(hosted) = hosted {
         session = session.hosting(hosted);
     }
@@ -1050,6 +1050,21 @@ async fn assess(
     }
 }
 
+/// The online record the attestations feed, which also tells `activations` what each seated
+/// validator's own attestation announces.
+fn announcing(
+    online: &Arc<Mutex<ValidatorVersions>>,
+    activations: &Arc<ActivationRecord>,
+    chain: &Arc<dyn heartwood_p2p::ChainView>,
+) -> Arc<dyn heartwood_p2p::OnlineSink> {
+    Arc::new(heartwood_p2p::activation_record::AnnouncingOnline {
+        online: Arc::new(super::chain::OnlineRecord(Arc::clone(online))),
+        record: Arc::clone(activations),
+        chain: Arc::clone(chain),
+        activation_of: heartwood_pool::validator_versions::activation_of,
+    })
+}
+
 /// What the node reads of the relay's record of announced activations: the hold.
 struct RecordHold(Arc<ActivationRecord>);
 
@@ -1068,8 +1083,8 @@ impl heartwood_blockchain::ActivationHold for RecordHold {
 fn activation_record(data: &std::path::Path, chain_id: u64, genesis: [u8; 32]) -> ActivationRecord {
     let path = super::activation_file::path_in(data);
     let restored = super::activation_file::read(&path, chain_id, &genesis);
-    let keeper: heartwood_p2p::activation_record::Keeper = Box::new(move |entries| {
-        super::activation_file::write(&path, chain_id, &genesis, entries);
+    let keeper: heartwood_p2p::activation_record::Keeper = Box::new(move |kept| {
+        super::activation_file::write(&path, chain_id, &genesis, kept);
     });
     let record = ActivationRecord::holding(heartwood_blockchain::activation_quorum).kept(keeper);
     record.restore(restored);

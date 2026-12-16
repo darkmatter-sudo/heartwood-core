@@ -11,8 +11,12 @@ use std::net::Ipv4Addr;
 use heartwood_p2p::NodeServices;
 use heartwood_p2p::activation_record::Announced;
 
+use heartwood_p2p::hidden::HiddenEntry;
+
 use crate::app::api_views::{PeerSource, RelayPeers};
-use crate::app::relay::Serving;
+use crate::app::relay::{Serving, prepare};
+use crate::commands::relay::RelayRun;
+use crate::config::RelayConfig;
 
 use super::{
     Shape, Tree, attach, core_profile, free_port, genesis_shaped, id_at, iso, now_seconds, reach,
@@ -184,5 +188,120 @@ async fn a_relay_holds_below_an_activation_the_seats_announce_keeps_the_hold_and
 
     forger.stop().await;
     b.stop(Ok(())).await.expect("a clean stop");
+    a.stop(Ok(())).await.expect("a clean stop");
+}
+
+/// The height of the activation of the attested hold: late enough for the attestations of the
+/// seat to have reached the second relay through the first before it.
+const LATER: u32 = 12;
+
+/// A relay of `config` at `ip:port` that never names the peers at `hidden` to another.
+async fn serving_hiding(
+    config: &RelayConfig,
+    ip: Ipv4Addr,
+    port: u16,
+    hidden: &[Ipv4Addr],
+) -> Serving {
+    let mut prepared = prepare(config, &RelayRun::default()).expect("a relay in order");
+    prepared.p2p.host = ip.into();
+    prepared.p2p.port = port;
+    prepared.p2p.addressing = heartwood_p2p::devnet::Addressing::Alias { address: ip.into() };
+    prepared.p2p.remote_access = vec!["127.0.0.1".to_owned()];
+    prepared.p2p.hidden_peers = (hidden.iter())
+        .map(|ip| HiddenEntry::parse(&ip.to_string()).expect("an address"))
+        .collect();
+    Serving::start(config, prepared, 0)
+        .await
+        .expect("a relay that serves")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_relay_holds_on_the_seats_own_attestations_that_a_relay_of_no_registered_key_carries() {
+    let epoch = iso(now_seconds() - 1);
+    let shape = Shape {
+        block_time: Some(4),
+        activations: vec![(LATER, 2)],
+    };
+    let (tree_a, validator) = tree_shaped("attested-a", &epoch, &shape);
+    let [a_ip, c_ip, b_ip] = [47, 48, 49].map(|last| Ipv4Addr::new(127, 0, 0, last));
+    let a_port = free_port(a_ip);
+    let (a, plan) = serving_at(&core_profile(&tree_a), a_ip, a_port).await;
+    let forger = attach(plan, &a).await;
+    let at = |serving: &Serving, ip: Ipv4Addr| {
+        let id = serving.relay.transport.node_id.to_hex();
+        serde_json::json!({"ip": ip.to_string(), "port": serving.local_addr().port(), "nodeId": id})
+    };
+
+    // C knows the activation, presents a node key no validator registered and never names A or B
+    // to the other: B hears only C, whose hellos count for nothing.
+    let tree_c = Tree::of("attested-c", genesis_shaped(1, &epoch, &shape));
+    let milestones = tree_c.config().join("crypto/milestones.json");
+    std::fs::write(&milestones, &tree_a.genesis.milestones_text).unwrap();
+    heartwood_cli::node_key::generate(&tree_c.config(), false).unwrap();
+    tree_c.peers(&[at(&a, a_ip)]);
+    let c = serving_hiding(&tree_c.load(), c_ip, free_port(c_ip), &[a_ip, b_ip]).await;
+
+    let tree_b = Tree::of("attested-b", genesis_shaped(1, &epoch, &shape));
+    let older = without_entry(&tree_a.genesis.milestones_text, LATER);
+    std::fs::write(tree_b.config().join("crypto/milestones.json"), older).unwrap();
+    heartwood_cli::node_key::generate(&tree_b.config(), false).unwrap();
+    let to_c = at(&c, c_ip);
+    tree_b.peers(std::slice::from_ref(&to_c));
+    let (b, _) = serving_at(&tree_b.load(), b_ip, free_port(b_ip)).await;
+
+    // The one seat of one names the activation in its own attestation, which C carries: B holds
+    // below LATER on that alone.
+    until("B to hold on the seat's attestation", 60, || {
+        b.relay.activations.hold_height() == Some(LATER)
+    })
+    .await;
+    assert!(b.relay.activations.entries().is_empty(), "no hello counts");
+    let word = b
+        .relay
+        .activations
+        .attested(&validator)
+        .expect("the seat's word");
+    assert_eq!(word.activation, Some((LATER, 2)));
+    reach(&b, LATER - 1).await;
+    let below = id_at(&b, LATER - 1);
+    assert_eq!(below, id_at(&a, LATER - 1));
+    reach(&a, LATER + 2).await;
+    reach(&c, LATER + 2).await;
+    assert_eq!(
+        b.handle.committed().tip.height,
+        LATER - 1,
+        "B applies nothing at LATER"
+    );
+    assert!(b.relay.services.forging_held());
+    let status = status_of(&b).expect("the activation is named");
+    assert!(status.upgrade_required);
+    assert_eq!((status.seats, status.of, status.quorum), (1, 1, 1));
+    b.stop(Ok(())).await.expect("a clean stop");
+
+    // The same software again, with no peer to hear: the kept attestation makes the hold at once.
+    tree_b.peers(&[]);
+    let (b, _) = serving_at(&tree_b.load(), b_ip, free_port(b_ip)).await;
+    assert_eq!(b.relay.activations.hold_height(), Some(LATER));
+    assert_eq!(b.handle.committed().tip.height, LATER - 1);
+    b.stop(Ok(())).await.expect("a clean stop");
+
+    // The release that knows the activation: no hold, nothing taken back, and B follows on.
+    std::fs::write(
+        tree_b.config().join("crypto/milestones.json"),
+        &tree_a.genesis.milestones_text,
+    )
+    .unwrap();
+    tree_b.peers(std::slice::from_ref(&to_c));
+    let (b, _) = serving_at(&tree_b.load(), b_ip, free_port(b_ip)).await;
+    assert_eq!(b.relay.activations.hold_height(), None);
+    let next = a.handle.committed().tip.height + 1;
+    reach(&a, next).await;
+    reach(&b, next).await;
+    assert_eq!(id_at(&b, next), id_at(&a, next));
+    assert_eq!(id_at(&b, LATER - 1), below);
+
+    forger.stop().await;
+    b.stop(Ok(())).await.expect("a clean stop");
+    c.stop(Ok(())).await.expect("a clean stop");
     a.stop(Ok(())).await.expect("a clean stop");
 }

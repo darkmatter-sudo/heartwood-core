@@ -1104,7 +1104,10 @@ For example, `"software_version": "0.2.0"` can appear alongside `"release": "v0.
 The validator signs both values in the [attestation](wire.md#online-attestation-version-2).
 This is a self-report. The signature does not establish which executable the validator ran.
 For display use `attestation.release` when present and `attestation.software_version` otherwise.
-An older or unstamped forger can omit the release. Never substitute the relay's own release.
+An older or unstamped forger can omit the release, and so can a forger whose signed text
+announces an activation when the release does not fit beside it
+([wire.md](wire.md#announced-activations)). `software_version` is then still the plain version,
+and the activation is not shown here. Never substitute the relay's own release.
 
 For vote review, read `vote_offline` on either route from the relay that will receive the vote.
 It applies the [pool rule](operations.md#77-vote-2--2) to this target alone. A value of `false`

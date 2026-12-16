@@ -1863,9 +1863,11 @@ version that the rule in force at each height accepts. The rule is the `p2p.mini
   `v0.1.0-testnet.7`. Use `heartwood version --verbose` to read the stamp. The hello and
   `software_version` use `0.2.0`. A prerelease like `0.2.0-testnet.1` in the hello would
   fall below `>=0.2.0`.
-- Peers announce the next protocol version they will pass in their hello; a node that sees an
-  activation it does not know only warns its operator and never halts or forges because of it
-  ([wire.md](spec/wire.md)).
+- Peers announce the next protocol version they will pass in their hello, and upgraded forgers
+  name the activation their milestones schedule in the online attestation their validator's
+  consensus key signs. A node that sees an activation it does not know warns its operator; it
+  holds only once 36 of 53 seats announce it (item 3 of "Election upgrade" below,
+  [wire.md](spec/wire.md)).
 
 **Finding an update.** Check the [release notes](https://github.com/iceroot-network/heartwood-core/releases)
 for your network and tag. The [JSON feed](https://iceroot.com/node-updates.json) lists updates by
@@ -1916,8 +1918,14 @@ Upgrade one validator at a time and check sync and finality between upgrades.
 3. On an older relay, a warning that a peer `announces an activation` unknown to this node
    is a signal to check the announcement immediately. The warning names how many of the seated
    validators announce it, and so do `metadata.unknown_activation` in the relay's
-   `/network/status` and the doctor's `sync.state`. Once 36 of 53 seats (the finality
-   supermajority) announce it, the old relay holds: it applies no block from H, refuses its
+   `/network/status` and the doctor's `sync.state`. A seat counts when its relay's hello
+   announces the activation or when its own signed online attestation does, once either way.
+   Upgraded forgers announce it on their own; operators change nothing for this, but must install
+   the release that counts attestations before a release that schedules a new activation is
+   published. While a forger announces an activation, its signed version text may leave out the
+   release label, so an explorer that reads an older relay can show the text
+   (`0.3.0+at.36000.3.r.testnet.1`) in place of the version and release. Once 36 of 53 seats (the
+   finality supermajority) announce it, the old relay holds: it applies no block from H, refuses its
    forgers the rounds from H, and reports `synced: false` with stage `upgrade_required`. The
    log says `Holding below height H`. Upgrade the relay; the hold lifts when it runs the
    release that schedules the activation, and it follows on from H−1. A relay that had already

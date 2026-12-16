@@ -431,6 +431,21 @@ pub(super) fn activations(milestones: &Milestones) -> Vec<(u32, u16)> {
         .collect()
 }
 
+/// The activation the forger's attestations announce (`docs/spec/wire.md`, "Announced
+/// activations"): the highest entry of `activations` above height 1 that raises the protocol
+/// version. It stays the same after its height, so a validator that has crossed still names it.
+pub(super) fn announced_activation(activations: &[(u32, u16)]) -> Option<(u32, u16)> {
+    let mut before = 1;
+    let mut announced = None;
+    for &(height, version) in activations {
+        if height > 1 && version > before {
+            announced = Some((height, version));
+        }
+        before = version;
+    }
+    announced
+}
+
 impl Components {
     fn load(
         config_file: &ForgerConfig,
@@ -473,6 +488,7 @@ impl Components {
         }
         // The hello states the facts at height 1 first; the tip is learned from the relay.
         let activations = activations(&files.milestones);
+        let announced = announced_activation(&activations);
         let client = Client::new(
             ClientOptions {
                 relays: options.relays.clone(),
@@ -525,8 +541,16 @@ impl Components {
         };
         let (trigger, signal) = ShutdownSignal::new();
         let mut attesters = Vec::new();
-        // Only the signed attestation carries the release. The hello above uses VERSION.
-        let (version, _) = crate::announcement();
+        // Only the signed attestation carries the release and the activation the milestones
+        // schedule. The hello above uses VERSION.
+        let (version, _) = crate::signed_version(announced);
+        if let Some((height, protocol)) = announced
+            && heartwood_pool::validator_versions::activation_of(&version) != announced
+        {
+            heartwood_kernel::warning!(
+                "The attestations do not announce protocol version {protocol} from height {height}: it does not fit beside the software version {VERSION}"
+            );
+        }
         for (index, (address, key)) in keys.into_iter().enumerate() {
             let link = client
                 .key_link(index)
@@ -645,6 +669,34 @@ mod tests {
     use super::*;
     use crate::app::testing::Scratch;
     use std::net::IpAddr;
+
+    #[test]
+    fn the_attestations_announce_the_newest_activation_of_the_milestones_and_none_without_one() {
+        assert_eq!(announced_activation(&[]), None);
+        // The genesis entry sets the first version: no activation.
+        assert_eq!(announced_activation(&[(1, 2)]), None);
+        assert_eq!(
+            announced_activation(&[(1, 2), (36_000, 3)]),
+            Some((36_000, 3))
+        );
+        assert_eq!(
+            announced_activation(&[(1, 1), (3, 2), (5, 3), (7, 4)]),
+            Some((7, 4))
+        );
+        // An entry that repeats the version in force raises nothing.
+        assert_eq!(
+            announced_activation(&[(1, 2), (6, 3), (9, 3)]),
+            Some((6, 3))
+        );
+        assert_eq!(announced_activation(&[(6, 2)]), Some((6, 2)));
+        // The same milestones give the same text every round, before and after the height.
+        let schedule = [(1, 2), (36_000, 3)];
+        let text = crate::signed_version(announced_activation(&schedule)).0;
+        assert_eq!(
+            text,
+            crate::signed_version(announced_activation(&schedule)).0
+        );
+    }
 
     #[test]
     fn forger_logs_one_warning_when_the_memory_lock_is_refused() {

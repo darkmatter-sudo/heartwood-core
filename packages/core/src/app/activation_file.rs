@@ -1,6 +1,7 @@
 //! The file that keeps a relay's record of announced activations across restarts
 //! (`<data>/activation-record.json`): what each seated validator's node last stated of the
-//! protocol in its hello ([`heartwood_p2p::activation_record`]). A relay that holds for an
+//! protocol in its hello, and the activation each seated validator's own newest attestation
+//! announces ([`heartwood_p2p::activation_record`]). A relay that holds for an
 //! activation its software does not know still holds after a restart of the same software,
 //! before any peer has spoken to it again; a relay whose new software knows the activation reads
 //! the same statements and does not hold.
@@ -8,14 +9,16 @@
 //! The file is the node's own: written for its user only (as the finality anchor file is), read
 //! back only when it is a regular file that gives its group and others no access, of at most
 //! [`MAX_BYTES`], of this chain and genesis. Any other file is ignored with a warning, and the
-//! record starts empty: the hold then waits for the peers to speak again.
+//! record starts empty: the hold then waits for the peers to speak again. A file of the first
+//! format, statements only, is read as it was written.
 
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use heartwood_p2p::activation_record::Stated;
+use heartwood_p2p::activation_record::{Attested, Kept, Stated};
 use heartwood_p2p::tls::NodeId;
+use heartwood_primitives::Address;
 use serde_json::{Value, json};
 
 /// The file's name in the data directory.
@@ -24,8 +27,8 @@ pub const FILE_NAME: &str = "activation-record.json";
 /// The largest file read: far above the statements of the most seats.
 pub const MAX_BYTES: u64 = 256 * 1024;
 
-/// The file's format.
-const FORMAT: u64 = 1;
+/// The file's format: 2 adds the attestations to the statements of 1.
+const FORMAT: u64 = 2;
 
 /// The lowercase hex of `bytes`.
 fn to_hex(bytes: &[u8; 32]) -> String {
@@ -50,14 +53,26 @@ pub fn path_in(data: &Path) -> PathBuf {
 }
 
 /// The file's text for the chain `chain_id` of genesis `genesis_hash`.
-pub fn text(chain_id: u64, genesis_hash: &[u8; 32], entries: &[(NodeId, Stated)]) -> String {
-    let stated: Vec<Value> = (entries.iter())
+pub fn text(chain_id: u64, genesis_hash: &[u8; 32], kept: &Kept) -> String {
+    let pair = |(height, version): (u32, u16)| json!([height, version]);
+    let stated: Vec<Value> = (kept.stated.iter())
         .map(|(node, stated)| {
             json!({
                 "nodeId": to_hex(&node.0),
                 "protocol": stated.protocol,
-                "next": stated.next.map(|(height, version)| json!([height, version])),
+                "next": stated.next.map(pair),
             })
+        })
+        .collect();
+    let attested: Vec<Value> = (kept.attested.iter())
+        .filter_map(|(validator, attested)| {
+            let (height, version) = attested.activation?;
+            Some(json!({
+                "validator": to_hex(validator.as_bytes()),
+                "round": attested.round,
+                "height": height,
+                "version": version,
+            }))
         })
         .collect();
     let file = json!({
@@ -65,13 +80,15 @@ pub fn text(chain_id: u64, genesis_hash: &[u8; 32], entries: &[(NodeId, Stated)]
         "chainId": chain_id,
         "genesisHash": to_hex(genesis_hash),
         "stated": stated,
+        "attested": attested,
     });
     format!("{file}\n")
 }
 
-/// Write the statements to `path`, durably; a failure is logged and the record goes on in memory.
-pub fn write(path: &Path, chain_id: u64, genesis_hash: &[u8; 32], entries: &[(NodeId, Stated)]) {
-    let bytes = text(chain_id, genesis_hash, entries);
+/// Write what the record keeps to `path`, durably; a failure is logged and the record goes on in
+/// memory.
+pub fn write(path: &Path, chain_id: u64, genesis_hash: &[u8; 32], kept: &Kept) {
+    let bytes = text(chain_id, genesis_hash, kept);
     if let Err(error) = heartwood_blockchain::finality_anchor::write_bytes(path, bytes.as_bytes()) {
         heartwood_kernel::warning!(
             "Could not write the record of announced activations to {}: {error}",
@@ -80,9 +97,9 @@ pub fn write(path: &Path, chain_id: u64, genesis_hash: &[u8; 32], entries: &[(No
     }
 }
 
-/// The statements the file at `path` keeps for the chain `chain_id` of genesis `genesis_hash`: none
-/// when there is no file; a file that is refused is named in a warning, and gives none.
-pub fn read(path: &Path, chain_id: u64, genesis_hash: &[u8; 32]) -> Vec<(NodeId, Stated)> {
+/// What the file at `path` keeps for the chain `chain_id` of genesis `genesis_hash`: nothing when
+/// there is no file; a file that is refused is named in a warning, and gives nothing.
+pub fn read(path: &Path, chain_id: u64, genesis_hash: &[u8; 32]) -> Kept {
     match read_checked(path, chain_id, genesis_hash) {
         Ok(entries) => entries,
         Err(why) => {
@@ -90,18 +107,14 @@ pub fn read(path: &Path, chain_id: u64, genesis_hash: &[u8; 32]) -> Vec<(NodeId,
                 "Ignored the record of announced activations {}: {why}",
                 path.display()
             );
-            Vec::new()
+            Kept::default()
         }
     }
 }
 
-fn read_checked(
-    path: &Path,
-    chain_id: u64,
-    genesis_hash: &[u8; 32],
-) -> Result<Vec<(NodeId, Stated)>, String> {
+fn read_checked(path: &Path, chain_id: u64, genesis_hash: &[u8; 32]) -> Result<Kept, String> {
     let metadata = match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Kept::default()),
         metadata => metadata.map_err(|error| error.to_string())?,
     };
     if !metadata.file_type().is_file() {
@@ -118,14 +131,11 @@ fn read_checked(
     parse(&bytes, chain_id, genesis_hash)
 }
 
-/// The statements of the file's `bytes`, of the chain `chain_id` and genesis `genesis_hash`.
-pub fn parse(
-    bytes: &[u8],
-    chain_id: u64,
-    genesis_hash: &[u8; 32],
-) -> Result<Vec<(NodeId, Stated)>, String> {
+/// What the file's `bytes` keep, of the chain `chain_id` and genesis `genesis_hash`.
+pub fn parse(bytes: &[u8], chain_id: u64, genesis_hash: &[u8; 32]) -> Result<Kept, String> {
     let file: Value = serde_json::from_slice(bytes).map_err(|_| "not JSON".to_owned())?;
-    if file.get("format").and_then(Value::as_u64) != Some(FORMAT) {
+    let format = file.get("format").and_then(Value::as_u64);
+    if !matches!(format, Some(1 | FORMAT)) {
         return Err("of another format".to_owned());
     }
     if file.get("chainId").and_then(Value::as_u64) != Some(chain_id)
@@ -134,9 +144,17 @@ pub fn parse(
         return Err("of another chain".to_owned());
     }
     let list = (file.get("stated").and_then(Value::as_array)).ok_or_else(malformed)?;
-    list.iter()
+    let stated = (list.iter())
         .map(|entry| statement(entry).ok_or_else(malformed))
-        .collect()
+        .collect::<Result<_, _>>()?;
+    let attested = match (format, file.get("attested")) {
+        (Some(1), None) => Vec::new(),
+        (Some(FORMAT), Some(Value::Array(list))) => (list.iter())
+            .map(|entry| attestation(entry).ok_or_else(malformed))
+            .collect::<Result<_, _>>()?,
+        _ => return Err(malformed()),
+    };
+    Ok(Kept { stated, attested })
 }
 
 fn malformed() -> String {
@@ -161,6 +179,17 @@ fn statement(entry: &Value) -> Option<(NodeId, Stated)> {
     Some((NodeId(node), Stated { protocol, next }))
 }
 
+/// One attestation of the file, when it reads as one.
+fn attestation(entry: &Value) -> Option<(Address, Attested)> {
+    let validator = Address::from_bytes(of_hex(entry.get("validator")?.as_str()?)?);
+    let number = |key: &str| entry.get(key)?.as_u64();
+    let round = u32::try_from(number("round")?).ok()?;
+    let height = u32::try_from(number("height")?).ok()?;
+    let version = u16::try_from(number("version")?).ok()?;
+    let activation = Some((height, version));
+    Some((validator, Attested { round, activation }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,8 +203,8 @@ mod tests {
         data
     }
 
-    fn entries() -> Vec<(NodeId, Stated)> {
-        vec![
+    fn entries() -> Kept {
+        let stated = vec![
             (
                 NodeId([1; 32]),
                 Stated {
@@ -190,7 +219,15 @@ mod tests {
                     next: None,
                 },
             ),
-        ]
+        ];
+        let attested = vec![(
+            Address::from_bytes([3; 32]),
+            Attested {
+                round: 700,
+                activation: Some((36_000, 3)),
+            },
+        )];
+        Kept { stated, attested }
     }
 
     #[test]
@@ -206,21 +243,54 @@ mod tests {
     fn a_file_of_another_chain_or_a_shared_file_gives_nothing() {
         let dir = scratch("activation-file-refused");
         let path = path_in(&dir);
-        assert!(read(&path, 7, &GENESIS).is_empty(), "no file");
+        assert_eq!(read(&path, 7, &GENESIS), Kept::default(), "no file");
         write(&path, 7, &GENESIS, &entries());
-        assert!(read(&path, 8, &GENESIS).is_empty(), "another chain");
-        assert!(read(&path, 7, &[8; 32]).is_empty(), "another genesis");
+        assert_eq!(read(&path, 8, &GENESIS), Kept::default(), "another chain");
+        assert_eq!(read(&path, 7, &[8; 32]), Kept::default(), "another genesis");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-            assert!(read(&path, 7, &GENESIS).is_empty(), "readable by others");
+            assert_eq!(
+                read(&path, 7, &GENESIS),
+                Kept::default(),
+                "readable by others"
+            );
         }
         let malformed = br#"{"format":1,"chainId":7,"genesisHash":"x","stated":[]}"#;
         assert!(parse(malformed, 7, &GENESIS).is_err());
-        let text =
-            text(7, &GENESIS, &[]).replace("\"stated\":[]", "\"stated\":[{\"nodeId\":\"01\"}]");
+        let empty = text(7, &GENESIS, &Kept::default());
+        let text = empty.replace("\"stated\":[]", "\"stated\":[{\"nodeId\":\"01\"}]");
         assert!(parse(text.as_bytes(), 7, &GENESIS).is_err());
+        // The second format must list its attestations, each one whole.
+        let none = empty
+            .replace(",\"attested\":[]", "")
+            .replace("\"attested\":[],", "");
+        assert!(parse(none.as_bytes(), 7, &GENESIS).is_err());
+        let cut = empty.replace("\"attested\":[]", "\"attested\":[{\"round\":3}]");
+        assert!(parse(cut.as_bytes(), 7, &GENESIS).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_of_the_first_format_gives_its_statements() {
+        let kept = entries();
+        let first = json!({
+            "format": 1,
+            "chainId": 7,
+            "genesisHash": to_hex(&GENESIS),
+            "stated": [
+                {"nodeId": to_hex(&[1; 32]), "protocol": 2, "next": [36_000, 3]},
+                {"nodeId": to_hex(&[2; 32]), "protocol": 3, "next": null},
+            ],
+        });
+        let read = parse(first.to_string().as_bytes(), 7, &GENESIS).unwrap();
+        assert_eq!(read.stated, kept.stated);
+        assert!(read.attested.is_empty());
+        // The first format with attestations is no file of either.
+        let mixed = text(7, &GENESIS, &kept).replace("\"format\":2", "\"format\":1");
+        assert!(parse(mixed.as_bytes(), 7, &GENESIS).is_err());
+        let later = text(7, &GENESIS, &kept).replace("\"format\":2", "\"format\":3");
+        assert!(parse(later.as_bytes(), 7, &GENESIS).is_err());
     }
 }

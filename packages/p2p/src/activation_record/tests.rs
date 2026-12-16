@@ -295,10 +295,10 @@ fn the_statements_come_back_as_they_were_kept() {
     for n in 0..40 {
         record.note(id(n), &hello(id(n), 2, Some(A)), &seated, OWN);
     }
-    let kept = record.entries();
+    let kept = record.contents();
     let again = ActivationRecord::holding(supermajority);
     again.restore(kept.clone());
-    assert_eq!(again.entries(), kept);
+    assert_eq!(again.contents(), kept);
     assert_eq!(count(&again, &seated), count(&record, &seated));
 }
 
@@ -342,4 +342,174 @@ fn a_seat_that_crossed_the_activation_it_announced_still_names_it() {
     // A peer that goes back to an older version does not keep it.
     record.note(id(0), &hello(id(0), 2, None), &seated, OWN);
     assert_eq!(record.stated(id(0)), None);
+}
+
+/// Note that validator `n`'s verified attestation of `round` announces `activation`.
+fn attest(record: &ActivationRecord, n: u16, round: u32, activation: Option<(u32, u16)>) -> bool {
+    let seated = unmatched(53);
+    record.note_attested(
+        (validator(n), round),
+        activation,
+        &seated,
+        OWN,
+        &nothing_known,
+    )
+}
+
+/// `seats` validators whose registered node keys no relay presents, as on a network whose relays
+/// host validators that registered other keys.
+fn unmatched(seats: u16) -> Vec<SeatKeys> {
+    (0..seats)
+        .map(|n| (validator(n), vec![id(5_000 + n)]))
+        .collect()
+}
+
+const ROUND: u32 = 700;
+
+#[test]
+fn thirty_five_seats_that_attest_the_activation_do_not_hold_and_thirty_six_do() {
+    let seated = unmatched(53);
+    let record = ActivationRecord::holding(supermajority);
+    for n in 0..35 {
+        assert!(attest(&record, n, ROUND, Some(A)));
+    }
+    let found = count(&record, &seated);
+    assert_eq!(found[0].seats, 35);
+    assert_eq!(holding(&found, supermajority), None);
+    assert!(attest(&record, 35, ROUND - 1, Some(A)));
+    let hold = holding(&count(&record, &seated), supermajority).expect("36 of 53 hold");
+    assert_eq!(
+        (hold.height(), hold.quorum, hold.announced.seats),
+        (36_000, 36, 36)
+    );
+}
+
+#[test]
+fn attestations_of_validators_that_hold_no_seat_count_for_nothing() {
+    let seated = unmatched(53);
+    let record = ActivationRecord::holding(supermajority);
+    // Two thousand validators that are not seated, and two thousand unregistered relay keys.
+    for n in 1_000..3_000 {
+        attest(&record, n, ROUND, Some(A));
+        record.note(id(n), &hello(id(n), 2, Some(A)), &seated, OWN);
+    }
+    assert!(count(&record, &seated).is_empty());
+    assert!(
+        record.entries().is_empty(),
+        "unregistered keys are not kept"
+    );
+    assert!(
+        record.contents().attested.is_empty(),
+        "nor unseated validators"
+    );
+    // Each seat's own attestation counts, whoever carried all of them.
+    for n in 0..53 {
+        attest(&record, n, ROUND, Some(A));
+    }
+    assert_eq!(count(&record, &seated)[0].seats, 53);
+}
+
+#[test]
+fn a_seat_its_relay_and_its_own_attestation_both_vouch_for_counts_once() {
+    let seated = own_relays(53);
+    let record = ActivationRecord::holding(supermajority);
+    // Seats 0 to 19 by their relays' hellos, seats 10 to 35 by their own attestations.
+    for n in 0..20 {
+        record.note(id(n), &hello(id(n), 2, Some(A)), &seated, OWN);
+    }
+    for n in 10..36 {
+        attest(&record, n, ROUND, Some(A));
+    }
+    let found = count(&record, &seated);
+    assert_eq!(found[0].seats, 36);
+    assert!(holding(&found, supermajority).is_some());
+    // Seat 0 withdraws by hello; its attestation never named A: 35 do not hold.
+    record.note(id(0), &hello(id(0), 2, None), &seated, OWN);
+    assert_eq!(holding(&count(&record, &seated), supermajority), None);
+}
+
+#[test]
+fn an_older_attestation_never_replaces_a_newer_one_and_a_newer_one_without_the_tag_withdraws() {
+    let seated = unmatched(53);
+    let record = ActivationRecord::new();
+    assert!(attest(&record, 0, ROUND - 1, Some(A)));
+    assert!(attest(&record, 1, ROUND, Some(A)));
+    assert_eq!(count(&record, &seated)[0].seats, 2);
+    // Seat 0's newer attestation names nothing: it withdraws, and only it.
+    assert!(attest(&record, 0, ROUND, None));
+    assert_eq!(count(&record, &seated)[0].seats, 1);
+    // Its older, tagged attestation presented again changes nothing.
+    assert!(!attest(&record, 0, ROUND - 1, Some(A)));
+    assert_eq!(count(&record, &seated)[0].seats, 1);
+    assert_eq!(
+        record.attested(&validator(0)),
+        Some(Attested {
+            round: ROUND,
+            activation: None
+        })
+    );
+    // Seat 1 names another activation: it counts toward that one only.
+    assert!(attest(&record, 1, ROUND, Some((37_000, 3))));
+    let found = count(&record, &seated);
+    assert_eq!(
+        found
+            .iter()
+            .map(|a| (a.height, a.seats))
+            .collect::<Vec<_>>(),
+        [(37_000, 1)]
+    );
+    // The same word again is no change.
+    assert!(!attest(&record, 1, ROUND, Some((37_000, 3))));
+}
+
+#[test]
+fn a_validator_that_leaves_its_seat_is_let_go() {
+    let seated = unmatched(53);
+    let record = ActivationRecord::new();
+    attest(&record, 0, ROUND, Some(A));
+    attest(&record, 1, ROUND, Some(A));
+    // Validator 0 is no longer seated: the next note lets it go, and that is a change to keep.
+    let fewer: Vec<SeatKeys> = seated[1..].to_vec();
+    assert!(record.note_attested((validator(2), ROUND), None, &fewer, OWN, &nothing_known));
+    assert_eq!(record.attested(&validator(0)), None);
+    assert_eq!(record.contents().attested.len(), 1);
+    assert_eq!(count(&record, &seated)[0].seats, 1);
+}
+
+#[test]
+fn an_attested_activation_the_node_knows_or_at_or_below_its_own_protocol_is_not_kept() {
+    let record = ActivationRecord::new();
+    let known = |height: u32, version: u16| (height, version) == A;
+    let at = (validator(0), ROUND);
+    let seated = unmatched(53);
+    assert!(!record.note_attested(at, Some(A), &seated, OWN, &known));
+    assert!(!attest(&record, 1, ROUND, Some((40_000, 2))));
+    let announcing = Own {
+        protocol: 2,
+        next: Some(A),
+    };
+    assert!(!record.note_attested(at, Some(A), &seated, announcing, &nothing_known));
+    assert!(record.contents().attested.is_empty());
+    assert!(count(&record, &unmatched(53)).is_empty());
+}
+
+#[test]
+fn the_attested_words_come_back_as_they_were_kept() {
+    let seated = unmatched(53);
+    let record = ActivationRecord::holding(supermajority);
+    for n in 0..40 {
+        attest(&record, n, ROUND, Some(A));
+    }
+    attest(&record, 0, ROUND, None);
+    let kept = record.contents();
+    assert_eq!(
+        kept.attested.len(),
+        39,
+        "a word that names nothing is not kept"
+    );
+    let again = ActivationRecord::holding(supermajority);
+    again.restore(kept.clone());
+    assert_eq!(again.contents(), kept);
+    assert_eq!(count(&again, &seated), count(&record, &seated));
+    assert_eq!(count(&again, &seated)[0].seats, 39);
 }
