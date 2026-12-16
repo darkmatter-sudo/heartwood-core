@@ -7,6 +7,8 @@
 - The indexer lists registered names at `/name/list`. Filter by prefix and page through holders, original registration heights and validator status at one block.
 - The indexer refreshes its configured relay on each peer check so a synced index at the tip stays in `following` between replies.
 - Relay `/asset/list` accepts `holder` for current asset authorities and `pending` for proposals. An account can find both even with a zero balance.
+- A relay's `/network/status` reports `synced: true` only while its own tip is current. A relay left level with peers that are as stuck as it is now reports `synced: false`.
+- A relay counts the seated validators that announce an activation its software does not know. The peer warning, `metadata.unknown_activation` in `/network/status` and the doctor's `sync.state` name the activation and its count of seats.
 
 ## v0.2.0-testnet.1
 

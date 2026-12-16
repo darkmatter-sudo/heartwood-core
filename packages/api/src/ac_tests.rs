@@ -834,7 +834,7 @@ fn the_openapi_document_is_pinned() {
     let digest = heartwood_primitives::hash::sha256(text.as_bytes());
     assert_eq!(
         heartwood_primitives::hex::encode(&digest),
-        "35e5105d71d54b8c7ce14c3a0bf9c9d03c0425da0d1ce3b835227e71dd054b68"
+        "908a4e3efcddfd08759433b8f4cc53171836eb0a033e7a22f904078c98c7046c"
     );
 }
 

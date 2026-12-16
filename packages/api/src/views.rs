@@ -734,6 +734,22 @@ pub struct SyncView {
     pub target_height: Option<u32>,
     /// Whether the node is far enough behind its peers that it refuses transactions.
     pub far_behind: bool,
+    /// The activation seated validators announce that the node's software does not know, the one
+    /// the most seats announce, when there is one.
+    pub unknown_activation: Option<UnknownActivation>,
+}
+
+/// An activation that seated validators announce and the node's software does not know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnknownActivation {
+    /// The height it takes effect at.
+    pub height: u32,
+    /// The protocol version from that height.
+    pub protocol_version: u16,
+    /// The seated validators that announce it.
+    pub seats: u32,
+    /// The network's seats.
+    pub of: u32,
 }
 
 /// The peers and the sync status.

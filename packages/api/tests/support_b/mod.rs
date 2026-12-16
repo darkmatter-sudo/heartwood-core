@@ -388,6 +388,7 @@ impl Served {
                 syncing: false,
                 target_height: None,
                 far_behind: false,
+                unknown_activation: None,
             }),
             list: Mutex::new(Vec::new()),
         });

@@ -31,6 +31,7 @@ fn floored(verdict: Result<FloorFacts, Unknown>) -> FakeView {
         synced: true,
         now: 500,
         blocks_count: 0,
+        activation: None,
     });
     view.floors.insert((BUILD.into(), 500), verdict);
     view
@@ -105,6 +106,7 @@ fn election(reported: &str, height: u32, verdict: Result<FloorFacts, Unknown>) -
         synced: true,
         now: height,
         blocks_count: 0,
+        activation: None,
     });
     view.api_configuration = Ok(ApiConfiguration {
         core_version: Some(reported.to_owned()),

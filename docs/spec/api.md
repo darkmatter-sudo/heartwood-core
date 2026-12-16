@@ -346,7 +346,7 @@ totals of `economics.md` stay in the members above.
 | `current_index` | The height of the last applied block |
 | `target_index` | On a relay, the median of the known, nonzero heights its connected peers report, no higher than the greatest height the relay's clock allows when the chain gives that bound; with an even number of heights, the higher of the two middle ones. Absent when no peer reports such a height |
 | `stage` | `idle` or `syncing` |
-| `synced` | On a relay, `true` when `target_index` is absent or `current_index` is not below it. An indexer also needs to be following its relay (`indexer.md`, section 1): until then it is `false` |
+| `synced` | On a relay, `true` when `target_index` is absent or `current_index` is not below it, and the relay's own tip is current (`stage` is `idle`): a relay level with the peers it still has, while its tip is older than its follower allows, is not synced. An indexer also needs to be following its relay (`indexer.md`, section 1): until then it is `false` |
 
 ## 3. Errors
 
@@ -491,7 +491,7 @@ Served by relay and indexer. Request: `network_identifier`, optional `metadata`.
 | `genesis_block_identifier` | The genesis block |
 | `sync_status` | `SyncStatus` |
 | `peers` | Optional list of `Peer`; present only when the operator has switched peer disclosure on (section 8) |
-| `metadata` | `{ "chain_id": number, "protocol_version": number, "software_version": text, "round": number, "seats": number }`, optional `release` (text) and `finalized_height` (number, on a network that enforces finality) |
+| `metadata` | `{ "chain_id": number, "protocol_version": number, "software_version": text, "round": number, "seats": number }`, optional `release` (text), `finalized_height` (number, on a network that enforces finality) and `unknown_activation` (object, on a relay) |
 
 `metadata.software_version` is the answering process's software version. Its optional
 `metadata.release` is the exact build stamp, for example `v0.2.0-testnet.1`. The field is absent
@@ -504,6 +504,13 @@ gains `finalized_height` and every block and transaction gains `finalized`; on e
 exists. The figures that finality computes are served by `/finality/status` (section 4.22), in both modes.
 `finalized_height` is the tally's at the stamped tip and can step back after a branch switch above it, while no block
 at or below the highest figure the node has served (on an indexer, since it started) is ever reverted.
+
+`metadata.unknown_activation` is present on a relay when seated validators announce, in their
+hellos, an activation that the relay's software does not know (`wire.md`, "Announced
+activations"): `{ "height": number, "protocol_version": number, "seats": number, "of": number }`,
+the activation that the most seats announce, the seated validators that announce it or already run
+its version, and the network's seats. It tells the operator to check for a release; it changes
+nothing else in the answer.
 
 ```json
 {

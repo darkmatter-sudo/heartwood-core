@@ -137,13 +137,36 @@ pub struct Accepted {
 }
 
 impl Accepted {
-    pub(crate) fn warn_activation(&self, peer: impl std::fmt::Display) {
+    /// Log the activation the peer announces when this node does not know it, with the seated
+    /// validators that announce it when they are counted.
+    pub(crate) fn warn_activation(
+        &self,
+        peer: impl std::fmt::Display,
+        counted: Option<exchange::Announced>,
+    ) {
         if let (true, Some((height, version))) = (self.unknown_activation, self.remote.next) {
+            let seats = seats_text(counted);
             heartwood_kernel::error!(
-                "The peer {peer} announces an activation at height {height} to protocol version {version} that this node does not know. Run `heartwood update --check` now and upgrade before height {height} if confirmed by the release announcement."
+                "The peer {peer} announces an activation at height {height} to protocol version {version} that this node does not know{seats}. Run `heartwood update --check` now and upgrade before height {height} if confirmed by the release announcement."
             );
         }
     }
+}
+
+/// The count of an announced activation as the warning says it.
+#[cfg(feature = "node")]
+fn seats_text(counted: Option<exchange::Announced>) -> String {
+    counted.map_or_else(String::new, |counted| {
+        format!(
+            " ({} of {} seated validators announce it)",
+            counted.seats, counted.of
+        )
+    })
+}
+
+#[cfg(not(feature = "node"))]
+fn seats_text(counted: Option<exchange::Announced>) -> String {
+    counted.map_or_else(String::new, |never| match never {})
 }
 
 /// Whether two nodes whose hellos state these protocol versions and announced activations can talk:

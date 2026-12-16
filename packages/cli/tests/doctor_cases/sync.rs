@@ -3,7 +3,7 @@
 
 use heartwood_cli::doctor::report::{Basis, Fact, Status};
 use heartwood_cli::doctor::seams::Subject;
-use heartwood_cli::doctor::sources::api::{ApiStatus, ApiSyncing};
+use heartwood_cli::doctor::sources::api::{ApiActivation, ApiStatus, ApiSyncing};
 use heartwood_cli::doctor::sources::logs::LineKind;
 use heartwood_cli::doctor::view::{Reason, RolePresence, Source, Unknown};
 use heartwood_cli::{Role, SupervisedStatus};
@@ -23,6 +23,7 @@ fn lagging(synced: bool, blocks: i64, syncing_blocks: i64, kinds: Vec<LineKind>)
         synced,
         now: 500,
         blocks_count: blocks,
+        activation: None,
     });
     let syncing = ApiSyncing {
         syncing: !synced,
@@ -31,6 +32,21 @@ fn lagging(synced: bool, blocks: i64, syncing_blocks: i64, kinds: Vec<LineKind>)
     };
     view.api_syncing = Ok(syncing);
     view.logs.insert(Role::Relay, Ok(log(kinds)));
+    view
+}
+
+/// A synced relay whose status names an activation that `seats` of 53 seated validators announce
+/// and its software does not know.
+fn announced(seats: u32) -> FakeView {
+    let mut view = lagging(true, 0, 0, Vec::new());
+    if let Ok(status) = view.api_status.as_mut() {
+        status.activation = Some(ApiActivation {
+            height: 36_000,
+            protocol_version: 3,
+            seats,
+            of: 53,
+        });
+    }
     view
 }
 
@@ -100,6 +116,18 @@ pub fn cases() -> Vec<Case> {
             lagging(true, 0, 0, Vec::new()),
             Status::Pass,
             "synced",
+        ),
+        state(
+            "state: synced, an unknown activation announced",
+            announced(40),
+            Status::Warn,
+            "activation-announced",
+        ),
+        state(
+            "state: synced, one seat announces an unknown activation",
+            announced(1),
+            Status::Warn,
+            "activation-announced",
         ),
         state(
             "state: synced, whatever the log says",

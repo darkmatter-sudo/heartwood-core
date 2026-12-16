@@ -164,6 +164,7 @@ impl NetworkView for NoPeers {
             syncing: false,
             target_height: None,
             far_behind: false,
+            unknown_activation: None,
         }
     }
     fn peers(&self) -> Vec<PeerRecord> {

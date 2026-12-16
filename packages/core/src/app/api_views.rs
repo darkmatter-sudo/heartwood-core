@@ -34,8 +34,8 @@ use heartwood_api::views::{
     FinalityRulesSource, FinalityStatusSource, FinalityTally, LockEvent, LockKind, LockPage,
     LockQuery, LockRecord, LockRole, LockState, NetworkView, PeerRecord, PoolView, ProofOutcome,
     ProofQuery, ProofRead, RankEntry, Ranking, Read, ShadowCounters, StartRanking, StateView,
-    Submitter, SyncView, ValidatorLiveness, ViewError, VoterPage, VoterRow, page_of_voters,
-    voter_row,
+    Submitter, SyncView, UnknownActivation, ValidatorLiveness, ViewError, VoterPage, VoterRow,
+    page_of_voters, voter_row,
 };
 use heartwood_blockchain::finality_proof::{Built, ProofBuilder, pending_of, proof_params};
 use heartwood_blockchain::{Committed, NodeError, NodeHandle};
@@ -68,6 +68,7 @@ use heartwood_state::tally_glue::ANCHOR;
 use heartwood_state::validators::{ValidatorRecord, ValidatorSet};
 use heartwood_transactions::pool_query::OnlineValidators;
 
+use heartwood_p2p::activation_record::ActivationRecord;
 use heartwood_p2p::hidden::HiddenPeers;
 use heartwood_p2p::monitor::{PeerInfo, median_height};
 
@@ -128,6 +129,11 @@ pub trait PeerSource: Send + Sync {
     fn robust_target_height(&self) -> Option<u32>;
     /// Whether the node is catching up (its follower says it is not synced).
     fn syncing(&self) -> bool;
+    /// The activation seated validators announce that the node does not know, the one the most
+    /// seats announce; none by default.
+    fn unknown_activation(&self) -> Option<UnknownActivation> {
+        None
+    }
 }
 
 /// A node with no peers to report.
@@ -1458,6 +1464,7 @@ impl NetworkView for ApiViews {
             syncing: self.peers.syncing(),
             target_height: target,
             far_behind: far_behind(tip, target),
+            unknown_activation: self.peers.unknown_activation(),
         }
     }
 
@@ -1476,6 +1483,8 @@ pub struct RelayPeers {
     pub view: Arc<NodeView>,
     /// The peers the relay never names.
     pub hidden: Arc<HiddenPeers>,
+    /// The activations seated validators announce in their hellos.
+    pub activations: Arc<ActivationRecord>,
 }
 
 /// The peer median used by the node's sync logic. Returns `None` without a known, nonzero height.
@@ -1526,6 +1535,16 @@ impl PeerSource for RelayPeers {
     fn syncing(&self) -> bool {
         !self.view.published().synced
     }
+
+    fn unknown_activation(&self) -> Option<UnknownActivation> {
+        let found = self.activations.leading(self.view.as_ref())?;
+        Some(UnknownActivation {
+            height: found.height,
+            protocol_version: found.protocol_version,
+            seats: found.seats,
+            of: found.of,
+        })
+    }
 }
 
 /// A source of peers that is filled in once the relay's parts exist: the API starts with the
@@ -1557,6 +1576,10 @@ impl PeerSource for LatePeers {
 
     fn syncing(&self) -> bool {
         self.inner.get().is_some_and(|source| source.syncing())
+    }
+
+    fn unknown_activation(&self) -> Option<UnknownActivation> {
+        self.inner.get()?.unknown_activation()
     }
 }
 
