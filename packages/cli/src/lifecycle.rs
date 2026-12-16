@@ -44,6 +44,37 @@ pub const MAX_SYNC_TIMEOUT: Duration = Duration::from_secs(7 * 24 * 3600);
 /// How often a sync wait reads the relay.
 pub const SYNC_POLL: Duration = Duration::from_secs(2);
 
+/// How many reads in a row, [`SYNC_POLL`] apart (a minute), a sync wait must find the relay level
+/// with its peers at one height on a tip too old to be synced before it takes the network as
+/// halted ([`Waited::Halted`]). A live network moves the relay's height or its peers' within it.
+pub const HALT_POLLS: u32 = 30;
+
+/// How a sync wait ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waited {
+    /// The relay or core reports that it is synced.
+    Synced,
+    /// The network has halted: for [`HALT_POLLS`] reads the relay or core stood at `height`, its
+    /// tip too old to be synced, no peer above it and no activation held. Only the forgers can
+    /// move such a chain on, so the wait ends as a sync would; the relay's status stays unsynced.
+    Halted {
+        /// The height the relay stood at.
+        height: u32,
+    },
+}
+
+impl Waited {
+    /// The line a run says when the wait for `name` ends so.
+    pub fn line(self, name: &str) -> String {
+        match self {
+            Waited::Synced => format!("synced: {name}"),
+            Waited::Halted { height } => format!(
+                "halted network: {name} has stood level with its peers at height {height} for a minute, its tip too old to be synced; taken as caught up, so that its forgers can move the chain on"
+            ),
+        }
+    }
+}
+
 /// One known role: its instance, whether it runs, and when its supervisor last started it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Known {
@@ -134,6 +165,14 @@ pub trait Lifecycle {
 
     /// Whether the relay or core `instance` is synced; `Err` when it cannot be read (yet).
     fn synced(&self, instance: &Instance) -> Result<bool, String>;
+
+    /// The height of the relay or core `instance` while it reports that it is not synced only
+    /// because its own tip is old: it is still catching up (stage `syncing`, no activation held)
+    /// and no target above its height (none of its peers' median, or no peer reports a height).
+    /// `None` otherwise, when it cannot be read, and by default.
+    fn level_on_old_tip(&self, _instance: &Instance) -> Option<u32> {
+        None
+    }
 
     /// Why the sync of `instance` can never be read (it serves no API), when that is so: a wait
     /// for it then fails at once instead of at its timeout.
@@ -610,7 +649,7 @@ pub fn execute(
                     true => Err(not_started_no_forger(&instance.name(), forger)),
                     false => wait_synced(instance, ops, sync_timeout, forger),
                 };
-                waited.map_err(|why| {
+                let waited = waited.map_err(|why| {
                     let rest = steps_after(steps, step);
                     let mut left = left.clone();
                     left.extend(
@@ -620,7 +659,7 @@ pub fn execute(
                     );
                     fail(why, &left)
                 })?;
-                say(format!("synced: {}", instance.name()));
+                say(waited.line(&instance.name()));
             }
         }
     }
@@ -644,12 +683,18 @@ fn steps_after(steps: &[Step], step: &Step) -> Vec<String> {
 /// Wait until `instance` is synced, at most `timeout`; `forger` says that a forger starts after
 /// the wait, which a failed wait then reports as not started. A relay that serves no API fails the
 /// wait at once.
+///
+/// A network that has halted leaves every relay with a tip too old to be synced, and no relay
+/// becomes synced until a forger moves the chain on. The wait therefore also ends when the relay
+/// stands level with its peers at one height for [`HALT_POLLS`] reads in a row
+/// ([`Lifecycle::level_on_old_tip`]): a peer with blocks above it would have moved its height in
+/// that minute, and a live network would have moved its peers'.
 pub fn wait_synced(
     instance: &Instance,
     ops: &dyn Lifecycle,
     timeout: Duration,
     forger: bool,
-) -> Result<(), String> {
+) -> Result<Waited, String> {
     let name = instance.name();
     let after = match forger {
         true => ": no forger was started",
@@ -664,12 +709,26 @@ pub fn wait_synced(
     }
     // A timeout too long to add to the clock is waited for as long as the clock can count.
     let deadline = Instant::now().checked_add(timeout);
+    // The height the relay last stood level at on an old tip, and the reads in a row it did.
+    let mut level: Option<(u32, u32)> = None;
     loop {
         let last = match ops.synced(instance) {
-            Ok(true) => return Ok(()),
+            Ok(true) => return Ok(Waited::Synced),
             Ok(false) => "behind its peers".to_owned(),
             Err(why) => why,
         };
+        level = match (ops.level_on_old_tip(instance), level) {
+            (Some(height), Some((at, reads))) if height == at => {
+                Some((at, reads.saturating_add(1)))
+            }
+            (Some(height), _) => Some((height, 1)),
+            (None, _) => None,
+        };
+        if let Some((height, reads)) = level
+            && reads >= HALT_POLLS
+        {
+            return Ok(Waited::Halted { height });
+        }
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             let waited = pretty_duration(timeout);
             return Err(format!("{name} not synced after {waited} ({last}){after}"));
