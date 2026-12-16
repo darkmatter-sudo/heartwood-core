@@ -30,10 +30,10 @@
 //!   with the headers `{port: 0, version}`; JSON for the internal ones), has its deadline
 //!   ([`crate::deadlines`]), and fails as [`RelayError::Communication`] with the endpoint
 //!   `<hostname>:<port><<route id>>` and the nes error's message.
-//! - `emitEvent` is sent only when some relay's address text, as configured, contains `127.0.0.1`
-//!   or `::1` (so `127.0.0.11` does, `127.1.0.11` and `::ffff:7f00:1` do not), and to the
-//!   selected relay; otherwise it logs "emitEvent: unable to find any local hosts" when it is
-//!   called. The log lines and errors write each relay's address as configured too.
+//! - `emitEvent` is sent only when some relay's address is a loopback address of this machine
+//!   ([`is_local`]: any of `127.0.0.0/8`, and `::1` or `::ffff:127.0.0.1` however they are
+//!   written), and to the selected relay; otherwise it logs "emitEvent: unable to find any local
+//!   hosts" when it is called. The log lines and errors write each relay's address as configured.
 //! - **The hello.** [`Client::hello`] writes the hello of a key's link: the chain, the key's node
 //!   id, the validator the key belongs to and ports of 0. The nes session of the link sends it as the payload of
 //!   its first frame and judges the relay's hello against the node id the relay is pinned to
@@ -701,6 +701,14 @@ impl Client {
     }
 }
 
+/// Whether the relay address `address` is a loopback address of this machine: any of
+/// `127.0.0.0/8`, or `::1`, an IPv4 loopback address mapped into IPv6 included. The address is the
+/// parsed one, so its spelling does not matter (`0:0:0:0:0:0:0:1` is `::1`), and an address that
+/// merely contains `::1` in its text, such as `2001:db8::1`, is not one.
+pub fn is_local(address: IpAddr) -> bool {
+    address.to_canonical().is_loopback()
+}
+
 /// The height of the tip a relay states in its answer to `getStatus` on `session`, if it answers.
 async fn tip_of(session: &Session, headers: &Headers) -> Option<u32> {
     let request = ClientRequest::GetStatus.encode(headers);
@@ -925,10 +933,7 @@ impl RelayLink for Client {
     }
 
     fn emit_event(&self, event: ForgerEvent) -> impl Future<Output = ()> + Send {
-        let local = (self.options.relays.iter()).find(|host| {
-            let text = &host.hostname;
-            text.contains("127.0.0.1") || text.contains("::1")
-        });
+        let local = (self.options.relays.iter()).find(|host| is_local(host.address));
         if local.is_none() {
             error!("emitEvent: unable to find any local hosts :bangbang:");
         }
@@ -1025,5 +1030,30 @@ impl AttestLink for KeyLink {
         let route = RouteId::PostAttestation;
         let request = internal::encode(&AttestationPost { attestation });
         self.client.ignored(route, request, Some(self.key)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_local_host_is_any_loopback_address_however_it_is_written_and_only_one() {
+        let local = |text: &str| is_local(text.parse().unwrap());
+        for text in [
+            "127.0.0.1",
+            "127.0.0.10",
+            "127.1.0.11",
+            "127.13.0.31",
+            "::1",
+            "0:0:0:0:0:0:0:1",
+            "::ffff:127.0.0.1",
+            "::ffff:7f00:1",
+        ] {
+            assert!(local(text), "{text}");
+        }
+        for text in ["10.0.0.1", "192.168.1.127", "2001:db8::1", "::", "0.0.0.0"] {
+            assert!(!local(text), "{text}");
+        }
     }
 }
