@@ -748,7 +748,8 @@ forge-replay: build ## the forge replay of CORPUS/NAME (TO=H); DIRECTION=oracle 
 # ---- the peer-to-peer server, the node's wiring and the forging devnet ----
 # The binary's tests start relays, forgers and supervisors as processes; the
 # devnet smoke test (marked `devnet`) runs a 1-node devnet for 20 blocks, then a 5-node one for a
-# round, on the loopback addresses of DEVNET_PREFIX.
+# round, and a 3-node one halted past its freshness limit restarts with `start all --forger`, on
+# the loopback addresses of DEVNET_PREFIX.
 DEVNET_PREFIX ?= 127.10.0
 
 .PHONY: binary-tests devnet-smoke frozen-audit
@@ -765,9 +766,9 @@ binary-tests: build ## the heartwood binary's tests, the slow ones too, but for 
 	$(TOOLCHAIN) && $(gate) cargo test --locked -p heartwood-core --all-features --tests -- --include-ignored \
 	    $(foreach test,$(BINARY_TEST_GAPS),--skip $(test))
 
-devnet-smoke: build ## a forging devnet of this tree's binary: 1 node for 20 blocks, then 5 nodes for a round
+devnet-smoke: build ## a forging devnet of this tree's binary: 1 node for 20 blocks, then 5 nodes for a round, then a halted network's restart
 	$(TOOLCHAIN) && HEARTWOOD_DEVNET_PREFIX=$(DEVNET_PREFIX) cargo test --locked -p heartwood-core --all-features \
-	    --test devnet_smoke -- --ignored
+	    --test devnet_smoke --test halted_restart -- --ignored
 
 # The byte audit of a frozen devnet relay that serves (a two-node devnet of this tree's binary built with
 # `devnet`, and the transaction generator): the chain store is byte-identical and every other file it

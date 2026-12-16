@@ -1717,6 +1717,23 @@ never be read for its sync: the wait fails at once, with `--no-wait` named when 
   `heartwood <role> log --error`.
 - **Several tokens.** Stop order: all forgers, then indexers, then relays and cores. Start order:
   relays and cores, the wait for their sync, indexers, then forgers (only with `--forger`).
+- **A halted network.** A relay reports `synced: true` only while its own tip is current: its
+  newest block is younger than three block times. When the whole network has stopped for longer than
+  that (every relay and forger down, or no forger producing), no relay can report synced again until
+  a forger produces a block, and no forger starts before its relay is synced. To break that
+  deadlock, the sync wait of `start all`, `restart all` and `heartwood update` also ends when the
+  relay has stood at one height for a minute (30 reads, 2 s apart), unsynced only because its tip is
+  old: `/network/status` shows `stage: "syncing"` and no `target_index` above `current_index`
+  (none of its peers' median, or no peer reports a height). A peer with blocks above it would have
+  moved its height within that minute, and a live network would have moved its peers'. The run then
+  says `halted network: <relay> has stood level with its peers at height H for a minute, its tip too
+  old to be synced; taken as caught up, so that its forgers can move the chain on` and starts the
+  forgers. A relay held for an activation (`stage: "upgrade_required"`) is never taken so. The
+  relay's own status does not change: it reports `synced: false` until a new block arrives, so
+  monitoring still sees the halt. To restart a halted network, run `heartwood start all --forger` on
+  every validator host; the hosts need not wait for each other, and a relay with no peer yet is
+  taken so after its minute too. A forger still produces only when its relay's network state allows
+  it (enough validators reached), so the chain moves on once enough forgers are back.
 - A bare `start`, `stop` or `restart` is a usage error (exit status 2), because a command that
   changes what runs must name what it changes; a bare `status` is `status all`. The error shows the
   verb's own usage line, and the role must come right after the verb, before any flag
@@ -2446,7 +2463,8 @@ By symptom:
   (section 14).
 - "... not synced after ...: no forger was started": `start all --forger`, `restart all` or `update`
   waited `--sync-timeout` for the relay's sync and left the forger stopped. Check the relay (below),
-  then start the forger yourself once it is in sync.
+  then start the forger yourself once it is in sync. A halted network does not end here: its relay
+  is taken as caught up after a minute level with its peers (section 17, "A halted network").
 
 **`heartwood update` refuses.** Nothing was stopped or replaced unless it says so.
 
