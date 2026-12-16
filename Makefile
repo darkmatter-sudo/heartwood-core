@@ -955,7 +955,8 @@ gate-baseline: build ## the baseline record's table from the gate records, the l
 # ops-doc-check runs the operator guide's Linux command blocks (OPS_GUIDE) as written, with this
 # tree's release binary built without the harness's feature into a target directory of its own
 # (OPS_DOC_TARGET, so that it never replaces target/release/heartwood, the relay the live runs
-# execute), in a scratch data root under OPS_DOC_ROOT, its devnets on the loopback block
+# execute), in a scratch data root under OPS_DOC_ROOT (outside target/, which CI caches without the
+# run's marker file), its devnets on the loopback block
 # OPS_DOC_PREFIX (the first three octets); it refuses to start within 40 minutes of 00:00 UTC,
 # when the nodes' logs rotate. The check prints the binary's SHA-256 and features.
 COUNT         ?=
@@ -968,7 +969,7 @@ BATCH         ?=
 BATCH_JOBS    ?=
 OPS_GUIDE     ?= docs/operating.md
 OPS_DOC_PREFIX ?= 127.49.0
-OPS_DOC_ROOT  ?= target/ops-doc-check
+OPS_DOC_ROOT  ?= .ops-doc-check
 OPS_DOC_TARGET ?= target/plain
 
 .PHONY: lockstep-batch l2-batch ops-doc-check
