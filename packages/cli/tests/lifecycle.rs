@@ -690,15 +690,64 @@ fn a_relay_that_serves_no_api_fails_the_wait_at_once_and_without_reading_it() {
     assert!(error.contains("serves no API"), "{error}");
     assert!(error.contains("--no-wait"), "{error}");
     assert!(!acts(&fake).iter().any(|c| c.starts_with("synced?")));
+    // A plain `start all` still starts the relay: only the wait fails.
+    assert_eq!(acts(&fake), ["start heartwood-devnet-relay"]);
+}
+
+#[test]
+fn start_all_with_the_forger_refuses_before_starting_anything_when_the_relay_serves_no_api() {
     let with_forger = [
         known("heartwood", Role::Relay, false, Some(10)),
         known("heartwood", Role::Forger, false, Some(11)),
     ];
+    let fake = Fake {
+        no_api: true,
+        ..Fake::default()
+    };
     let error = run(&plan_start(&with_forger, true, true).unwrap(), &fake)
         .0
         .unwrap_err();
-    assert!(error.contains("no forger was started"), "{error}");
+    assert!(error.contains("serves no API"), "{error}");
+    assert!(error.contains("nothing was stopped or started"), "{error}");
     assert!(!error.contains("--no-wait"), "{error}");
+    assert!(acts(&fake).is_empty(), "{:?}", acts(&fake));
+}
+
+#[test]
+fn restart_all_on_a_relay_that_serves_no_api_refuses_before_stopping_anything() {
+    let roles = [
+        known("heartwood", Role::Relay, true, Some(10)),
+        known("heartwood", Role::Forger, true, Some(11)),
+    ];
+    let fake = Fake {
+        no_api: true,
+        synced: true,
+        ..Fake::default()
+    };
+    let (done, lines) = run(&plan_restart(&roles), &fake);
+    let error = done.unwrap_err();
+    assert!(error.contains("serves no API"), "{error}");
+    assert!(error.contains("nothing was stopped or started"), "{error}");
+    assert!(acts(&fake).is_empty(), "{:?}", acts(&fake));
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+#[test]
+fn restart_all_of_a_relay_without_a_forger_still_runs_when_it_serves_no_api() {
+    let roles = [known("heartwood", Role::Relay, true, Some(10))];
+    let fake = Fake {
+        no_api: true,
+        ..Fake::default()
+    };
+    let (done, _) = run(&plan_restart(&roles), &fake);
+    assert_eq!(done, Ok(()));
+    assert_eq!(
+        acts(&fake),
+        [
+            "stop heartwood-devnet-relay",
+            "start heartwood-devnet-relay"
+        ]
+    );
 }
 
 #[test]
