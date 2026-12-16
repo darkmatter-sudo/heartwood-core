@@ -424,8 +424,39 @@ impl Indexing {
     }
 }
 
+/// What the indexer reads of its relay at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Heard {
+    /// A fresh answer: when it came (Unix ms) and the height it named.
+    Tip(i64, u32),
+    /// The relay answered recently with no error since, and that answer waits for its full
+    /// verification (the probe [`super::relay::Monitor::recheck_stale_relay`] makes): what was
+    /// last noted of the relay stands until the probe ends. The mark lasts at most as long as the
+    /// answer is recent, so a probe that never ends cannot keep an old state.
+    Probing,
+    /// Nothing of the relay: none configured, not a peer, or no recent good answer.
+    Lost,
+}
+
+/// What `peer` (the configured relay) tells at `now_ms`.
+fn heard(peer: &heartwood_p2p::peer::Peer, now_ms: i64) -> Heard {
+    match peer.fresh_tip(now_ms) {
+        Some((ping, height)) => Heard::Tip(ping, height),
+        None if peer.stale
+            && peer.sequential_errors == 0
+            && peer.state.is_some()
+            && peer.recently_pinged(now_ms) =>
+        {
+            Heard::Probing
+        }
+        None => Heard::Lost,
+    }
+}
+
 /// Note the relay's tip and whether the indexer's node is synced, once a second, while the
-/// indexer runs: `/indexer/status` reads it.
+/// indexer runs: `/indexer/status` reads it. While the relay's answer is being checked again
+/// ([`Heard::Probing`]) the last note stands, so the status does not show the relay as unknown
+/// for the length of each probe.
 async fn note_relay(
     index: Shared,
     peers: Arc<PeerRepository>,
@@ -442,11 +473,16 @@ async fn note_relay(
         if last.is_some() {
             monitor.recheck_stale_relay().await;
         }
-        let status = relay
+        let now = heartwood_kernel::SystemClock.now_ms();
+        let heard = relay
             .and_then(|ip| peers.get(ip))
-            .and_then(|peer| peer.with(|p| p.fresh_tip(heartwood_kernel::SystemClock.now_ms())));
-        let seen = status.map(|(_, height)| (height, follower.status().synced));
-        if let Some((ping, height)) = status
+            .map_or(Heard::Lost, |peer| peer.with(|p| heard(p, now)));
+        let seen = match heard {
+            Heard::Tip(_, height) => Some((height, follower.status().synced)),
+            Heard::Probing => last,
+            Heard::Lost => None,
+        };
+        if let Heard::Tip(ping, height) = heard
             && contact != Some(ping)
         {
             heartwood_kernel::info!("Indexer relay answered at {ping} Unix ms, height {height}");
@@ -477,6 +513,47 @@ async fn note_relay(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_relay_noted_stands_while_its_answer_is_checked_again() {
+        use heartwood_p2p::peer::Peer;
+        let now = 1_000_000_i64;
+        let mut peer = Peer::new([127, 0, 0, 9].into(), 1);
+        // Never answered: nothing of it.
+        assert_eq!(heard(&peer, now), Heard::Lost);
+        let header = heartwood_crypto::blocks::BlockHeader {
+            version: 1,
+            timestamp: 0,
+            height: 7,
+            previous_block: [0; 32],
+            number_of_transactions: 0,
+            total_fee: 0,
+            reward: 0,
+            payload_length: 0,
+            payload_root: [0; 32],
+            witness_root: [0; 32],
+            economics_hash: [0; 32],
+            producer: [0; 32],
+            max_height_previously_forged: 0,
+            max_height_prevoted: 0,
+            validator_set_hash: [0; 32],
+        };
+        let id = heartwood_crypto::blocks::BlockId::from_bytes([7; 32]);
+        peer.state = Some(heartwood_p2p::peer::PeerState { header, id });
+        peer.last_pinged = Some(now - 1_000);
+        peer.stale = false;
+        assert_eq!(heard(&peer, now), Heard::Tip(now - 1_000, 7));
+        // A fast answer above what was verified: marked for the probe, the note stands.
+        peer.stale = true;
+        assert_eq!(heard(&peer, now), Heard::Probing);
+        // A failed request since: the relay is lost.
+        peer.sequential_errors = 1;
+        assert_eq!(heard(&peer, now), Heard::Lost);
+        // A probe that never ends does not keep the note past the age of a recent answer.
+        peer.sequential_errors = 0;
+        let late = now - 1_000 + heartwood_p2p::peer::RECENTLY_PINGED_MS;
+        assert_eq!(heard(&peer, late), Heard::Lost);
+    }
 
     #[test]
     fn the_catch_up_warns_only_of_a_target_below_the_finalized_height() {
