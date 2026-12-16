@@ -304,7 +304,7 @@ pub fn write(path: &Path, record: &AnchorRecord) -> std::io::Result<()> {
     write_bytes(path, record.text().as_bytes())
 }
 
-/// The durable write of `bytes` to `path` ([`write`]), which the node's other files of its own
+/// The durable write of `bytes` to `path` ([`write()`]), which the node's other files of its own
 /// use as well.
 pub fn write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let temporary = temporary(path);
