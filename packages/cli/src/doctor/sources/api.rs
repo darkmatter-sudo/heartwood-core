@@ -52,7 +52,8 @@ pub struct ApiNetworkStatus {
     /// `sync_status.target_index`: the median of the connected peers' heights, capped by the
     /// relay's clock; absent when no peer reports a height.
     pub target_index: Option<u32>,
-    /// Whether `sync_status.stage` is `syncing`.
+    /// Whether `sync_status.stage` is `syncing`. The stages `idle` and `upgrade_required` (a relay
+    /// that holds below an activation its software does not know) are not.
     pub syncing: bool,
     /// `sync_status.synced`.
     pub synced: bool,
@@ -68,7 +69,7 @@ pub struct ApiNetworkStatus {
     pub peers: Option<Vec<ApiPeer>>,
     /// `metadata.unknown_activation`: the activation seated validators announce that the relay's
     /// software does not know. A relay of a release that does not report it, and an answer that
-    /// does not read as one, give none.
+    /// does not read as one, give none. A status in the stage `upgrade_required` always has one.
     pub activation: Option<ApiActivation>,
 }
 
@@ -84,8 +85,8 @@ pub struct ApiActivation {
     pub seats: u32,
     /// The network's seats.
     pub of: u32,
-    /// Whether the relay holds below it (`upgrade_required`); a relay that does not say holds
-    /// nothing.
+    /// Whether the relay holds below it: `sync_status.stage` is `upgrade_required` or the
+    /// announcement says `upgrade_required`; a relay that does not say holds nothing.
     pub held: bool,
 }
 
@@ -345,10 +346,21 @@ pub fn read_network_status(
     let answer = document(context, "/network/status", &common(network))?;
     shaped(&answer, |answer| {
         let sync = answer.get("sync_status")?;
-        let syncing = match sync.get("stage")?.as_str()? {
+        let stage = sync.get("stage")?.as_str()?;
+        let syncing = match stage {
             "syncing" => true,
-            "idle" => false,
+            "idle" | "upgrade_required" => false,
             _ => return None,
+        };
+        // A relay that holds below an activation says so in its stage, and its status always
+        // carries the announcement; one that does not is not read.
+        let activation = match (stage == "upgrade_required", activation(answer)) {
+            (true, Some(announced)) => Some(ApiActivation {
+                held: true,
+                ..announced
+            }),
+            (true, None) => return None,
+            (false, announced) => announced,
         };
         let parse_peers = |v: &Value, key: &str| v.get(key)?.as_array()?.iter().map(peer).collect();
         Some(ApiNetworkStatus {
@@ -361,7 +373,7 @@ pub fn read_network_status(
             genesis_id: text(answer.get("genesis_block_identifier")?, "hash")?,
             chain_id: answer.pointer("/metadata/chain_id")?.as_u64()?,
             peers: optional(answer, "peers", parse_peers)?,
-            activation: activation(answer),
+            activation,
         })
     })
 }
