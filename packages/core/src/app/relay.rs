@@ -1597,7 +1597,7 @@ mod tests {
     /// A scratch root with `data/run`, `temp` (mode 755) and the pool's file in `data/pool`.
     fn pool_scratch(name: &str) -> (PathBuf, PathBuf, heartwood_pool::Options) {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!(
+        let root = crate::app::testing::scratch_base().join(format!(
             "heartwood-pool-marker-{name}-{}",
             std::process::id()
         ));
