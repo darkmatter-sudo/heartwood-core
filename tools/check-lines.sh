@@ -1011,7 +1011,9 @@ CHECKS=(
     # Passphrase advice per starting command, seed flag refusals and the readers' known keys (13,221).
     # heartwood-core goes from 13,250 to 13,450 for the relay's hold below an announced activation (the file that keeps the
     # statements, the node's and the forger link's reads of the hold, the status answer); it measures 13,446.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13450"
+    # heartwood-core goes from 13,450 to 13,500 for the indexer's note of its relay kept while the relay's answer is
+    # checked again; it measures 13,468, nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13500"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
