@@ -277,8 +277,8 @@ block for round 1. The new round's first block is the next height. The start doe
    Fewer unresigned validators than seats cannot happen (a resignation that would leave fewer than
    `activeValidators` is refused, and the genesis block registers exactly that many); if it does
    the node stops with the refusal `round_start_failed`.
-3. Enact the pending consensus keys whose enactment round is this round (`operations.md`,
-   `VALIDATOR_UPDATE`): from this round the pending key is the validator's consensus key.
+3. Enact the pending consensus keys that are due at this round start (`operations.md`,
+   `VALIDATOR_UPDATE`, which gives the rule for rounds by height and for rounds by slot): from this round the pending key is the validator's consensus key.
 4. Compute the forging order: the shuffle of the seated validators, in rank order, for this round
    number.
 5. Start the round's count of produced blocks at zero.

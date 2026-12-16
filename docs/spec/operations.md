@@ -486,6 +486,17 @@ replaced consensus key stays reserved. Reverting across the enactment restores t
 | 159 (last block of round 3) | 3 | 213 |
 | 160 | 4 | 213 |
 
+On a chain that counts its rounds by slot (`finality.roundsBySlot`, `docs/finality.md` section 3.2) the round of a
+block follows from its slot, and a round can hold fewer than `L` blocks, or none, so `h` = `r × L` does not
+identify the last block of a round, and the table above does not apply as it stands. The enactment is then
+decided at the round start, which is the beginning of the block that opens a round. A pending key that was
+carried by a block other than the parent of the opening block is enacted at the first round start after its
+carrying block. A pending key carried by the parent of the opening block (the last block of the parent's round)
+is enacted at that round start only if the opened round is at least two rounds after the parent's round, that
+is, if a whole round held no block in between; otherwise it waits for the next round start. A round with no
+block therefore does not postpone the key further. When every round holds `L` blocks this gives the table
+above.
+
 ### 7.10 `MULTISIG_REGISTER` (2 / 5)
 
 Body: `u8 threshold ‖ u8 count ‖ count × public_key`, 2 + 1,955 `count` bytes (9,777 for five members).

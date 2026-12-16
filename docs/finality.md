@@ -761,9 +761,13 @@ On a network that enforces finality the key history is consensus state: the fina
 for every registered validator, each consensus key it has replaced, in the order it was replaced, with the first and
 the last round in which it was in force. A key is added at the round start that enacts its successor and is never
 removed; the current and the pending key stay in the `validators` section. A witness of a header at height `h` is
-verified under the key that was in force for the producer in `h`'s round: the current key, or the history entry whose
-rounds include it. A header at a height whose round is not yet reached, or before the producer's registration, has no
-key and is refused.
+verified under the key that was in force for the producer in the round of the header: the current key, or the history entry
+whose rounds include it. The round of the header is the round of its own slot, counted as in section 3.2 (by height
+before the first activation, by slot from it). The current key is in force from
+the first round of that key: the round of the block that registered the validator, or the round that enacted it. Each
+history entry holds a key that was replaced, with the first and last round in which it was in force, the first
+entry starting at the round of the registration. A header at a height below the producer's registration, or in a round
+that neither the current key nor a history entry covers, has no key and is refused.
 
 ### 9.2 Carrying it
 
