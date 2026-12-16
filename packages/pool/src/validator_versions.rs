@@ -111,7 +111,9 @@ fn tagged(text: &str) -> Option<(&str, Option<String>, (u32, u16))> {
         (Some("r"), Some(pre)) => Some(format!("v{base}-{pre}")),
         _ => return None,
     };
-    let release_ok = release.as_deref().is_none_or(|stamp| release_pair(base, stamp));
+    let release_ok = release
+        .as_deref()
+        .is_none_or(|stamp| release_pair(base, stamp));
     (triple(base) && release_ok).then_some((base, release, (height, version)))
 }
 
@@ -282,7 +284,11 @@ mod tests {
             assert_eq!(earlier_reading(&signed), (signed.as_str(), None));
         }
         // A release the compact form cannot rebuild, or one that leaves no room, is dropped.
-        for release in ["v0.2.9-testnet.1", "0.3.0-testnet.1", "v0.3.0-abcdefghijklmnop"] {
+        for release in [
+            "v0.2.9-testnet.1",
+            "0.3.0-testnet.1",
+            "v0.3.0-abcdefghijklmnop",
+        ] {
             let (signed, label) = announcement("0.3.0", Some(release), at, 32);
             assert_eq!((signed.as_str(), label), ("0.3.0+at.36000.3", None));
             let entry = entry(&signed);
@@ -348,7 +354,10 @@ mod tests {
         // The release form is read as before.
         let entry = entry("0.2.0+hw.v0.2.0-testnet.1");
         let (version, release) = entry.announced_version();
-        assert_eq!((version, release.as_deref()), ("0.2.0", Some("v0.2.0-testnet.1")));
+        assert_eq!(
+            (version, release.as_deref()),
+            ("0.2.0", Some("v0.2.0-testnet.1"))
+        );
         assert_eq!(entry.activation(), None);
     }
 

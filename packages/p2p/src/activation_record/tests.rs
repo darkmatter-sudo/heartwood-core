@@ -7,8 +7,6 @@ const OWN: Own = Own {
     protocol: 2,
     next: None,
 };
-/// The node's round in the tests.
-const NOW: u64 = 700;
 
 fn id(n: u16) -> NodeId {
     let mut bytes = [0u8; 32];
@@ -47,7 +45,7 @@ fn nothing_known(_: u32, _: u16) -> bool {
 }
 
 fn count(record: &ActivationRecord, seated: &[SeatKeys]) -> Vec<Announced> {
-    record.tally((OWN, NOW), seated, 53, &nothing_known)
+    record.tally(OWN, seated, 53, &nothing_known)
 }
 
 #[test]
@@ -114,7 +112,7 @@ fn a_known_activation_or_one_at_or_below_the_own_protocol_is_not_counted() {
     record.note(id(1), &hello(id(1), 2, Some((40_000, 2))), &seated, OWN);
     // The node's milestones schedule A.
     let known = |height: u32, version: u16| (height, version) == A;
-    assert!(record.tally((OWN, NOW), &seated, 53, &known).is_empty());
+    assert!(record.tally(OWN, &seated, 53, &known).is_empty());
     // The node announces A itself.
     let announcing = Own {
         protocol: 2,
@@ -122,7 +120,7 @@ fn a_known_activation_or_one_at_or_below_the_own_protocol_is_not_counted() {
     };
     assert!(
         record
-            .tally((announcing, NOW), &seated, 53, &nothing_known)
+            .tally(announcing, &seated, 53, &nothing_known)
             .is_empty()
     );
     // The node already runs version 3.
@@ -132,7 +130,7 @@ fn a_known_activation_or_one_at_or_below_the_own_protocol_is_not_counted() {
     };
     assert!(
         record
-            .tally((crossed, NOW), &seated, 53, &nothing_known)
+            .tally(crossed, &seated, 53, &nothing_known)
             .is_empty()
     );
     assert_eq!(count(&record, &seated)[0].seats, 1);
@@ -346,19 +344,27 @@ fn a_seat_that_crossed_the_activation_it_announced_still_names_it() {
     assert_eq!(record.stated(id(0)), None);
 }
 
-/// Note that validator `n`'s verified attestation of `round` announces `activation`, in [`NOW`].
+/// Note that validator `n`'s verified attestation of `round` announces `activation`.
 fn attest(record: &ActivationRecord, n: u16, round: u32, activation: Option<(u32, u16)>) -> bool {
     let seated = unmatched(53);
-    record.note_attested((validator(n), round), activation, &seated, OWN, &nothing_known, NOW)
+    record.note_attested(
+        (validator(n), round),
+        activation,
+        &seated,
+        OWN,
+        &nothing_known,
+    )
 }
 
 /// `seats` validators whose registered node keys no relay presents, as on a network whose relays
 /// host validators that registered other keys.
 fn unmatched(seats: u16) -> Vec<SeatKeys> {
-    (0..seats).map(|n| (validator(n), vec![id(5_000 + n)])).collect()
+    (0..seats)
+        .map(|n| (validator(n), vec![id(5_000 + n)]))
+        .collect()
 }
 
-const ROUND: u32 = NOW as u32;
+const ROUND: u32 = 700;
 
 #[test]
 fn thirty_five_seats_that_attest_the_activation_do_not_hold_and_thirty_six_do() {
@@ -388,8 +394,14 @@ fn attestations_of_validators_that_hold_no_seat_count_for_nothing() {
         record.note(id(n), &hello(id(n), 2, Some(A)), &seated, OWN);
     }
     assert!(count(&record, &seated).is_empty());
-    assert!(record.entries().is_empty(), "unregistered keys are not kept");
-    assert!(record.contents().attested.is_empty(), "nor unseated validators");
+    assert!(
+        record.entries().is_empty(),
+        "unregistered keys are not kept"
+    );
+    assert!(
+        record.contents().attested.is_empty(),
+        "nor unseated validators"
+    );
     // Each seat's own attestation counts, whoever carried all of them.
     for n in 0..53 {
         attest(&record, n, ROUND, Some(A));
@@ -451,17 +463,17 @@ fn an_older_attestation_never_replaces_a_newer_one_and_a_newer_one_without_the_t
 }
 
 #[test]
-fn an_attestation_more_than_five_rounds_old_counts_no_more() {
+fn a_validator_that_leaves_its_seat_is_let_go() {
     let seated = unmatched(53);
     let record = ActivationRecord::new();
-    let at = |n: u16, round: u32| (validator(n), round);
-    record.note_attested(at(0, ROUND - 6), Some(A), &seated, OWN, &nothing_known, NOW - 6);
-    record.note_attested(at(1, ROUND - 5), Some(A), &seated, OWN, &nothing_known, NOW - 5);
-    assert_eq!(count(&record, &seated)[0].seats, 1, "five rounds old counts");
-    // The next note lets the stale one go, and that is a change to keep.
-    assert!(attest(&record, 2, ROUND, None));
+    attest(&record, 0, ROUND, Some(A));
+    attest(&record, 1, ROUND, Some(A));
+    // Validator 0 is no longer seated: the next note lets it go, and that is a change to keep.
+    let fewer: Vec<SeatKeys> = seated[1..].to_vec();
+    assert!(record.note_attested((validator(2), ROUND), None, &fewer, OWN, &nothing_known));
     assert_eq!(record.attested(&validator(0)), None);
     assert_eq!(record.contents().attested.len(), 1);
+    assert_eq!(count(&record, &seated)[0].seats, 1);
 }
 
 #[test]
@@ -470,13 +482,13 @@ fn an_attested_activation_the_node_knows_or_at_or_below_its_own_protocol_is_not_
     let known = |height: u32, version: u16| (height, version) == A;
     let at = (validator(0), ROUND);
     let seated = unmatched(53);
-    assert!(!record.note_attested(at, Some(A), &seated, OWN, &known, NOW));
+    assert!(!record.note_attested(at, Some(A), &seated, OWN, &known));
     assert!(!attest(&record, 1, ROUND, Some((40_000, 2))));
     let announcing = Own {
         protocol: 2,
         next: Some(A),
     };
-    assert!(!record.note_attested(at, Some(A), &seated, announcing, &nothing_known, NOW));
+    assert!(!record.note_attested(at, Some(A), &seated, announcing, &nothing_known));
     assert!(record.contents().attested.is_empty());
     assert!(count(&record, &unmatched(53)).is_empty());
 }
@@ -490,7 +502,11 @@ fn the_attested_words_come_back_as_they_were_kept() {
     }
     attest(&record, 0, ROUND, None);
     let kept = record.contents();
-    assert_eq!(kept.attested.len(), 39, "a word that names nothing is not kept");
+    assert_eq!(
+        kept.attested.len(),
+        39,
+        "a word that names nothing is not kept"
+    );
     let again = ActivationRecord::holding(supermajority);
     again.restore(kept.clone());
     assert_eq!(again.contents(), kept);

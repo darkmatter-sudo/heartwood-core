@@ -251,7 +251,11 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-            assert_eq!(read(&path, 7, &GENESIS), Kept::default(), "readable by others");
+            assert_eq!(
+                read(&path, 7, &GENESIS),
+                Kept::default(),
+                "readable by others"
+            );
         }
         let malformed = br#"{"format":1,"chainId":7,"genesisHash":"x","stated":[]}"#;
         assert!(parse(malformed, 7, &GENESIS).is_err());
@@ -259,7 +263,9 @@ mod tests {
         let text = empty.replace("\"stated\":[]", "\"stated\":[{\"nodeId\":\"01\"}]");
         assert!(parse(text.as_bytes(), 7, &GENESIS).is_err());
         // The second format must list its attestations, each one whole.
-        let none = empty.replace(",\"attested\":[]", "").replace("\"attested\":[],", "");
+        let none = empty
+            .replace(",\"attested\":[]", "")
+            .replace("\"attested\":[],", "");
         assert!(parse(none.as_bytes(), 7, &GENESIS).is_err());
         let cut = empty.replace("\"attested\":[]", "\"attested\":[{\"round\":3}]");
         assert!(parse(cut.as_bytes(), 7, &GENESIS).is_err());

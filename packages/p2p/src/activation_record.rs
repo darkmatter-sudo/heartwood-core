@@ -18,10 +18,10 @@
 //!
 //! A seat's own word is the second source: a forger whose milestones schedule `A` names it in the
 //! version text of the online attestation its consensus key signs (`+at.<H>.<v>`). Whichever peer
-//! carried it, the node verified that signature ([`crate::attestation`]), so a seated validator
-//! counts toward `A` when its newest verified attestation names `A` and is no more than
-//! [`ATTESTED_ROUNDS`] rounds older than the node's round. A newer attestation of the validator
-//! replaces its word, an older one never does. A seat counts once, whichever source vouches for it.
+//! carried it, the node verified that signature in its round or the next ([`crate::attestation`]),
+//! so a seated validator counts toward `A` when its newest verified attestation names `A`. A newer
+//! attestation of the validator replaces its word, an older one never does. A seat counts once,
+//! whichever source vouches for it.
 //!
 //! When at least the finality supermajority of the seats (36 of 53) announce the same activation,
 //! the node holds: it applies no block at or above the activation's height and its forgers sign
@@ -115,18 +115,6 @@ pub struct Attested {
     pub round: u32,
     /// The activation it announces, by height and protocol version.
     pub activation: Option<(u32, u16)>,
-}
-
-/// The rounds after which a validator's attestation no longer counts toward an activation: the
-/// rounds the online record keeps an announcement (`ERR_OFFLINE`). The round of a held node does
-/// not move, so a hold keeps its seats.
-pub const ATTESTED_ROUNDS: u64 = 5;
-
-impl Attested {
-    /// Whether the attestation still counts in the node's round `now`.
-    fn fresh(&self, now: u64) -> bool {
-        u64::from(self.round).saturating_add(ATTESTED_ROUNDS) >= now
-    }
 }
 
 /// What the record keeps across restarts: the peers' statements and the activations seated
@@ -256,11 +244,11 @@ impl ActivationRecord {
     }
 
     /// Note that `validator`'s attestation of `round`, verified, announces `activation` (none when
-    /// its version text names none), in the node's round `now`, against `own` and the activations
-    /// `known` to the node's milestones. Only the validators of `seated` are kept. An attestation
-    /// older than the one held for the validator changes nothing; a newer one replaces it, and one
-    /// that announces nothing unknown keeps only its round. Attestations too old to count are let
-    /// go. Whether what counts changed.
+    /// its version text names none), against `own` and the activations `known` to the node's
+    /// milestones. Only the validators of `seated` are kept, and the others are let go. An
+    /// attestation older than the one held for the validator changes nothing; a newer one replaces
+    /// it, and one that announces nothing unknown keeps only its round. Whether what the record
+    /// keeps changed.
     pub fn note_attested(
         &self,
         (validator, round): (Address, u32),
@@ -268,30 +256,24 @@ impl ActivationRecord {
         seated: &[SeatKeys],
         own: Own,
         known: &dyn Fn(u32, u16) -> bool,
-        now: u64,
     ) -> bool {
         let activation = activation.filter(|&(height, version)| {
             version > own.protocol && own.next != Some((height, version)) && !known(height, version)
         });
         let mut entries = self.lock();
         let before = entries.contents_of(&validator);
-        let mut changed = (entries.attested.values())
-            .any(|held| held.activation.is_some() && !held.fresh(now));
-        entries.attested.retain(|_, held| held.fresh(now));
+        let is_seated = |held: &Address| seated.iter().any(|(seat, _)| seat == held);
+        let mut changed = (entries.attested.iter())
+            .any(|(held, word)| word.activation.is_some() && !is_seated(held));
+        entries.attested.retain(|held, _| is_seated(held));
         let held = entries.attested.get(&validator).copied();
         if held.is_some_and(|held| held.round > round) {
             return changed;
         }
         let word = Attested { round, activation };
         let room = held.is_some() || entries.attested.len() < MOST;
-        match seated.iter().any(|(seat, _)| *seat == validator) {
-            true if room && (activation.is_some() || held.is_some()) => {
-                entries.attested.insert(validator, word);
-            }
-            true => {}
-            false => {
-                entries.attested.remove(&validator);
-            }
+        if is_seated(&validator) && room && (activation.is_some() || held.is_some()) {
+            entries.attested.insert(validator, word);
         }
         changed |= before != entries.contents_of(&validator);
         changed
@@ -349,22 +331,18 @@ impl ActivationRecord {
 
     /// The activations the statements and the attestations announce that `own` does not know and
     /// `known` does not have, each with the seated validators of `seated` that count toward it, of
-    /// `of` seats, in the node's round `now`: the most seats first, then the lowest height. A seat
-    /// counts once, by its relay's statement or by its own attestation.
+    /// `of` seats: the most seats first, then the lowest height. A seat counts once, by its
+    /// relay's statement or by its own attestation.
     pub fn tally(
         &self,
-        (own, now): (Own, u64),
+        own: Own,
         seated: &[SeatKeys],
         of: u32,
         known: &dyn Fn(u32, u16) -> bool,
     ) -> Vec<Announced> {
         let entries = self.lock();
         let Entries { stated, attested } = &*entries;
-        let word = |validator: &Address| {
-            (attested.get(validator))
-                .filter(|held| held.fresh(now))
-                .and_then(|held| held.activation)
-        };
+        let word = |validator: &Address| attested.get(validator).and_then(|held| held.activation);
         let mut candidates: Vec<(u32, u16)> = (stated.values())
             .filter_map(|stated| stated.next)
             .chain(seated.iter().filter_map(|(validator, _)| word(validator)))
@@ -415,8 +393,8 @@ impl ActivationRecord {
         }
     }
 
-    /// [`ActivationRecord::note_attested`] over `chain`: `own` is its tip's, the activations its
-    /// milestones schedule are known, and the round is its node's. The attestation was verified
+    /// [`ActivationRecord::note_attested`] over `chain`: the seated validators are its round's,
+    /// `own` is its tip's and the activations its milestones schedule are known. The attestation was verified
     /// against `chain` ([`crate::attestation`]). A change is kept and the hold judged again.
     pub fn attested_on(
         &self,
@@ -426,9 +404,8 @@ impl ActivationRecord {
     ) {
         let milestones = chain.milestones();
         let known = |height: u32, version: u16| scheduled(milestones, height, version);
-        let now = crate::attestation::node_round(chain);
         let seated = seat_keys(chain);
-        if self.note_attested(attestation, activation, &seated, own(chain), &known, now) {
+        if self.note_attested(attestation, activation, &seated, own(chain), &known) {
             self.changed(chain);
         }
     }
@@ -447,8 +424,7 @@ impl ActivationRecord {
     pub fn announced(&self, chain: &dyn ChainView) -> Vec<Announced> {
         let milestones = chain.milestones();
         let known = |height: u32, version: u16| scheduled(milestones, height, version);
-        let now = crate::attestation::node_round(chain);
-        self.tally((own(chain), now), &seat_keys(chain), milestones.seats(), &known)
+        self.tally(own(chain), &seat_keys(chain), milestones.seats(), &known)
     }
 
     /// The hold the statements make over `chain`, kept for [`ActivationRecord::hold`]: the lowest

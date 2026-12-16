@@ -675,7 +675,10 @@ mod tests {
         assert_eq!(announced_activation(&[]), None);
         // The genesis entry sets the first version: no activation.
         assert_eq!(announced_activation(&[(1, 2)]), None);
-        assert_eq!(announced_activation(&[(1, 2), (36_000, 3)]), Some((36_000, 3)));
+        assert_eq!(
+            announced_activation(&[(1, 2), (36_000, 3)]),
+            Some((36_000, 3))
+        );
         assert_eq!(
             announced_activation(&[(1, 1), (3, 2), (5, 3), (7, 4)]),
             Some((7, 4))
@@ -689,7 +692,10 @@ mod tests {
         // The same milestones give the same text every round, before and after the height.
         let schedule = [(1, 2), (36_000, 3)];
         let text = crate::signed_version(announced_activation(&schedule)).0;
-        assert_eq!(text, crate::signed_version(announced_activation(&schedule)).0);
+        assert_eq!(
+            text,
+            crate::signed_version(announced_activation(&schedule)).0
+        );
     }
 
     #[test]
