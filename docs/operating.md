@@ -717,13 +717,14 @@ Current public testnet seed entries (address, port `17668`, and pinned 64-hex `n
 
 On a second machine of its own, with a separate token so that it does not collide with the first
 machine's instance, the follower's steps are: `config publish --token follower --network devnet-guide`,
-copy the network's `crypto` directory, write its `peers.json` with the first machine's address and node
-id, bind the first machine's relay to a reachable address (`HEARTWOOD_P2P_HOST`, default `0.0.0.0` in the
-template), and start it:
+copy the network's `crypto` directory, make its node key (`config node-key`, as in section 6), write its
+`peers.json` with the first machine's address and node id, bind the first machine's relay to a reachable
+address (`HEARTWOOD_P2P_HOST`, default `0.0.0.0` in the template), and start it:
 
 ```text
 heartwood config publish --token follower --network devnet-guide
 scp -r ~/.config/heartwood/devnet-guide/crypto forger-host:.config/follower/devnet-guide/
+heartwood config node-key --token follower --network devnet-guide
 heartwood env set --token follower --network devnet-guide --key HEARTWOOD_P2P_ALLOW_PRIVATE_IP_RANGES --value true
 heartwood relay start --token follower --network devnet-guide
 ```
