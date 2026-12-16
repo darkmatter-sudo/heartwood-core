@@ -45,7 +45,12 @@ pub fn state(input: &CheckInput<'_>) -> Vec<Finding> {
             let (at, protocol) = (announced.height, announced.protocol_version);
             let (seats, of) = (announced.seats, announced.of);
             let facts = ints!(height, at, protocol, seats, of);
-            return Ok((Chain, (Warn, "activation-announced"), facts));
+            // Enough seats announce it, and the relay holds below it.
+            let verdict = match announced.held {
+                true => (Fail, "upgrade-required"),
+                false => (Warn, "activation-announced"),
+            };
+            return Ok((Chain, verdict, facts));
         }
         // Only a relay far behind needs the log to tell a first sync from a fall.
         let verdict = match (status.synced, blocks > ROUND, synced_once(view)) {

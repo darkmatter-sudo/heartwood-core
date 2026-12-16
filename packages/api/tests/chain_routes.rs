@@ -155,6 +155,8 @@ async fn the_status_names_the_tip_the_genesis_block_and_the_sync_state() {
             protocol_version: 3,
             seats: 40,
             of: 53,
+            quorum: 36,
+            upgrade_required: false,
         }),
     });
     let (_, body) = served
@@ -166,7 +168,36 @@ async fn the_status_names_the_tip_the_genesis_block_and_the_sync_state() {
     );
     assert_eq!(
         body["metadata"]["unknown_activation"],
-        json!({ "height": 36_000, "protocol_version": 3, "seats": 40, "of": 53 })
+        json!({
+            "height": 36_000, "protocol_version": 3, "seats": 40, "of": 53, "quorum": 36,
+            "upgrade_required": false,
+        })
+    );
+
+    // Held for it: not synced and stage `upgrade_required`, even level with the peers and idle.
+    served.peers.set_sync(SyncView {
+        syncing: false,
+        target_height: Some(4),
+        far_behind: false,
+        unknown_activation: Some(UnknownActivation {
+            height: 5,
+            protocol_version: 3,
+            seats: 36,
+            of: 53,
+            quorum: 36,
+            upgrade_required: true,
+        }),
+    });
+    let (_, body) = served
+        .ask("/network/status", json!({ "metadata": {} }))
+        .await;
+    assert_eq!(
+        body["sync_status"],
+        json!({ "current_index": 4, "target_index": 4, "stage": "upgrade_required", "synced": false })
+    );
+    assert_eq!(
+        body["metadata"]["unknown_activation"]["upgrade_required"],
+        json!(true)
     );
     served.node.stop().expect("a clean stop");
 }

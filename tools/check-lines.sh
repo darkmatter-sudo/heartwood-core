@@ -811,7 +811,9 @@ CHECKS=(
     # Election milestone, historical reads, proof boundaries and pool previews. Measured 11,204 lines, rounded up to 11,250.
     # heartwood-blockchain goes from 12,300 to 12,350 for the store identity message that names both geneses and the
     # remedy; it measures 12,312.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12350"
+    # heartwood-blockchain goes from 12,350 to 12,400 for the hold below an activation the seats announce (the verdict, the
+    # gate of a block and of a branch, the follower's pause and the quorum); it measures 12,369.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12400"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
@@ -869,7 +871,9 @@ CHECKS=(
     # Protocol and software checks across a live upgrade, including queued requests and responses (14,260).
     # heartwood-p2p goes from 14,400 to 14,600 for the record of the activations seated validators announce (what each
     # peer's hello states, kept by node id, counted in seats) and its notes on both sides of the hello; it measures 14,558.
-    "heartwood-p2p:packages/p2p/src !packages/p2p/src/testing:14600"
+    # heartwood-p2p goes from 14,600 to 14,750 for the hold that record makes at the finality supermajority of the seats
+    # (its judgement, its log, the kept statements and the refusal of the forger's round); it measures 14,713.
+    "heartwood-p2p:packages/p2p/src !packages/p2p/src/testing:14750"
     "heartwood-p2p client side:packages/p2p/src/nes packages/p2p/src/transport.rs packages/p2p/src/connector.rs packages/p2p/src/rate_limiter.rs packages/p2p/src/utils packages/p2p/src/peer.rs packages/p2p/src/repository.rs packages/p2p/src/communicator.rs packages/p2p/src/attestation.rs packages/p2p/src/processor.rs packages/p2p/src/scoring.rs packages/p2p/src/verifier.rs packages/p2p/src/nsect.rs packages/p2p/src/monitor.rs packages/p2p/src/chunk_cache.rs packages/p2p/src/download.rs packages/p2p/src/broadcaster.rs packages/p2p/src/seeds.rs packages/p2p/src/diversity.rs packages/p2p/src/options.rs packages/p2p/src/view.rs packages/p2p/src/seams.rs packages/p2p/src/errors.rs packages/p2p/src/lib.rs:"
     "heartwood-p2p TLS profile (wire v2):packages/p2p/src/tls:"
     "heartwood-p2p server transport:packages/p2p/src/server !packages/p2p/src/server/controllers packages/p2p/src/node_services.rs packages/p2p/src/devnet.rs:"
@@ -882,7 +886,8 @@ CHECKS=(
     # heartwood-api goes from 6,350 to 6,700 for the per-client bounds of the security fixes (the body budget share, the
     # work places, the heavy request, the idle shed at the connection cap and the clock-step window); it measures 6,673.
     # Election milestone, roster eligibility and finality views. Measured 6,742 lines, rounded up to 6,750.
-    "heartwood-api:packages/api/src:6950"
+    # heartwood-api goes from 6,950 to 7,000 for the upgrade_required stage and the hold's fields of the status; it measures 6,960.
+    "heartwood-api:packages/api/src:7000"
     # heartwood-indexer is new: its own database, the follower and observer, the search routes, the event stream and
     # the served HTTP surface; it measures 5,515.
     # heartwood-indexer goes from 5,700 to 7,750 for the measurements (declarations, terms, shares, reliability, snapshots); it measures 7,694.
@@ -1004,7 +1009,9 @@ CHECKS=(
     # Key-file errors, forger start refusals, and relay and service messages (12,465 lines).
     # The election upgrade check, committed tip and peer refresh at activation (12,686).
     # Passphrase advice per starting command, seed flag refusals and the readers' known keys (13,221).
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13250"
+    # heartwood-core goes from 13,250 to 13,450 for the relay's hold below an announced activation (the file that keeps the
+    # statements, the node's and the forger link's reads of the hold, the status answer); it measures 13,446.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13450"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"

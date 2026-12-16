@@ -84,6 +84,9 @@ pub struct ApiActivation {
     pub seats: u32,
     /// The network's seats.
     pub of: u32,
+    /// Whether the relay holds below it (`upgrade_required`); a relay that does not say holds
+    /// nothing.
+    pub held: bool,
 }
 
 /// The activation in `status`'s `metadata.unknown_activation`, when it reads as one.
@@ -94,6 +97,7 @@ fn activation(status: &Value) -> Option<ApiActivation> {
         protocol_version: number(announced, "protocol_version")?,
         seats: number(announced, "seats")?,
         of: number(announced, "of")?,
+        held: (announced.get("upgrade_required")).and_then(Value::as_bool) == Some(true),
     })
 }
 

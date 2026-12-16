@@ -1105,6 +1105,16 @@ const CALLS: &[(&str, &str, Class)] = &[
         Class::Untyped,
     ),
     ("core/src/app/relay.rs", "{warning}", Class::Untyped),
+    (
+        "core/src/app/activation_file.rs",
+        "Could not write the record of announced activations to {}: {error}",
+        Class::Untyped,
+    ),
+    (
+        "core/src/app/activation_file.rs",
+        "Ignored the record of announced activations {}: {why}",
+        Class::Untyped,
+    ),
     // The start-up self-test's refusal: the name of a refused variable or the id of a failed
     // vector, both the node's own.
     ("core/src/selftest.rs", "{refusal}", Class::Untyped),

@@ -2981,7 +2981,8 @@
             "type": "string",
             "enum": [
               "idle",
-              "syncing"
+              "syncing",
+              "upgrade_required"
             ]
           },
           "synced": {
@@ -3557,7 +3558,7 @@
               },
               "unknown_activation": {
                 "type": "object",
-                "description": "On a relay: the activation seated validators announce in their hellos that the relay's software does not know, the one the most seats announce; absent when there is none.",
+                "description": "On a relay: the activation seated validators announce in their hellos that the relay's software does not know: the one the relay holds for, else the one the most seats announce; absent when there is none. With `upgrade_required` the relay holds: at least `quorum` seats (the finality supermajority) announce it and the relay's next block is at or above `height`, so it applies no block and its forgers sign nothing until it runs software that knows the activation.",
                 "properties": {
                   "height": {
                     "type": "integer",
@@ -3574,13 +3575,22 @@
                   "of": {
                     "type": "integer",
                     "minimum": 1
+                  },
+                  "quorum": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "upgrade_required": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "height",
                   "protocol_version",
                   "seats",
-                  "of"
+                  "of",
+                  "quorum",
+                  "upgrade_required"
                 ]
               }
             },
