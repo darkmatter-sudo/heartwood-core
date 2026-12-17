@@ -908,8 +908,9 @@ impl Pool {
     /// Put back the transactions of a reverted block, in their order, ahead of what their senders
     /// already have in the pool. They were valid in a block, so their signatures and the offline
     /// rule are not judged again; the rules of the state are (the fee floor among them), in
-    /// sequence on the confirmed state the revert left, and the first transaction of a sender
-    /// that no longer applies ends that sender's queue there. The pool's limits hold: a sender's
+    /// sequence on the confirmed state the revert left. A re-added transaction whose nonce the
+    /// confirmed state has used is dropped first, and what the sender holds stays; the first
+    /// transaction of a sender that no longer applies ends that sender's queue there. The pool's limits hold: a sender's
     /// share and the pool's size cut the sender's queue, the re-added run first and then what it
     /// held, and what follows the cut goes. A claim comes back only when
     /// its holder has nothing in the pool, and a transaction of a holder puts a pending claim
@@ -973,6 +974,14 @@ impl Pool {
                             && self.index.claim_for(&holder).is_none()
                     })
             });
+            // A nonce the confirmed state has used is done with, as in a clean-up: what the sender
+            // holds after it does not depend on it and stays.
+            let Some(ledger) = views.confirmed() else {
+                // The view could not be built: leave the sender as it was.
+                continue;
+            };
+            let used = confirmed_nonce(ledger, &sender);
+            reverted.retain(|transaction| transaction.unsigned().nonce > used);
             let held: Vec<Pooled> = self.index.queue(&sender).into_iter().cloned().collect();
             // The sender's share and the pool's size cut the run; what follows the cut cannot
             // apply without it and goes too.
