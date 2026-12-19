@@ -16,7 +16,7 @@
 
 use std::cmp::Ordering;
 use std::future::Future;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -92,12 +92,12 @@ impl Deadline {
 
 /// The connection to peers: one nes session per peer IP.
 pub trait PeerTransport: Send + Sync {
-    /// Send `payload` on `route` to the peer at `address` and wait for the response's payload. A
+    /// Send `payload` on `route` to `peer` and wait for the response's payload. A
     /// session to the IP is opened first when there is none; the session's receive limit becomes
     /// `max_payload` and its request timeout `timeout`.
     fn emit(
         &self,
-        address: SocketAddr,
+        peer: &SharedPeer,
         route: RouteId,
         payload: Vec<u8>,
         timeout: Duration,

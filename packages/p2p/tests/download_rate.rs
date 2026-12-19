@@ -74,7 +74,7 @@ struct Paced {
 impl PeerTransport for Paced {
     async fn emit(
         &self,
-        address: SocketAddr,
+        peer: &SharedPeer,
         route: RouteId,
         payload: Vec<u8>,
         timeout: Duration,
@@ -84,7 +84,7 @@ impl PeerTransport for Paced {
         let request = blocks::get_blocks_decode_request(&payload).expect("a getBlocks request");
         let from = request.last_block_height.unwrap_or(0);
         let limit = request.block_limit.unwrap_or(0);
-        let ip = address.ip();
+        let ip = peer.ip();
         self.asked
             .lock()
             .unwrap()

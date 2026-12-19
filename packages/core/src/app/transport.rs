@@ -158,13 +158,13 @@ impl KnownIds {
 
     /// Select a pin under the same lock that protects learning. Only a new dial without a
     /// required id can spend a recovery opportunity. A caller looking up a seed cannot.
-    fn for_dial(&self, ip: IpAddr) -> Option<(NodeId, Option<u64>)> {
+    fn for_dial(&self, ip: IpAddr, use_hints: bool) -> Option<(NodeId, Option<u64>)> {
         let ip = ip.to_canonical();
         let mut inner = self.lock();
         if let Some(id) = inner.listed.get(&ip) {
             return Some((*id, None));
         }
-        if let Some(hint) = inner.hint(ip) {
+        if use_hints && let Some(hint) = inner.hint(ip) {
             return Some((hint.id, Some(hint.serial)));
         }
         if let Some(last) = inner.refused.iter_mut().rev().find(|r| r.ip == ip) {
@@ -249,12 +249,24 @@ pub fn dial(
     pins: Arc<PeerPins>,
     known: Arc<KnownIds>,
 ) -> Dial {
+    peer_dial(plain, expecting, pins, known, true)
+}
+
+/// A callback verifies the address supplied in the public request independently of discovery.
+/// Both dials enforce the same operator pins and listed ids, and use the same TLS profile.
+pub(super) fn peer_dial(
+    plain: Dial,
+    expecting: DialExpecting,
+    pins: Arc<PeerPins>,
+    known: Arc<KnownIds>,
+    use_hints: bool,
+) -> Dial {
     Arc::new(move |address| {
         let ip = address.ip();
         if pins.expected(ip).is_some() {
             return plain(address);
         }
-        let Some((id, serial)) = known.for_dial(ip) else {
+        let Some((id, serial)) = known.for_dial(ip, use_hints) else {
             return plain(address);
         };
         let connecting = expecting(address, id);
@@ -356,10 +368,11 @@ pub fn compose(parts: TransportParts) -> Result<NodeTransport, TransportError> {
         Arc::clone(&node.dial),
         Arc::clone(&node.dial_expecting),
         Arc::clone(&pins),
-        known,
+        Arc::clone(&known),
     );
+    let callback = peer_dial(node.dial, node.dial_expecting, pins.clone(), known, false);
     let hellos = dialer_hellos(hello, chain, Arc::clone(&node.keys));
-    let connector = Connector::over(Arc::clone(&dial), hellos);
+    let connector = Connector::over(Arc::clone(&dial), hellos).with_callback_dial(callback);
     Ok(NodeTransport {
         wire: node.wire,
         connector,

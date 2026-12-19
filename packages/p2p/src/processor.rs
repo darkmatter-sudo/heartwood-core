@@ -121,8 +121,10 @@ where
     /// The ping of acceptance: a full ping with `verifyTimeout`, as a race against a timer of the
     /// same length; whether it succeeded in time. A ping that loses the race runs on in the
     /// background, as the reference's does, and may still change the peer and the attestations.
-    async fn ping(&self, peer: &SharedPeer) -> bool {
-        let (client, peer) = (Arc::clone(&self.parts.client), peer.clone());
+    async fn ping(&self, peer: &SharedPeer, options: AcceptOptions) -> bool {
+        let (client, mut peer) = (Arc::clone(&self.parts.client), peer.clone());
+        // The callback belongs to this ping alone, even when the repository holds the peer.
+        peer.callback = !options.dialled;
         let timeout = self.parts.options.verify_timeout;
         let ping =
             tokio::spawn(async move { client.ping(&peer, timeout, true, false, false).await });
@@ -137,7 +139,7 @@ where
             if options.dialled {
                 known.with(|known| known.dialled = true);
             }
-            self.ping(&known).await;
+            self.ping(&known, options).await;
             return;
         }
         let peer = SharedPeer::new(Peer {
@@ -150,7 +152,7 @@ where
         // an acceptance that ran to its end is a known peer's.
         if !parts.repository.try_set_pending(peer.clone()) {
             if let Some(known) = parts.repository.get(ip) {
-                self.ping(&known).await;
+                self.ping(&known, options).await;
             }
             return;
         }
@@ -160,7 +162,7 @@ where
         {
             ids.learn(ip, id);
         }
-        let pinged = self.ping(&peer).await;
+        let pinged = self.ping(&peer, options).await;
         // The caps again, with the peers accepted meanwhile.
         let accepted = pinged
             && match self.room(ip, &parts.repository.peers(), options) {

@@ -957,6 +957,9 @@ where
     }
 }
 
+#[cfg(all(test, feature = "difftest"))]
+mod callback;
+
 #[cfg(test)]
 mod tests {
     use super::*;

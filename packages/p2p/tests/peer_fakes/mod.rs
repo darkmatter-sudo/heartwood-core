@@ -139,14 +139,14 @@ impl Transport {
 impl PeerTransport for Transport {
     async fn emit(
         &self,
-        address: SocketAddr,
+        peer: &SharedPeer,
         route: RouteId,
         payload: Vec<u8>,
         timeout: Duration,
         max_payload: usize,
     ) -> Result<Vec<u8>, SessionError> {
         self.sent.lock().unwrap().push(Sent {
-            address,
+            address: peer.address(),
             route,
             payload,
             timeout,
