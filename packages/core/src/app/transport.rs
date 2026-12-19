@@ -223,6 +223,22 @@ impl KnownIds {
     }
 }
 
+/// A session timeout can drop the pending TLS future before it returns an error.
+struct LearnedAttempt<'a> {
+    known: &'a KnownIds,
+    ip: IpAddr,
+    serial: u64,
+    opened: bool,
+}
+
+impl Drop for LearnedAttempt<'_> {
+    fn drop(&mut self) {
+        if !self.opened {
+            self.known.failed(self.ip, self.serial);
+        }
+    }
+}
+
 /// The client's dial: the operator's pin by address first (the plain dial applies it), then the id
 /// the node knows for the address ([`KnownIds`]; `expecting` pins the connection to it), then the
 /// plain dial on any well-formed key. A dial pinned to an id a peer taught the node that fails is
@@ -247,11 +263,15 @@ pub fn dial(
         };
         let known = Arc::clone(&known);
         Box::pin(async move {
-            let opened = connecting.await;
-            if opened.is_err() {
-                known.failed(ip, serial);
-            }
-            opened
+            let mut attempt = LearnedAttempt {
+                known: &known,
+                ip,
+                serial,
+                opened: false,
+            };
+            let stream = connecting.await?;
+            attempt.opened = true;
+            Ok(stream)
         })
     })
 }
@@ -607,6 +627,25 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_session_timeout_also_releases_the_attempted_hint() {
+        let known = Arc::new(KnownIds::new());
+        let calls = Arc::new(Calls::default());
+        let (plain, _) = fakes(&calls, true);
+        let stalled: DialExpecting = Arc::new(|_, _| Box::pin(std::future::pending()));
+        let dial = dial(plain, stalled, Arc::new(PeerPins::default()), known.clone());
+        let at = SocketAddr::new(ip(5), 7668);
+        known.learn(at.ip(), id(5));
+        let attempt = dial(at);
+        let wait = heartwood_p2p::nes::ConnectOptions::default().timeout;
+        assert!(tokio::time::timeout(wait, attempt).await.is_err());
+        known.learn(at.ip(), id(6));
+        assert_eq!(known.get(at.ip()), None);
+        assert_eq!(calls.plain.load(Count::SeqCst), 0);
+        let _ = dial(at).await;
+        assert_eq!(calls.plain.load(Count::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_late_dial_still_gets_one_recovery_between_learned_pins() {
         let calls = Arc::new(Calls::default());
         let (plain, expecting) = fakes(&calls, true);
@@ -735,6 +774,24 @@ mod tests {
         let transport = compose(parts(Arc::clone(&known))).unwrap();
         assert!((transport.dial)(address).await.is_ok());
         assert_eq!(transport.keys.dialed(address.ip()), Some(server.node_id()));
+        // A failed learned pin ends this attempt. Only a later dial can recover over TLS.
+        let learned = Arc::new(KnownIds::new());
+        learned.learn(address.ip(), id(9));
+        let transport = compose(parts(learned.clone())).unwrap();
+        assert!((transport.dial)(address).await.is_err());
+        assert_eq!(transport.keys.dialed(address.ip()), None);
+        learned.learn(address.ip(), id(8));
+        assert!((transport.dial)(address).await.is_ok());
+        assert_eq!(transport.keys.dialed(address.ip()), Some(server.node_id()));
+        // A successful learned pin stays in the cache.
+        let learned = Arc::new(KnownIds::new());
+        learned.learn(address.ip(), server.node_id());
+        let transport = compose(parts(learned.clone())).unwrap();
+        assert!((transport.dial)(address).await.is_ok());
+        assert_eq!(
+            learned.get(address.ip()),
+            Some((server.node_id(), Source::Learned))
+        );
         // Another id for the same address: the dial is refused before the node sends anything.
         let wrong = Arc::new(KnownIds::new());
         wrong.list(address.ip(), id(9));
