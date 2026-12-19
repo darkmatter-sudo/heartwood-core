@@ -1099,6 +1099,29 @@ fn a_unit_that_is_not_active_after_its_start_is_not_a_started_node() {
 }
 
 #[test]
+fn a_unit_that_dies_on_restart_is_not_reported_as_restarted() {
+    let mut home = Home::new("systemd-restart-settle", "u12");
+    let fake = home.fake_systemd();
+    let (name, unit) = (home.name("relay"), home.unit("relay"));
+    home.run_unsupervised("relay");
+    home.record("relay", &unit, Some("user"));
+    fs::write(fake.join("stop.pid"), home.pid("relay").to_string()).unwrap();
+
+    fs::write(fake.join("inactive"), "").unwrap();
+    let out = home.run(&["restart", "relay"]);
+    refused(&out, 1, "is activating after the start, not active");
+    refused(&out, 1, &format!("journalctl --user -u {unit} -n 50"));
+    assert!(!text(&out.stdout).contains("restarted"), "{out:?}");
+    assert_eq!(home.calls(), [format!("systemctl --user restart {unit}")]);
+
+    fs::remove_file(fake.join("inactive")).unwrap();
+    said(
+        &home.run(&["restart", "relay"]),
+        &format!("restarted {name} (pid 4242)"),
+    );
+}
+
+#[test]
 fn a_forger_unit_says_that_it_starts_the_relay_unit_too() {
     let mut home = Home::new("systemd-wants", "u9");
     home.fake_systemd();

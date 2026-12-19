@@ -345,6 +345,7 @@ impl UnitNode {
             return Err(ProcessError::Refused { name, reason });
         }
         self.systemctl(instance, "restart", say)?;
+        self.settled(instance)?;
         Ok(self.main_pid())
     }
 

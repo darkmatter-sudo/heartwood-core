@@ -1309,10 +1309,10 @@ found on `PATH`. Heartwood never calls `sudo`.
   `systemctl --user needs a login session: set XDG_RUNTIME_DIR=/run/user/$(id -u); for start at boot
   run loginctl enable-linger $USER`. It never falls back to the supervisor for a unit's node. Log in
   to the node's account directly (`ssh`, or `machinectl shell <user>@`), not with `su`.
-- **A start is watched.** `systemctl start` returns as soon as the manager has started the node's
-  process, so after it `start` looks at the unit's state for about a second. A unit that is not
-  `active` by then (a node that died at its start and is being restarted by the manager) is not
-  reported as started: the command exits with status 1 and says
+- **A start or restart is watched.** After `systemctl start` or `systemctl restart` succeeds,
+  Heartwood checks that the unit stays `active` for about a second. If the node dies at startup,
+  the manager may already be trying to start it again. When a check finds the unit in any other
+  state, the command exits with status 1 and says
   `its unit <unit> is activating after the start, not active: see journalctl --user -u <unit> -n 50` (with the unit's real state in place of `activating`).
   A node that dies later is not caught here: `status` and the journal show it.
 - **The supervisor instead.** `start --supervisor` starts the role under the built-in supervisor
