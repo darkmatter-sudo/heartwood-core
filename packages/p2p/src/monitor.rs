@@ -39,7 +39,7 @@ use heartwood_crypto::blocks::{BlockHeader, BlockId};
 use heartwood_kernel::{Clock, Event, debug, error, info, warning};
 use heartwood_p2p_wire::RouteId;
 use heartwood_p2p_wire::limits::DOWNLOAD_PARALLEL;
-use heartwood_p2p_wire::replies::PeerAddress;
+use heartwood_p2p_wire::replies::{DiscoveryCandidate as Candidate, PeerAddress};
 use indexmap::IndexMap;
 use tokio::time::{Instant, sleep, timeout};
 
@@ -484,13 +484,13 @@ const CANDIDATE: AcceptOptions = AcceptOptions {
     seed: false,
     less_verbose: true,
     dialled: true,
+    discovery_id: None,
 };
 
 /// How seeding accepts a seed.
 const SEED: AcceptOptions = AcceptOptions {
     seed: true,
-    less_verbose: true,
-    dialled: true,
+    ..CANDIDATE
 };
 
 /// How a source's peer is accepted: under the caps, as a candidate is.
@@ -903,14 +903,14 @@ where
         let client = Arc::clone(&self.p.client);
         let asked = self.sample(to_try, DISCOVERY_SOURCES);
         let replies = join_all(asked.iter().map(|peer| client.get_peers(peer, silent))).await;
-        let mut candidates: IndexMap<String, PeerAddress> = IndexMap::new();
+        let mut candidates: IndexMap<String, Candidate> = IndexMap::new();
         for reply in replies {
             let sampled = self.p.sampler.shuffle(reply.unwrap_or_default());
-            let mut one: IndexMap<String, PeerAddress> = IndexMap::new();
+            let mut one: IndexMap<String, Candidate> = IndexMap::new();
             for peer in sampled.into_iter().take(PEERS_PER_REPLY) {
-                one.insert(peer.ip.clone(), peer);
+                one.insert(peer.address.ip.clone(), peer);
             }
-            // The first reply to name an address sets its port: a later one cannot replace it.
+            // The first sampled reply to name an address supplies both port and optional id.
             for (address, peer) in one {
                 candidates.entry(address).or_insert(peer);
             }
@@ -920,7 +920,13 @@ where
         if accept {
             let held: Vec<IpAddr> = own.iter().map(SharedPeer::ip).collect();
             let candidates = self.spread(candidates.into_values().collect(), &held);
-            let accept_one = |c| self.p.acceptor.validate_and_accept(c, CANDIDATE);
+            let accept_one = |c: Candidate| {
+                let options = AcceptOptions {
+                    discovery_id: c.node_id,
+                    ..CANDIDATE
+                };
+                self.p.acceptor.validate_and_accept(c.address, options)
+            };
             join_all(candidates.into_iter().map(accept_one)).await;
         }
         accept
@@ -932,13 +938,14 @@ where
     /// has its peers in a few subnets by design and is not spread; a candidate that is not an
     /// address is left to the acceptance, which refuses it. The hosting provider is not a key of
     /// the spread: the node has no table of address blocks to providers.
-    fn spread(&self, candidates: Vec<PeerAddress>, held: &[IpAddr]) -> Vec<PeerAddress> {
+    fn spread(&self, candidates: Vec<Candidate>, held: &[IpAddr]) -> Vec<Candidate> {
         if self.p.options.allow_private_ip_ranges {
             return candidates;
         }
         // A candidate is keyed by the address the acceptance stores (the processed form).
-        let keyed = |candidate: &PeerAddress| {
-            is_valid_peer::process(&candidate.ip).and_then(|text| text.parse::<IpAddr>().ok())
+        let keyed = |candidate: &Candidate| {
+            is_valid_peer::process(&candidate.address.ip)
+                .and_then(|text| text.parse::<IpAddr>().ok())
         };
         // A peer already held, or a candidate no address can be made of, goes straight to the
         // acceptance: the first is re-pinged there, the second refused.
@@ -946,7 +953,7 @@ where
             .partition(|candidate| keyed(candidate).is_some_and(|ip| !held.contains(&ip)));
         let count = named.len();
         let address =
-            |candidate: &PeerAddress| keyed(candidate).unwrap_or(IpAddr::from([0, 0, 0, 0]));
+            |candidate: &Candidate| keyed(candidate).unwrap_or(IpAddr::from([0, 0, 0, 0]));
         let mut chosen = outbound_spread(held, named, count, OUTBOUND_PER_SUBNET, address);
         chosen.extend(other);
         chosen

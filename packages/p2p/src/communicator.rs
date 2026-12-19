@@ -43,7 +43,7 @@ use heartwood_p2p_wire::RouteId;
 use heartwood_p2p_wire::codecs::{blocks, peer as peer_codecs, transactions};
 use heartwood_p2p_wire::errors::{DecodeError, ReplyRefused, RequestError};
 use heartwood_p2p_wire::limits::{self, BlockParams};
-use heartwood_p2p_wire::replies::{CommonBlock, PeerAddress};
+use heartwood_p2p_wire::replies::{CommonBlock, DiscoveryCandidate};
 use heartwood_p2p_wire::requests::{BlockLimit, ClientRequest, CommonBlockIds, Headers};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep};
@@ -653,7 +653,7 @@ where
         Ok(Some(state))
     }
 
-    async fn get_peers(&self, peer: &SharedPeer, silent: bool) -> Option<Vec<PeerAddress>> {
+    async fn get_peers(&self, peer: &SharedPeer, silent: bool) -> Option<Vec<DiscoveryCandidate>> {
         let shared = &self.shared;
         if shared.violator(peer) {
             return None;

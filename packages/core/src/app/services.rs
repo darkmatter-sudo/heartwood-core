@@ -965,6 +965,7 @@ mod tests {
     use heartwood_p2p::attestation::AttestationStore;
     use heartwood_p2p::network_state::{AnalyzeInput, analyze};
     use heartwood_p2p_wire::internal::NetworkStateStatus;
+    use heartwood_p2p_wire::replies::DiscoveryCandidate;
     use heartwood_pool::{PoolCode, Refusal as PoolRefusal};
     use std::collections::HashSet;
 
@@ -1565,10 +1566,11 @@ mod tests {
         assert_eq!(proven_node_id(&keys, unknown), None);
     }
 
-    /// A peer client that does nothing: the test reads only the monitor's peer side.
-    struct IdleClient;
+    /// A peer client with a fixed discovery reply and no network I/O.
+    #[derive(Default)]
+    struct TestClient(Vec<DiscoveryCandidate>);
 
-    impl PeerClient for IdleClient {
+    impl PeerClient for TestClient {
         async fn ping(
             &self,
             _peer: &SharedPeer,
@@ -1579,8 +1581,12 @@ mod tests {
         ) -> Result<Option<heartwood_p2p::PeerState>, heartwood_p2p::errors::PingError> {
             Ok(None)
         }
-        async fn get_peers(&self, _peer: &SharedPeer, _silent: bool) -> Option<Vec<PeerAddress>> {
-            None
+        async fn get_peers(
+            &self,
+            _peer: &SharedPeer,
+            _silent: bool,
+        ) -> Option<Vec<DiscoveryCandidate>> {
+            Some(self.0.clone())
         }
         async fn has_common_blocks(
             &self,
@@ -1612,6 +1618,123 @@ mod tests {
         }
         fn disconnect(&self, _ip: IpAddr) {}
         fn remove_peer(&self, _ip: IpAddr) {}
+    }
+
+    /// Run a checked reply through the real monitor, pending table and dial cache.
+    async fn discover(
+        known: Arc<crate::app::transport::KnownIds>,
+        repository: Arc<PeerRepository>,
+        options: heartwood_p2p::P2pOptions,
+        entries: Vec<heartwood_p2p_wire::messages::peer::Peer>,
+    ) {
+        use crate::app::testing::FakeChain;
+        use heartwood_p2p::diversity::Sampler;
+        use heartwood_p2p::utils::rules::Rules;
+        use heartwood_p2p::view::NoEvents;
+        use heartwood_p2p::{MonitorParts, PeerProcessor, ProcessorParts};
+
+        let rules = Arc::new(Rules::from_options(&options));
+        let options = Arc::new(options);
+        let client = Arc::new(TestClient(rules.check_peers(&entries).unwrap()));
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let acceptor = PeerProcessor::new(ProcessorParts {
+            client: client.clone(),
+            rules: rules.clone(),
+            repository: repository.clone(),
+            events: Arc::new(NoEvents),
+            options: options.clone(),
+            interfaces: vec![],
+            clock: clock.clone(),
+        })
+        .with_discovery_ids(known);
+        let monitor = NetworkMonitor::new(MonitorParts {
+            client,
+            acceptor: Arc::new(acceptor),
+            rules,
+            repository,
+            chain: Arc::new(FakeChain::new()),
+            events: Arc::new(NoEvents),
+            options,
+            clock,
+            sampler: Sampler::from_os().unwrap(),
+            runtime: Handle::current(),
+        });
+        assert!(monitor.discover_peers(true, false, true).await);
+    }
+
+    fn listed(ip: &str, id: Option<u8>) -> heartwood_p2p_wire::messages::peer::Peer {
+        heartwood_p2p_wire::messages::peer::Peer {
+            ip: Some(ip.to_owned()),
+            port: Some(7668),
+            node_id: id.map(|byte| vec![byte; 32]),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn unsampled_entries_of_a_full_reply_do_not_evict_a_learned_id() {
+        use crate::app::transport::{KnownIds, LEARNED_CAPACITY, Source};
+        use heartwood_p2p::tls::NodeId;
+        use heartwood_p2p_wire::limits::MAX_PEERS;
+
+        let known = Arc::new(KnownIds::new());
+        let repository = Arc::new(PeerRepository::new());
+        repository.set(SharedPeer::new(Peer::new(ip(1), 7668)));
+        // Leave room for exactly one sample. Each entry names a different subnet.
+        for n in 0..LEARNED_CAPACITY - 50 {
+            let addr = format!("22.0.{}.{}", n / 250, n % 250 + 1);
+            known.learn(addr.parse().unwrap(), NodeId([1; 32]));
+        }
+        let reply = (0..MAX_PEERS)
+            .map(|n| listed(&format!("23.{}.{}.1", n / 250, n % 250), Some(7)))
+            .collect();
+        discover(known.clone(), repository, Default::default(), reply).await;
+        assert_eq!(known.len(), LEARNED_CAPACITY);
+        assert_eq!(
+            known.get("22.0.0.1".parse().unwrap()),
+            Some((NodeId([1; 32]), Source::Learned))
+        );
+    }
+
+    #[tokio::test]
+    async fn only_new_public_candidates_that_win_a_pending_slot_teach_ids() {
+        use crate::app::transport::{KnownIds, Source};
+        use heartwood_p2p::tls::NodeId;
+        let known = Arc::new(KnownIds::new());
+        let repository = Arc::new(PeerRepository::new());
+        let peer = |n| SharedPeer::new(Peer::new(IpAddr::from([23, 1, 1, n]), 7668));
+        repository.set(peer(1));
+        repository.set_pending(peer(2));
+        known.list(peer(3).ip(), NodeId([9; 32]));
+        let reply = vec![
+            listed("23.1.1.1", Some(1)),
+            listed("::ffff:23.1.1.2", Some(2)),
+            listed("23.1.1.3", Some(3)),
+            listed("23.1.1.4", None),
+            listed("23.1.1.5", Some(5)),
+            listed("::ffff:23.1.1.6", Some(6)),
+            listed("10.0.0.1", Some(7)),
+            listed("fc00::1", Some(8)),
+            listed("127.0.0.1", Some(9)),
+        ];
+        let options = heartwood_p2p::P2pOptions {
+            allow_private_ip_ranges: true,
+            blacklist: vec!["23.1.1.5".into()],
+            ..Default::default()
+        };
+        discover(known.clone(), repository.clone(), options, reply).await;
+        assert!(repository.has("10.0.0.1".parse().unwrap()));
+        assert!(repository.has("fc00::1".parse().unwrap()));
+        assert!(!repository.has(peer(5).ip()));
+        assert_eq!(
+            known.get(peer(3).ip()),
+            Some((NodeId([9; 32]), Source::Listed))
+        );
+        assert_eq!(
+            known.get(peer(6).ip()),
+            Some((NodeId([6; 32]), Source::Learned))
+        );
+        assert_eq!(known.len(), 2);
     }
 
     /// An acceptor that accepts nothing.
@@ -1648,7 +1771,7 @@ mod tests {
             },
         );
         let monitor = Arc::new(NetworkMonitor::new(MonitorParts {
-            client: Arc::new(IdleClient),
+            client: Arc::new(TestClient::default()),
             acceptor: Arc::new(IdleAcceptor),
             rules: Arc::new(Rules::new(100, 25)),
             repository: Arc::clone(&repository),

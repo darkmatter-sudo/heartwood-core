@@ -7,7 +7,7 @@
 //! - the listener's [`Wire`] and the dials, from [`NodeWire::with_pins`] (the operator's
 //!   `pinnedPeers` applied by address);
 //! - the dial the client uses ([`dial`]): a node known by id (a seed entry, a peers-list entry, a
-//!   peer another peer listed with its id) is dialled pinned to that id, the operator's pin by
+//!   new peer admitted to discovery with its id) is dialled pinned to that id, the operator's pin by
 //!   address first, and any other address on any well-formed key, the key it proved recorded;
 //! - the client's [`Connector`], built with [`Connector::over`] on that dial and the hello source
 //!   [`dialer_hellos`], which judges the accepting side against the key the dial verified.
@@ -19,25 +19,14 @@ use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use heartwood_crypto::Params;
 use heartwood_p2p::Connector;
 use heartwood_p2p::handshake::{HelloIdentity, dialer_hellos};
-use heartwood_p2p::seams::PeerRules;
+use heartwood_p2p::processor::DiscoveryIds;
 use heartwood_p2p::server::wire::{NodeWire, Wire};
 use heartwood_p2p::tls::{DialExpecting, NodeId, NodeIdentity, PeerKeys, PeerPins, TlsError};
 use heartwood_p2p::transport::Dial;
 use heartwood_p2p::view::ChainView;
-use heartwood_p2p_wire::RouteId;
-use heartwood_p2p_wire::codecs::blocks::ListedBlock;
-use heartwood_p2p_wire::errors::ReplyRefused;
-use heartwood_p2p_wire::messages::blocks::PostBlockResponse;
-use heartwood_p2p_wire::messages::peer::{GetCommonBlocksResponse, Peer as ListedPeer};
-use heartwood_p2p_wire::replies::{CommonBlock, PeerAddress, UnconfirmedReply};
-use heartwood_p2p_wire::requests::{ClientRequest, Headers};
-use std::cmp::Ordering;
-use std::time::Duration;
 use thiserror::Error;
-use tokio::time::Instant;
 
 /// The most node ids learned from other peers' lists that are kept; past it the oldest goes.
 pub const LEARNED_CAPACITY: usize = 4096;
@@ -193,101 +182,9 @@ pub fn dial(
     })
 }
 
-/// The peer rules with the receiver half of getPeers' node ids: the ids a reply lists beside its
-/// addresses are kept in [`KnownIds`] as learned, and everything else is `inner`'s.
-pub struct LearningRules<R> {
-    inner: R,
-    known: Arc<KnownIds>,
-}
-
-impl<R> LearningRules<R> {
-    /// `inner`, learning into `known`.
-    pub fn new(inner: R, known: Arc<KnownIds>) -> LearningRules<R> {
-        LearningRules { inner, known }
-    }
-}
-
-impl<R: PeerRules> PeerRules for LearningRules<R> {
-    fn encode_request(&self, request: &ClientRequest, headers: &Headers) -> Vec<u8> {
-        self.inner.encode_request(request, headers)
-    }
-
-    fn check_peers(&self, peers: &[ListedPeer]) -> Result<Vec<PeerAddress>, ReplyRefused> {
-        let addresses = self.inner.check_peers(peers)?;
-        // Only the entries the inner check returned are learned, by address and port.
-        let returned: Vec<(IpAddr, u16)> = (addresses.iter())
-            .filter_map(|address| Some((address.ip.parse::<IpAddr>().ok()?, address.port)))
-            .map(|(ip, port)| (ip.to_canonical(), port))
-            .collect();
-        for peer in peers {
-            let ip = peer.ip.as_deref().and_then(|ip| ip.parse::<IpAddr>().ok());
-            let port = peer.port.and_then(|port| u16::try_from(port).ok());
-            let id = (peer.node_id.as_deref()).and_then(|id| <[u8; 32]>::try_from(id).ok());
-            if let (Some(ip), Some(port), Some(id)) = (ip, port, id)
-                && returned.contains(&(ip.to_canonical(), port))
-            {
-                self.known.learn(ip, NodeId(id));
-            }
-        }
-        Ok(addresses)
-    }
-
-    fn check_common_blocks(
-        &self,
-        reply: &GetCommonBlocksResponse,
-    ) -> Result<Option<CommonBlock>, ReplyRefused> {
-        self.inner.check_common_blocks(reply)
-    }
-
-    fn check_blocks(&self, blocks: &mut [ListedBlock]) -> Result<(), ReplyRefused> {
-        self.inner.check_blocks(blocks)
-    }
-
-    fn check_post_block(&self, reply: &PostBlockResponse) -> Result<Option<u32>, ReplyRefused> {
-        self.inner.check_post_block(reply)
-    }
-
-    fn check_unconfirmed(
-        &self,
-        reply: &UnconfirmedReply,
-        max_transactions: usize,
-    ) -> Result<(), ReplyRefused> {
-        self.inner.check_unconfirmed(reply, max_transactions)
-    }
-
-    fn check_post_transactions(&self, accept: &[String]) -> Result<(), ReplyRefused> {
-        self.inner.check_post_transactions(accept)
-    }
-
-    fn throttle(&self, ip: IpAddr, route: RouteId, now: Instant) -> Option<Duration> {
-        self.inner.throttle(ip, route, now)
-    }
-
-    fn would_throttle(&self, ip: IpAddr, route: RouteId, now: Instant) -> bool {
-        self.inner.would_throttle(ip, route, now)
-    }
-
-    fn is_valid_peer(&self, ip: &mut String, allow_private: bool, interfaces: &[IpAddr]) -> bool {
-        self.inner.is_valid_peer(ip, allow_private, interfaces)
-    }
-
-    fn is_valid_version(
-        &self,
-        version: Option<&str>,
-        milestone: &Params,
-        configured: &[String],
-        network_name: &str,
-    ) -> bool {
-        self.inner
-            .is_valid_version(version, milestone, configured, network_name)
-    }
-
-    fn same_subnet(&self, a: IpAddr, b: IpAddr) -> bool {
-        self.inner.same_subnet(a, b)
-    }
-
-    fn compare_versions(&self, a: &str, b: &str) -> Option<Ordering> {
-        self.inner.compare_versions(a, b)
+impl DiscoveryIds for KnownIds {
+    fn learn(&self, ip: IpAddr, id: [u8; 32]) {
+        self.learn(ip, NodeId(id));
     }
 }
 
@@ -394,10 +291,10 @@ pub fn operator_pins(pinned: &[heartwood_p2p::options::PinnedPeer]) -> Result<Pe
 mod tests {
     use super::*;
     use heartwood_p2p::tls::{AnyNode, HANDSHAKE_LIMIT, TlsProfile};
-    use heartwood_p2p::utils::rules::Rules;
     use heartwood_primitives::mldsa::MlDsaSeed;
     use std::net::SocketAddr;
     use std::sync::atomic::{AtomicUsize, Ordering as Count};
+    use std::time::Duration;
     use tokio::net::TcpListener;
     use zeroize::Zeroizing;
 
@@ -527,136 +424,19 @@ mod tests {
         assert_eq!(known.get(ip(2)), Some((id(2), Source::Listed)));
     }
 
-    fn listed(ip: &str, node_id: Option<Vec<u8>>) -> ListedPeer {
-        ListedPeer {
-            ip: Some(ip.to_owned()),
-            port: Some(7668),
-            node_id,
-            ..ListedPeer::default()
-        }
-    }
-
-    #[test]
-    fn a_getpeers_reply_teaches_the_ids_it_lists_beside_its_addresses() {
-        let known = Arc::new(KnownIds::new());
-        let rules = LearningRules::new(Rules::new(100, 25), Arc::clone(&known));
-        let reply = [
-            listed("203.0.113.5", Some(vec![5; 32])),
-            listed("203.0.113.6", None),
-            listed("203.0.113.7", Some(vec![7; 32])),
-        ];
-        let addresses = rules.check_peers(&reply).unwrap();
-        assert_eq!(addresses.len(), 3);
-        assert_eq!(known.get(ip(5)), Some((id(5), Source::Learned)));
-        assert_eq!(known.get(ip(6)), None);
-        assert_eq!(known.get(ip(7)), Some((id(7), Source::Learned)));
-        // A node's own entry for an address is not changed by what a reply says of it.
-        known.list(ip(8), id(8));
-        rules
-            .check_peers(&[listed("203.0.113.8", Some(vec![9; 32]))])
-            .unwrap();
-        assert_eq!(known.get(ip(8)), Some((id(8), Source::Listed)));
-    }
-
-    /// Peer rules whose getPeers check keeps only the entries at the addresses in `keep`, as an
-    /// inner rule that judges entries one by one would; the rest is [`Rules`].
-    struct Keeping {
-        inner: Rules,
-        keep: Vec<String>,
-    }
-
-    impl PeerRules for Keeping {
-        fn encode_request(&self, request: &ClientRequest, headers: &Headers) -> Vec<u8> {
-            self.inner.encode_request(request, headers)
-        }
-        fn check_peers(&self, peers: &[ListedPeer]) -> Result<Vec<PeerAddress>, ReplyRefused> {
-            let mut addresses = self.inner.check_peers(peers)?;
-            addresses.retain(|address| self.keep.contains(&address.ip));
-            Ok(addresses)
-        }
-        fn check_common_blocks(
-            &self,
-            reply: &GetCommonBlocksResponse,
-        ) -> Result<Option<CommonBlock>, ReplyRefused> {
-            self.inner.check_common_blocks(reply)
-        }
-        fn check_blocks(&self, blocks: &mut [ListedBlock]) -> Result<(), ReplyRefused> {
-            self.inner.check_blocks(blocks)
-        }
-        fn check_post_block(&self, reply: &PostBlockResponse) -> Result<Option<u32>, ReplyRefused> {
-            self.inner.check_post_block(reply)
-        }
-        fn check_unconfirmed(
-            &self,
-            reply: &UnconfirmedReply,
-            max_transactions: usize,
-        ) -> Result<(), ReplyRefused> {
-            self.inner.check_unconfirmed(reply, max_transactions)
-        }
-        fn check_post_transactions(&self, accept: &[String]) -> Result<(), ReplyRefused> {
-            self.inner.check_post_transactions(accept)
-        }
-        fn throttle(&self, ip: IpAddr, route: RouteId, now: Instant) -> Option<Duration> {
-            self.inner.throttle(ip, route, now)
-        }
-        fn would_throttle(&self, ip: IpAddr, route: RouteId, now: Instant) -> bool {
-            self.inner.would_throttle(ip, route, now)
-        }
-        fn is_valid_peer(&self, ip: &mut String, allow_private: bool, nics: &[IpAddr]) -> bool {
-            self.inner.is_valid_peer(ip, allow_private, nics)
-        }
-        fn is_valid_version(
-            &self,
-            version: Option<&str>,
-            milestone: &Params,
-            configured: &[String],
-            network_name: &str,
-        ) -> bool {
-            self.inner
-                .is_valid_version(version, milestone, configured, network_name)
-        }
-        fn same_subnet(&self, a: IpAddr, b: IpAddr) -> bool {
-            self.inner.same_subnet(a, b)
-        }
-        fn compare_versions(&self, a: &str, b: &str) -> Option<Ordering> {
-            self.inner.compare_versions(a, b)
-        }
-    }
-
-    #[test]
-    fn only_the_entries_the_inner_check_returned_are_learned() {
-        let known = Arc::new(KnownIds::new());
-        let inner = Rules::new(100, 25);
-        let keep = vec!["203.0.113.5".to_owned()];
-        let rules = LearningRules::new(Keeping { inner, keep }, Arc::clone(&known));
-        let reply = [
-            listed("203.0.113.5", Some(vec![5; 32])),
-            listed("203.0.113.6", Some(vec![6; 32])),
-        ];
-        assert_eq!(rules.check_peers(&reply).unwrap().len(), 1);
-        assert_eq!(known.get(ip(5)), Some((id(5), Source::Learned)));
-        assert_eq!(
-            known.get(ip(6)),
-            None,
-            "an entry the check left out is not learned"
-        );
-    }
-
     #[tokio::test]
-    async fn a_peer_cannot_plant_an_id_again_after_a_pinned_dial_to_it_failed() {
+    async fn a_failed_learned_id_is_refused_on_a_later_dial() {
         let calls = Arc::new(Calls::default());
         let (plain, expecting) = fakes(&calls, true);
         let known = Arc::new(KnownIds::new());
-        let rules = LearningRules::new(Rules::new(100, 25), Arc::clone(&known));
         let dial = dial(
             plain,
             expecting,
             Arc::new(PeerPins::default()),
             Arc::clone(&known),
         );
-        let wrong = [listed("203.0.113.5", Some(vec![5; 32]))];
         let at = SocketAddr::new(ip(5), 7668);
-        rules.check_peers(&wrong).unwrap();
+        known.learn(ip(5), id(5));
         let _ = dial(at).await;
         assert_eq!(
             known.get(ip(5)),
@@ -664,7 +444,7 @@ mod tests {
             "the failed pinned dial forgets the id"
         );
         // The same peer's next reply says the same thing: the address is dialled plain now.
-        rules.check_peers(&wrong).unwrap();
+        known.learn(ip(5), id(5));
         assert_eq!(
             known.get(ip(5)),
             None,
@@ -678,9 +458,7 @@ mod tests {
         );
         assert_eq!(calls.plain.load(Count::SeqCst), 1);
         // Another id for the address is another word and is taken.
-        rules
-            .check_peers(&[listed("203.0.113.5", Some(vec![6; 32]))])
-            .unwrap();
+        known.learn(ip(5), id(6));
         assert_eq!(known.get(ip(5)), Some((id(6), Source::Learned)));
     }
 

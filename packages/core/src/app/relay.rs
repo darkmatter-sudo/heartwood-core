@@ -76,9 +76,7 @@ use super::network::{NetworkRules, hosted_validators, pinned_genesis};
 use super::publish::{self, BusListener, PublishParts};
 use super::seed_start::{self, SeedRefresh};
 use super::services::{BlockSources, Links, MonitorSide, NodeCalls, RelayServices};
-use super::transport::{
-    KnownIds, LearningRules, NodeTransport, TransportParts, compose, operator_pins,
-};
+use super::transport::{KnownIds, NodeTransport, TransportParts, compose, operator_pins};
 use crate::commands::relay::RelayRun;
 use crate::config::{Package, RelayConfig};
 use crate::lock::{self, ProcessLock};
@@ -729,10 +727,10 @@ pub fn interfaces() -> Vec<IpAddr> {
     addresses
 }
 
-type Client = Communicator<Connector, PeerVerifier, LearningRules<Rules>>;
-type Acceptor = IdentifyingAcceptor<PeerProcessor<Client, LearningRules<Rules>>>;
+type Client = Communicator<Connector, PeerVerifier, Rules>;
+type Acceptor = IdentifyingAcceptor<PeerProcessor<Client, Rules>>;
 /// The network monitor of the relay.
-pub type Monitor = NetworkMonitor<Client, Acceptor, LearningRules<Rules>>;
+pub type Monitor = NetworkMonitor<Client, Acceptor, Rules>;
 
 /// What [`assemble`] makes the relay's parts from.
 pub struct AssembleParts {
@@ -857,10 +855,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
     .map_err(component)?;
 
     // The client.
-    let rules = Arc::new(LearningRules::new(
-        Rules::from_options(&options),
-        Arc::clone(&known),
-    ));
+    let rules = Arc::new(Rules::from_options(&options));
     let repository = Arc::new(PeerRepository::new());
     let events: Arc<dyn heartwood_p2p::PeerEvents> =
         Arc::new(super::services::BusEvents(bus.clone()));
@@ -896,7 +891,8 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         options: Arc::clone(&options),
         interfaces: interfaces(),
         clock: Arc::clone(&clock),
-    });
+    })
+    .with_discovery_ids(known);
     // One node id is one peer: each acceptance binds the id the address's handshake proved.
     let acceptor = Arc::new(IdentifyingAcceptor::new(
         Arc::new(acceptor.with_conflicts(Arc::clone(&conflicts))),
