@@ -55,6 +55,10 @@ pub enum IndexError {
     /// SQLite refused.
     #[error("the index database: {0}")]
     Sqlite(String),
+    /// SQLite stopped a read whose time was spent (`reader::READ_BUDGET`): the index is fine and
+    /// the same read may succeed later.
+    #[error("a read was stopped at its time budget")]
+    Interrupted,
     /// The directory of the file could not be made.
     #[error("{}: {detail}", path.display())]
     Directory {
@@ -114,6 +118,9 @@ pub enum IndexError {
 
 impl From<rusqlite::Error> for IndexError {
     fn from(error: rusqlite::Error) -> IndexError {
+        if error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted) {
+            return IndexError::Interrupted;
+        }
         IndexError::Sqlite(error.to_string())
     }
 }
