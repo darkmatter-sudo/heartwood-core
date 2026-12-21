@@ -294,6 +294,13 @@ impl<K: Ord + Copy> Table<K> {
     /// Add `points` to `key`'s score at `now_ms`, after its decay, and whether it reached the
     /// line. A score that reaches it starts again from nothing.
     fn add(&mut self, key: K, line: Line, points: u32, now_ms: i64) -> bool {
+        self.add_crossing(key, line, points, now_ms).is_some()
+    }
+
+    /// [`Table::add`], and when the score reached the line, the thousandths `key` held as it did:
+    /// its whole score in an entry of its own, the line in the shared bucket (whose score is not
+    /// the key's alone).
+    fn add_crossing(&mut self, key: K, line: Line, points: u32, now_ms: i64) -> Option<u64> {
         let placed = self.place(key, line, now_ms);
         let held = match placed {
             Place::Own => self.scores.get(&key).copied().unwrap_or((0, now_ms)),
@@ -313,14 +320,18 @@ impl<K: Ord + Copy> Table<K> {
             }
             Place::Shared => self.overflow = (stored, now_ms),
         }
-        crossed
+        let line_milli = u64::from(line.ban_at).saturating_mul(MILLI);
+        match placed {
+            Place::Own => crossed.then_some(score),
+            Place::Shared => crossed.then_some(line_milli),
+        }
     }
 
-    /// Take `points` off `key`'s score, if it has one of its own.
-    fn take_off(&mut self, key: K, line: Line, points: u32, now_ms: i64) {
+    /// Take `milli` thousandths of a point off `key`'s score, if it has one of its own.
+    fn take_off(&mut self, key: K, line: Line, milli: u64, now_ms: i64) {
         if let Some(held) = self.scores.get(&key).copied() {
             let kept = line.decayed(held, now_ms);
-            let kept = kept.saturating_sub(u64::from(points).saturating_mul(MILLI));
+            let kept = kept.saturating_sub(milli);
             match kept {
                 0 => self.scores.remove(&key),
                 _ => self.scores.insert(key, (kept, now_ms)),
@@ -419,19 +430,19 @@ impl ScoreBoard {
         let (line, subnet_line) = (self.line(), self.subnet_line());
         let weight = self.weight(offence);
         let subnet = subnet_of(source.ip);
-        let by_address = self.addresses.add(source.ip, line, weight, now_ms);
+        let by_address = self.addresses.add_crossing(source.ip, line, weight, now_ms);
         let by_node = match source.node_id {
             Some(id) => self.nodes.add(id, line, weight, now_ms),
             None => false,
         };
         let by_subnet = self.subnets.add(subnet, subnet_line, weight, now_ms);
-        if by_address {
-            // The address is banned for its own score: its points no longer count in the block's.
-            let ban_at = self.rules.ban_at;
-            self.subnets.take_off(subnet, subnet_line, ban_at, now_ms);
+        if let Some(score) = by_address {
+            // The address is banned for its own score: its points no longer count in the block's,
+            // all of them (the offence that crosses the line may take it past it).
+            self.subnets.take_off(subnet, subnet_line, score, now_ms);
         }
         Crossed {
-            address: self.counted(0, by_address),
+            address: self.counted(0, by_address.is_some()),
             node: self.counted(1, by_node),
             subnet: self.counted(2, by_subnet),
         }
@@ -941,6 +952,50 @@ mod tests {
         assert_eq!(address_bans, 360);
         // The block carries almost nothing of it, so a neighbour's mistakes are its own.
         assert!(board.subnet_score(neighbour, 3_600_000) < 100);
+    }
+
+    /// Two offences of 10 points and four of 25, 100 ms apart: the address crosses its line of 100
+    /// at 120.
+    const MIXED: [Offence; 6] = [
+        Offence::InvalidSignature,
+        Offence::RateLimited,
+        Offence::Refused,
+        Offence::HandshakeRefused,
+        Offence::Refused,
+        Offence::HandshakeRefused,
+    ];
+
+    #[test]
+    fn one_address_that_overshoots_its_line_never_takes_its_block_with_it() {
+        let mut board = ScoreBoard::new(ScoreRules::default());
+        let (flooder, neighbour) = (v4(203, 0, 113, 5), v4(203, 0, 113, 6));
+        let mut address_bans = 0;
+        // The six offences, a ban, the ban's 10 s, again: an hour of it.
+        for cycle in 0..360_i64 {
+            for (n, offence) in (0_i64..).zip(MIXED) {
+                let now = cycle * 10_000 + n * 100;
+                let crossed = board.offend_from(&source(flooder, None), offence, now);
+                assert!(!crossed.subnet, "cycle {cycle} offence {n}");
+                address_bans += i32::from(crossed.address);
+            }
+        }
+        assert_eq!(address_bans, 360);
+        assert!(board.subnet_score(neighbour, 3_600_000) < 100);
+    }
+
+    #[test]
+    fn an_address_that_crosses_its_line_takes_all_its_points_out_of_its_block() {
+        let mut board = ScoreBoard::new(ScoreRules::default());
+        let (flooder, neighbour) = (v4(203, 0, 113, 5), v4(203, 0, 113, 6));
+        board.offend_from(&source(neighbour, None), Offence::Refused, 0);
+        let mut crossed = Crossed::default();
+        for offence in MIXED {
+            crossed = board.offend_from(&source(flooder, None), offence, 0);
+        }
+        assert!(crossed.address && !crossed.subnet);
+        // The flooder's 120 points leave the block with it: the neighbour's 25 are what is left.
+        assert_eq!(board.subnet_score(neighbour, 0), 25);
+        assert_eq!(board.score(flooder, 0), 0);
     }
 
     #[test]
