@@ -136,6 +136,8 @@ pub struct Derivation {
     pub registrations: Vec<RegistrationRow>,
     /// The key events.
     pub keys: Vec<effects::KeyRow>,
+    /// The nonces raised for accounts that did not send the transaction.
+    pub nonces: Vec<effects::NonceRow>,
     /// The status changes of validators.
     pub statuses: Vec<StatusRow>,
     /// The native assets, locks and swaps of the asset group.
@@ -188,6 +190,7 @@ pub fn derive_transactions(
             }
         };
         out.keys.extend(effects::keys_of(at, transaction));
+        out.nonces.extend(effects::nonces_of(at, transaction));
         out.statuses.extend(effects::status_of(at, transaction));
         match effects::carried_by(at, transaction) {
             Some(Carried::Vote(vote)) => out.votes.push(vote),
@@ -355,6 +358,7 @@ impl Ingest {
             terms,
             registrations,
             keys,
+            nonces,
             mut statuses,
             assets: asset_rows,
         } = derive_transactions(self.chain, layer, transactions, lookups)?;
@@ -395,6 +399,7 @@ impl Ingest {
             terms,
             registrations,
             keys,
+            nonces,
             rounds: Vec::new(),
             statuses,
             weights: Vec::new(),

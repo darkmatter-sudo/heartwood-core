@@ -707,3 +707,95 @@ fn a_balance_whose_milestone_values_cannot_be_read_is_an_internal_error() {
         "internal_error",
     );
 }
+
+/// A swap raises the maker's nonce and binds the key its offer carried, and a name claim raises the
+/// holder's nonce, although neither account sent the transaction: the indexer answers the nonce and
+/// the key the relay answers (`assets.md`, the swap and the claim; `api.md` 4.10).
+#[test]
+fn a_swap_and_a_name_claim_raise_the_nonce_of_the_maker_and_the_holder() {
+    use heartwood_crypto::transactions::MemberKey;
+    let mut fixture = Fixture::seedbed("nonce-of-holders");
+    let (creator, maker, taker, holder, claimer) = (actor(), actor(), actor(), actor(), actor());
+    let producer = [0xee; 32];
+    let issuance = genesis_transaction(&[
+        (&creator, 1_000_000),
+        (&taker, 1_000),
+        (&holder, 1_000),
+        (&claimer, 1_000),
+    ]);
+    fixture.push(&BlockSpec::new(1, producer, vec![issuance]));
+    // The maker only receives: GLD from its creator.
+    let created = sign_assets(&creator, 1, 10, |b| {
+        b.asset_create("Gold", "GLD", 6, 1_000, None, &[(maker.address, 300)])
+            .unwrap()
+    });
+    let gold =
+        AssetId::from_bytes(*native_asset_id(27_668, &[0x44; 32], &creator.address, 1).as_bytes());
+    let registered = sign(&holder, &holder.secret, 1, 10, "", |b| {
+        b.name_register("holdername").unwrap()
+    });
+    fixture.push_assets(&BlockSpec::new(2, producer, vec![created, registered]));
+    // The taker takes the maker's offer (bound to its nonce 0, carrying its key), and the claimer
+    // takes the holder's name with the holder's authorization (bound to its nonce 1).
+    let offer = SwapOffer::new(maker.address, gold, 10, AssetId::ROOT, 25, 500, 0).unwrap();
+    let swapped = sign_assets(&taker, 1, 0, |b| {
+        let witness = witness_of(b, &offer, &maker);
+        b.swap(offer, witness).unwrap()
+    });
+    let claimed = sign(&claimer, &claimer.secret, 1, 10, "", |b| {
+        let keys = [MemberKey {
+            member: 0,
+            secret: &holder.secret,
+        }];
+        let authorization = b
+            .authorize_name_claim("holdername", holder.address, 1, 500, &keys)
+            .unwrap();
+        b.name_claim("holdername", holder.address, 1, 500, authorization)
+            .unwrap()
+    });
+    fixture.push_assets(&BlockSpec::new(3, producer, vec![swapped, claimed]));
+
+    let nonce = |actor: &Actor| {
+        let reply = fixture.ask(
+            "/account/balance",
+            json!({ "account_identifier": { "address": text_of(actor) } }),
+        );
+        answered(&reply)["metadata"].clone()
+    };
+    assert_eq!(nonce(&maker), json!({ "nonce": "1", "exists": true }));
+    assert_eq!(nonce(&holder), json!({ "nonce": "2", "exists": true }));
+    // The senders: their own transactions give their nonces.
+    assert_eq!(nonce(&taker), json!({ "nonce": "1", "exists": true }));
+    assert_eq!(nonce(&claimer), json!({ "nonce": "1", "exists": true }));
+    // Read at the block before the swap, the maker's nonce is still 0.
+    let before = fixture.ask(
+        "/account/balance",
+        json!({ "account_identifier": { "address": text_of(&maker) },
+                "block_identifier": { "index": 2 } }),
+    );
+    assert_eq!(answered(&before)["metadata"]["nonce"], "0");
+
+    // The key the offer carried is the maker's key from the swap on.
+    let keys = fixture.ask(
+        "/account/keys",
+        json!({ "account_identifier": { "address": text_of(&maker) } }),
+    );
+    let body = answered(&keys);
+    let key_id = hex_of(
+        &heartwood_crypto::transactions::public_key_of(&maker.secret)
+            .key_id()
+            .0,
+    );
+    assert_eq!(body["authentication"]["state"], "key", "{body}");
+    assert_eq!(body["authentication"]["key_id"], key_id, "{body}");
+    let events = body["events"].as_array().expect("events");
+    assert_eq!(events.len(), 1, "{body}");
+    assert_eq!(events[0]["event"], "account_key_carried");
+    assert_eq!(events[0]["block_identifier"]["index"], 3);
+    // The taker carried its own key in its first transaction, as before.
+    let taker_keys = fixture.ask(
+        "/account/keys",
+        json!({ "account_identifier": { "address": text_of(&taker) } }),
+    );
+    assert_eq!(answered(&taker_keys)["authentication"]["state"], "key");
+}

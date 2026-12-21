@@ -239,6 +239,7 @@ pub fn record(spec: &BlockSpec) -> BlockRecord {
     let mut transactions = Vec::new();
     let (mut credits, mut votes, mut terms, mut keys) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut nonces = Vec::new();
     let mut registrations = spec.registrations.clone();
     let mut total_fee = 0_u128;
     for (at, transaction) in spec.transactions.iter().enumerate() {
@@ -250,6 +251,7 @@ pub fn record(spec: &BlockSpec) -> BlockRecord {
             .expect("bounded test fees");
         credits.extend(credits_of(at, transaction));
         keys.extend(keys_of(at, transaction));
+        nonces.extend(heartwood_indexer::effects::nonces_of(at, transaction));
         match carried_by(at, transaction) {
             Some(Carried::Vote(vote)) => votes.push(vote),
             Some(Carried::Terms(row)) => terms.push(row),
@@ -308,6 +310,7 @@ pub fn record(spec: &BlockSpec) -> BlockRecord {
         terms,
         registrations,
         keys,
+        nonces,
         rounds: spec.rounds.clone(),
         statuses: Vec::new(),
         weights: Vec::new(),
@@ -378,6 +381,7 @@ pub fn record_assets(spec: &BlockSpec, index: &Index) -> BlockRecord {
     record.terms = derived.terms;
     record.registrations = derived.registrations;
     record.keys = derived.keys;
+    record.nonces = derived.nonces;
     record.statuses = derived.statuses;
     record.assets = derived.assets;
     record.block_operations = block_operations(&spec.donations, spec.producer, spec.payout);

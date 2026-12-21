@@ -196,6 +196,8 @@ pub struct BlockRecord {
     pub registrations: Vec<RegistrationRow>,
     /// The key events of the block's transactions, in order.
     pub keys: Vec<KeyRow>,
+    /// The nonces the block's transactions raised for accounts that did not send them.
+    pub nonces: Vec<crate::effects::NonceRow>,
     /// The ranking of the round the block started, when it started one (or is the genesis block).
     pub rounds: Vec<RoundRow>,
     /// Status changes at the round opening and in the block's `VALIDATOR_RESIGN` transactions.
@@ -1266,6 +1268,17 @@ fn insert_block(
                 key.public_key,
                 key.threshold.map(i64::from),
                 members,
+            ],
+        )?;
+    }
+    for raised in &block.nonces {
+        transaction.execute(
+            "INSERT INTO account_nonces (height, position, account, nonce) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                int(block.height),
+                int(raised.position),
+                raised.account.as_slice(),
+                raised.nonce.to_be_bytes().as_slice(),
             ],
         )?;
     }
