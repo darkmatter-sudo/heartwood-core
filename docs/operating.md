@@ -2097,7 +2097,11 @@ heartwood update --network testnet --reinstall             download, check and i
    would refuse it.
 8. **The version floor.** The version floor in force on the network at the relay's tip must accept the
    new version: `the version floor in force on <network> refuses version <v>: not installed`.
-   Without a relay instance to read it from, or when it cannot be read, the update needs `--yes`.
+   The tip is read from the relay's API, else from its store. Without a relay instance to read the
+   floor from, or when the floor cannot be read, the update needs `--yes`. When no tip can be read,
+   an install must pass every floor the milestones schedule; a rollback is refused only by the floor
+   in force from the first height, and needs `--yes` when a floor scheduled later refuses the
+   version put back (`... scheduled from height <h> is in force; it refuses version <v>`).
 9. **Chain stores.** The updater checks the store of every selected token, including stopped
    profiles and those running a core or indexer. SQLite reads the committed schema version,
    including changes in the write-ahead log. A missing store needs no check. An unreadable store

@@ -1426,6 +1426,33 @@ fn a_rollback_to_a_binary_the_version_floor_refuses_is_refused_and_nothing_chang
 }
 
 #[test]
+fn a_rollback_with_the_relay_stopped_is_not_refused_by_a_floor_that_is_only_scheduled() {
+    let home = Home::new("rollback-floor-scheduled");
+    home.good_release();
+    home.sealed_node_key();
+    let old = script_of("0.0.9", "v0.1.0-testnet.1", "none", "exit 0");
+    fs::remove_file(home.bin()).unwrap();
+    fs::write(home.bin(), &old).unwrap();
+    fs::set_permissions(home.bin(), fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&built(&home, &["--yes"]));
+    // A floor scheduled from height 36,000 refuses 0.0.9, and no tip can be read (the relay is
+    // stopped): the floor in force is not known, so the rollback needs `--yes` and goes on with it.
+    let floor = ("HEARTWOOD_TEST_FLOOR_FROM", "0.0.9@36000");
+    let mut asked = home.built(&["update", "--rollback", "--network", "testnet"]);
+    asked.env("HEARTWOOD_TEST_UPDATE_TARGET", home.bin());
+    let out = asked.env(floor.0, floor.1).output().unwrap();
+    refused(&out, 1, "from height 36000");
+    refused(&out, 1, "pass --yes to go on");
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
+    let stdout = ok(&rollback_command(&home, &[])
+        .env(floor.0, floor.1)
+        .output()
+        .unwrap());
+    assert!(stdout.contains("rolled back to"), "{stdout}");
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), old);
+}
+
+#[test]
 fn yes_restart_with_closed_stdin_starts_a_stopped_supervised_role() {
     for role in ["relay", "forger"] {
         let home = Home::new(&format!("restart-stopped-{role}"));
