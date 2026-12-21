@@ -68,8 +68,8 @@ pub struct Reader {
     limit: usize,
     /// How long one read may run.
     budget: Duration,
-    /// Registered names as of one block, shared across pages.
-    pub(crate) names: Mutex<Option<(Tip, crate::routes::names::Registry)>>,
+    /// Registered names as of a few blocks, shared across pages, the most recently read first.
+    pub(crate) names: Mutex<crate::routes::names::Registries>,
     /// The totals counted at the newest tip seen.
     counts: Mutex<Counts>,
     /// The answers of routes that measure, by the block they were read at and the request.
