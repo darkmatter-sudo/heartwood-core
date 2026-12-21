@@ -188,20 +188,27 @@ impl Reader {
         count: impl FnOnce() -> Result<u64, E>,
     ) -> Result<u64, E> {
         let at = (tip.height, tip.id);
-        {
+        // The count runs with the lock released, also for an older tip: a count can take the
+        // whole read budget, and every other search (a remembered total too) takes the lock.
+        let older = {
             let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
             match counts.tip {
-                Some((height, _)) if height > at.0 => return count(),
+                Some((height, _)) if height > at.0 => true,
                 Some(current) if current == at => {
                     if let Some(total) = counts.totals.get(&key) {
                         return Ok(*total);
                     }
+                    false
                 }
                 _ => {
                     counts.tip = Some(at);
                     counts.totals.clear();
+                    false
                 }
             }
+        };
+        if older {
+            return count();
         }
         let total = count()?;
         let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
@@ -355,5 +362,65 @@ impl Drop for Lease<'_> {
         }
         drop(pool);
         self.reader.freed.notify_one();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reader() -> Reader {
+        Reader {
+            activation: None,
+            path: PathBuf::new(),
+            pool: Mutex::new(Pool::default()),
+            freed: Condvar::new(),
+            limit: 1,
+            budget: READ_BUDGET,
+            names: Mutex::new(None),
+            counts: Mutex::new(Counts::default()),
+            answers: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn tip(height: u32) -> Tip {
+        Tip {
+            height,
+            id: [u8::try_from(height).unwrap_or(u8::MAX); 32],
+            timestamp: height,
+        }
+    }
+
+    #[test]
+    fn a_count_at_an_older_tip_runs_without_the_count_lock() {
+        let reader = reader();
+        let warmed: Result<u64, ()> = reader.cached_count(tip(2), "search".to_owned(), || Ok(7));
+        assert_eq!(warmed, Ok(7));
+        // A read of an older tip counts every time; other searches must not wait on its count.
+        let older: Result<u64, ()> = reader.cached_count(tip(1), "search".to_owned(), || {
+            assert!(
+                reader.counts.try_lock().is_ok(),
+                "the count of an older tip ran while the count lock was held"
+            );
+            Ok(3)
+        });
+        assert_eq!(older, Ok(3));
+        // The older tip's total is not remembered, and the newer tip's total is still there.
+        let counts = reader.counts.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(counts.tip, Some((2, tip(2).id)));
+        assert_eq!(counts.totals.get("search"), Some(&7));
+    }
+
+    #[test]
+    fn a_count_at_the_newest_tip_runs_without_the_count_lock() {
+        let reader = reader();
+        let total: Result<u64, ()> = reader.cached_count(tip(2), "search".to_owned(), || {
+            assert!(reader.counts.try_lock().is_ok());
+            Ok(7)
+        });
+        assert_eq!(total, Ok(7));
+        let again: Result<u64, ()> =
+            reader.cached_count(tip(2), "search".to_owned(), || panic!("counted twice"));
+        assert_eq!(again, Ok(7));
     }
 }
