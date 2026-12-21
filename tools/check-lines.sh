@@ -878,7 +878,10 @@ CHECKS=(
     # heartwood-p2p goes from 14,750 to 14,850 for the seats' own attested announcements in that record (the word of each
     # seat's newest attestation, the count of a seat by either source once, what is kept and the online record that feeds
     # it); it measures 14,813, nothing trimmed.
-    "heartwood-p2p:packages/p2p/src !packages/p2p/src/testing:14850"
+    # heartwood-p2p goes from 14,850 to 14,950 for the bound on a stranger's evictions (an attempt waits for room only when
+    # every other cap admits it, and the waiting attempts count as its address's and block's sockets) and a crossing
+    # address's whole score taken out of its block's; it measures 14,907, nothing trimmed.
+    "heartwood-p2p:packages/p2p/src !packages/p2p/src/testing:14950"
     "heartwood-p2p client side:packages/p2p/src/nes packages/p2p/src/transport.rs packages/p2p/src/connector.rs packages/p2p/src/rate_limiter.rs packages/p2p/src/utils packages/p2p/src/peer.rs packages/p2p/src/repository.rs packages/p2p/src/communicator.rs packages/p2p/src/attestation.rs packages/p2p/src/processor.rs packages/p2p/src/scoring.rs packages/p2p/src/verifier.rs packages/p2p/src/nsect.rs packages/p2p/src/monitor.rs packages/p2p/src/chunk_cache.rs packages/p2p/src/download.rs packages/p2p/src/broadcaster.rs packages/p2p/src/seeds.rs packages/p2p/src/diversity.rs packages/p2p/src/options.rs packages/p2p/src/view.rs packages/p2p/src/seams.rs packages/p2p/src/errors.rs packages/p2p/src/lib.rs:"
     "heartwood-p2p TLS profile (wire v2):packages/p2p/src/tls:"
     "heartwood-p2p server transport:packages/p2p/src/server !packages/p2p/src/server/controllers packages/p2p/src/node_services.rs packages/p2p/src/devnet.rs:"
