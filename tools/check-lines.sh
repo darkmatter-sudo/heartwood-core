@@ -1105,7 +1105,9 @@ CHECKS=(
     # halted network (the read of the relay's status and the minute of reads); it measures 18,540.
     # heartwood-cli goes from 18,550 to 18,600 for the refusal of a plan whose sync wait cannot be read, before any role is
     # stopped or started; it measures 18,567.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18600"
+    # heartwood-cli goes from 18,600 to 18,650 for a unit's ExecStart read with its drop-ins (the systemd list of drop-ins,
+    # the reset of an empty line and the refusal of more than one); it measures 18,636.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18650"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
