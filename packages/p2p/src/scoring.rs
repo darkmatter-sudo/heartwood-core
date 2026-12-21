@@ -435,12 +435,16 @@ impl ScoreBoard {
             Some(id) => self.nodes.add(id, line, weight, now_ms),
             None => false,
         };
-        let by_subnet = self.subnets.add(subnet, subnet_line, weight, now_ms);
-        if let Some(score) = by_address {
-            // The address is banned for its own score: its points no longer count in the block's,
-            // all of them (the offence that crosses the line may take it past it).
-            self.subnets.take_off(subnet, subnet_line, score, now_ms);
-        }
+        let by_subnet = match by_address {
+            // The address is banned for its own score: its earlier points leave the block's, and
+            // the offence that took it over its line is not added to the block's.
+            Some(score) => {
+                let earlier = score.saturating_sub(u64::from(weight).saturating_mul(MILLI));
+                self.subnets.take_off(subnet, subnet_line, earlier, now_ms);
+                false
+            }
+            None => self.subnets.add(subnet, subnet_line, weight, now_ms),
+        };
         Crossed {
             address: self.counted(0, by_address.is_some()),
             node: self.counted(1, by_node),
@@ -996,6 +1000,30 @@ mod tests {
         // The flooder's 120 points leave the block with it: the neighbour's 25 are what is left.
         assert_eq!(board.subnet_score(neighbour, 0), 25);
         assert_eq!(board.score(flooder, 0), 0);
+    }
+
+    #[test]
+    fn the_offence_that_takes_an_address_over_its_line_does_not_ban_its_block() {
+        let mut board = ScoreBoard::new(ScoreRules::default());
+        let host = |n: u8| source(v4(203, 0, 113, n), None);
+        // Five addresses of one /24 at 95 points each: 475 in the block, all under their lines.
+        for n in 1..=5 {
+            for offence in [Offence::Refused; 3].into_iter().chain([Offence::RateLimited; 2]) {
+                assert!(!board.offend_from(&host(n), offence, 0).any());
+            }
+        }
+        assert_eq!(board.subnet_score(v4(203, 0, 113, 9), 0), 475);
+        // The fifth crosses its own line with 25 more: it is banned, and its points leave the
+        // block, which keeps the other four's 380 and is not banned.
+        let crossed = board.offend_from(&host(5), Offence::Refused, 0);
+        assert_eq!(
+            crossed,
+            Crossed {
+                address: true,
+                ..Crossed::default()
+            }
+        );
+        assert_eq!(board.subnet_score(v4(203, 0, 113, 9), 0), 380);
     }
 
     #[test]
