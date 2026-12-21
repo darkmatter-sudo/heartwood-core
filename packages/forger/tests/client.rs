@@ -458,6 +458,31 @@ async fn a_relay_whose_hello_is_unanswered_is_not_selected_until_it_is() {
 }
 
 #[tokio::test]
+async fn a_call_without_a_key_goes_on_an_accepted_link_and_not_on_one_whose_hello_is_unanswered() {
+    // One relay, two keys: the hellos of one key's links are held back by the test, the other
+    // key's are answered. The relay is chosen on the accepted link, and a call that names no key
+    // must go out on it too, whichever key comes first.
+    for (seed, held) in [(110, 1), (111, 2)] {
+        let relay = Relay::start_held_for(seed, answers(slot_nine), key_ids(&[held])).await;
+        let keys = vec![link_key(1), link_key(2)];
+        let client = Client::new(options(vec![relay.host()]), keys).unwrap();
+        assert_eq!(client.select_host().await.unwrap(), relay.host());
+        until("both links", || relay.clients().len() == 2).await;
+        // Both WebSockets open: the held link's session is ready but its hello is unjudged.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let deadline = Deadline::after(Duration::from_secs(5));
+        assert_eq!(
+            client.get_slot_number(None, deadline).await,
+            Ok(9),
+            "key {held}'s hello held"
+        );
+        assert!(relay.held_requests().is_empty(), "key {held}'s hello held");
+        assert_eq!(relay.count(RouteId::GetSlotNumber), 1);
+        client.dispose();
+    }
+}
+
+#[tokio::test]
 async fn a_relay_whose_key_is_not_the_named_one_gets_no_signature_from_any_key() {
     // A valid relay key, but not the one the forger was told to expect.
     let relay = Relay::start(103, None, answers(slot_nine)).await;
