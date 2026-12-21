@@ -694,24 +694,30 @@ impl Shared {
     /// may use is full, a new address whose /24 (or /48) holds at least two fewer strangers'
     /// sockets than the /24 holding the most takes the place of the newest socket of that /24:
     /// the pool cannot be held for good by the blocks that came first, and a block cannot make
-    /// room for itself by taking from blocks that hold no more than it does.
+    /// room for itself by taking from blocks that hold no more than it does. Only an address that
+    /// every other cap would admit takes a place, and its attempts that wait for room count as its
+    /// sockets: one address takes no more places than it may hold sockets, however many attempts
+    /// it opens at once.
     async fn admit_stranger(&self, ip: IpAddr) -> Result<(), CapRefusal> {
         let refused = match self.caps.admit_limited(ip) {
             Err(CapRefusal::Total) => CapRefusal::Total,
             admitted => return admitted,
         };
+        let waiting = self.caps.wait_for_room(ip)?;
         let mut released = std::pin::pin!(self.released.notified());
         released.as_mut().enable();
-        if !self.evict_for(ip) {
+        if !self.evict_for(ip, waiting.in_subnet()) {
             return Err(refused);
         }
         let _ = tokio::time::timeout(EVICTION_WAIT, released).await;
+        drop(waiting);
         self.caps.admit_limited(ip)
     }
 
     /// Tell the newest socket of the /24 (or /48) with the most strangers' sockets to end, when
-    /// that block holds at least two more than the block of `ip`; whether one was told.
-    fn evict_for(&self, ip: IpAddr) -> bool {
+    /// that block holds more than the block of `ip` would with its `waiting` attempts admitted
+    /// (one more at least); whether one was told.
+    fn evict_for(&self, ip: IpAddr, waiting: usize) -> bool {
         let block = |ip| crate::utils::subnet::prefix(ip, 3);
         let sessions = lock(&self.sessions);
         let mut evicted = lock(&self.evicted);
@@ -726,7 +732,8 @@ impl Shared {
         let biggest = blocks
             .iter()
             .max_by_key(|(block, ids)| (ids.len(), **block));
-        let Some((_, ids)) = biggest.filter(|(_, ids)| ids.len() > own.saturating_add(1)) else {
+        let after = own.saturating_add(waiting.max(1));
+        let Some((_, ids)) = biggest.filter(|(_, ids)| ids.len() > after) else {
             return false;
         };
         let Some(victim) = ids.iter().max().copied() else {
