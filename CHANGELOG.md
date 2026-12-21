@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The indexer must be rebuilt from genesis.** Its index schema goes from version 6 to version 8 (version 7 marks a version-6 index with sealed history, so a plain index skips it). The new indexer refuses an index of an earlier version and says how to rebuild it: stop the indexer, delete `<data>/indexer` and `<data>/database` and nothing else in the data directory, and start it again to index the chain from its relay.
+- The indexer's `/account/balance` nonce now counts a swap that executes an account's offer (the maker) and a name claim that takes its name (the holder), as the relay does. Before, the indexer kept the nonce of the account's last own transaction, so a client reading it built a transaction with a used nonce.
+- The indexer's `/account/keys` now shows the key a swap offer carried for a maker that had none, as `account_key_carried` at the swap. Before, such an account showed `none` and no events.
 - `genesis team-lock draft` verifies a schedule and writes one unsigned ROOT transfer with 16 escrow IDs for offline comparison. Distribution rehearsals combine credits across pools and show each source amount.
 - The forger, `forger confirm-record` and `doctor` explain when to use `--never-signed ADDRESS` for a first block. A missing record still stops signing by default.
 - The indexer lists registered names at `/name/list`. Filter by prefix and page through holders, original registration heights and validator status at one block.

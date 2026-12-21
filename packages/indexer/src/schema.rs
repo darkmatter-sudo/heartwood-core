@@ -10,10 +10,11 @@
 //! integers. A later stage adds a new schema version; a file of another version is refused (one
 //! of an older version with the way out, `writer::way_out`).
 
-/// The schema version, kept in the file's `user_version`.
-pub const SCHEMA_VERSION: u32 = 6;
+/// The schema version, kept in the file's `user_version`. Version 7 is the mark of a version-6
+/// index with sealed history (`sealing::VERSION` was 7), so a plain index goes from 6 to 8.
+pub const SCHEMA_VERSION: u32 = 8;
 
-/// The schema of version 6.
+/// The schema of version 8.
 pub const SCHEMA: &str = "
 -- The indexer's facts that are not blocks: the chain it is bound to, what it last saw of its relay,
 -- and why it halted. Keys: chain_id, genesis_hash, ceremony_id, relay_tip, relay_synced,
@@ -185,6 +186,17 @@ CREATE TABLE key_events (
     PRIMARY KEY (height, position, ordinal)
 ) WITHOUT ROWID;
 CREATE INDEX key_events_by_account ON key_events (account, height, position, ordinal);
+
+-- The nonces a transaction raised for an account that did not send it: a swap's maker and a name
+-- claim's holder. `nonce` is the account's nonce after the transaction (8 bytes, big-endian).
+CREATE TABLE account_nonces (
+    height   INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    account  BLOB NOT NULL,
+    nonce    BLOB NOT NULL,
+    PRIMARY KEY (height, position, account)
+) WITHOUT ROWID;
+CREATE INDEX account_nonces_by_account ON account_nonces (account, height, position);
 
 -- The ranking of each round's snapshot (indexer.md 2.9). `height` is the snapshot block: the last
 -- block of the previous round (1 for round 1). One row per validator that was active at it.
@@ -393,7 +405,7 @@ CREATE TABLE stream_events (
 
 /// The tables that hold what a block derived: each has a `height` column, and a revert to height
 /// `h` deletes the rows above `h` from each of them.
-pub const DERIVED: [&str; 24] = [
+pub const DERIVED: [&str; 25] = [
     "blocks",
     "missed_slots",
     "transactions",
@@ -405,6 +417,7 @@ pub const DERIVED: [&str; 24] = [
     "validator_registrations",
     "share_terms",
     "key_events",
+    "account_nonces",
     "round_snapshots",
     "snapshot_rounds",
     "snapshot_voters",

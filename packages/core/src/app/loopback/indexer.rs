@@ -564,6 +564,7 @@ fn a_start_saves_the_genesis_block_once_and_takes_blocks_the_node_never_kept_bac
         terms: Vec::new(),
         registrations: Vec::new(),
         keys: Vec::new(),
+        nonces: Vec::new(),
         rounds: Vec::new(),
         statuses: Vec::new(),
         weights: Vec::new(),
