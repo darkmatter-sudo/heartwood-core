@@ -614,7 +614,8 @@ below the chain, follow [Raise an existing signing record](#raise-an-existing-si
   exists it warns that it could not check the addresses. The first signature writes
   the signing record. Once the record exists, reinstall the unit without that validator's
   first-start flag and repeat the reload and restart. Keep the record. For foreground operation,
-  use `heartwood forger run --never-signed [ADDRESS,...]` for the first start only.
+  use `heartwood forger run --never-signed [ADDRESS,...]` for the first start only, or, on the
+  core role (section 11), `heartwood core run --never-signed [ADDRESS,...]`.
 
   On v0.1.0-testnet.4 and earlier, start with the installed service stopped.
   Keep `heartwood forger run --never-signed <address>` running until the validator forges its first block.
@@ -1662,7 +1663,8 @@ forger takes `--skip-prompts` (accepted and ignored) and `--passphrase-file`; th
 `--passphrase-file`. Flags are written in kebab case; the earlier camelCase spellings
 (`--networkStart`, `--skipPrompts`, `--chainOnly` and the others) are still accepted, so that older
 scripts keep working, and are not shown in the help. The forger's one-time record flags
-(`--never-signed`, `--first-start-without-record`, section 7) belong to `forger run`, not to `start`.
+(`--never-signed`, `--first-start-without-record`, section 7) belong to `forger run` and `core run`,
+not to `start`.
 `--yes` (`-y`) confirms without a question wherever a command asks one; `--force` means "overwrite"
 (`config publish`, `network generate`, `config forger`), and on `pool clear` and `state clear` it is
 still accepted as the earlier spelling of `--yes`.

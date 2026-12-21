@@ -217,6 +217,11 @@ pub struct RelayConfig {
     pub checkpoint: Option<heartwood_crypto::Checkpoint>,
     /// What the relay does not honour, for the start's warnings.
     pub warnings: Vec<String>,
+    /// The core role's statements for its forger's first start (`core run`): as
+    /// [`ForgerConfig::first_start_without_record`]; false for every other role.
+    pub first_start_without_record: bool,
+    /// As [`ForgerConfig::never_signed`]; none for every other role.
+    pub never_signed: Option<Vec<String>>,
 }
 
 /// The variables of the earlier node's test paths that the start still reads and does not
@@ -345,6 +350,8 @@ impl RelayConfig {
             crypto,
             checkpoint,
             warnings,
+            first_start_without_record: false,
+            never_signed: None,
         })
     }
 
@@ -371,8 +378,8 @@ impl RelayConfig {
             crypto: self.crypto.clone(),
             passphrase_file: None,
             unlock: None,
-            first_start_without_record: false,
-            never_signed: None,
+            first_start_without_record: self.first_start_without_record,
+            never_signed: self.never_signed.clone(),
         })
     }
 
