@@ -470,7 +470,8 @@ impl ScoreBoard {
 
     /// The score of the address `source` at `now_ms`, in whole points, after its decay.
     pub fn score(&self, source: IpAddr, now_ms: i64) -> u32 {
-        self.addresses.score(address_of(source), self.line(), now_ms)
+        self.addresses
+            .score(address_of(source), self.line(), now_ms)
     }
 
     /// The score of the node `id` at `now_ms`, in whole points.
@@ -1016,7 +1017,10 @@ mod tests {
         let host = |n: u8| source(v4(203, 0, 113, n), None);
         // Five addresses of one /24 at 95 points each: 475 in the block, all under their lines.
         for n in 1..=5 {
-            for offence in [Offence::Refused; 3].into_iter().chain([Offence::RateLimited; 2]) {
+            for offence in [Offence::Refused; 3]
+                .into_iter()
+                .chain([Offence::RateLimited; 2])
+            {
                 assert!(!board.offend_from(&host(n), offence, 0).any());
             }
         }
@@ -1041,7 +1045,11 @@ mod tests {
         // A refusal of 25 points from each of four addresses of one /64: the /64 crosses the
         // address line of 100 at the fourth, as one IPv4 address would.
         for n in 1..=3 {
-            assert!(!board.offend_from(&source(ip(n), None), Offence::Refused, 0).any());
+            assert!(
+                !board
+                    .offend_from(&source(ip(n), None), Offence::Refused, 0)
+                    .any()
+            );
         }
         assert_eq!(board.score(ip(9), 0), 75);
         let crossed = board.offend_from(&source(ip(4), None), Offence::Refused, 0);
