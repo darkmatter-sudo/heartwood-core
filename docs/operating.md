@@ -1001,8 +1001,10 @@ addresses: `--consensus-keystore FILE` (an encrypted key file of the configurati
 `key new` or `key encrypt`), or, on a development network only, `--consensus-seed SEED` or
 `--consensus-seed-file FILE` (the file must be private to its user and not a link). With none of the
 three, the command generates a seed for each address (also a development network only). `--force`
-replaces a file that is there. The pending key of a validator is added with `--address ADDRESS` and
-`--next-consensus-keystore FILE` or `--next-consensus-seed [SEED]`, and made the enacted key with
+replaces a file that is there: the new file lists only the validators of the command, with no
+pending key, and the refusal without `--force` names what it would drop. The pending key of a
+validator is added with `--address ADDRESS` and `--next-consensus-keystore FILE` (or, on a
+development network only, `--next-consensus-seed [SEED]`), and made the enacted key with
 `--address ADDRESS --promote-consensus-seed` when the chain has enacted it. The command writes the
 file at mode 0600 through a temporary file and a rename and refuses a symbolic link where the file
 should be. With an encrypted key, `validators.json` records the file name and key id. The command
