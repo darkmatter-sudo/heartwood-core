@@ -15,6 +15,7 @@
 - The doctor reads the status a relay writes while it holds below an activation its software does not know (`stage: upgrade_required`). `sync.state` now fails with `upgrade-required` (exit code 2) instead of the relay reading as unknown (exit code 0).
 - A branch switch no longer drops a sender's queued transactions when the new branch already used the nonce of a re-added one.
 - `restart all` and `start all --forger` refuse, before stopping or starting any role, when a relay that serves no API cannot be waited for. Before, the forger was left stopped.
+- `restart all`, `start all --forger` and `heartwood update --restart` also refuse before stopping any role when the relay's API is bound to an address that is not loopback, whose sync they cannot read. Before, they stopped the forger, waited the whole `--sync-timeout` and left it stopped.
 - Like `start`, `restart <role>` now checks that the systemd unit stays active for about a second. If the node exits at startup, the command reports the unit's state and shows how to read its journal.
 
 ## v0.2.0-testnet.1

@@ -174,8 +174,9 @@ pub trait Lifecycle {
         None
     }
 
-    /// Why the sync of `instance` can never be read (it serves no API), when that is so: a wait
-    /// for it then fails at once instead of at its timeout.
+    /// Why the sync of `instance` can never be read (it serves no API, or serves it on an address
+    /// that is not loopback), when that is so: a wait for it then fails at once instead of at its
+    /// timeout.
     fn sync_unreadable(&self, _instance: &Instance) -> Option<String> {
         None
     }
@@ -595,7 +596,7 @@ pub fn check_wants(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), ProcessErr
 }
 
 /// Refuse, before anything is stopped or started, a plan whose sync wait can never be read (the
-/// relay serves no API) when running it would leave a role behind: a plan that stops a role, or one
+/// relay serves no API, or serves it on an address that is not loopback) when running it would leave a role behind: a plan that stops a role, or one
 /// that starts a forger after the wait. A plain `start all` is let through: the relay starts and
 /// the wait then fails at once, naming `--no-wait`.
 pub fn check_sync_readable(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), String> {

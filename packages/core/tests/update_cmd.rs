@@ -1243,14 +1243,8 @@ fn update_names_each_known_stopped_forger() {
     }
 }
 
-#[test]
-fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_binary_untouched() {
-    let home = Home::new("api-disabled");
-    home.good_release();
-    let pass = home.sealed_node_key();
-    home.sealed_forger_key(&pass);
-    home.start("relay", &pass);
-    home.start("forger", &pass);
+/// The testnet relay's profile, with `http` as its API's `server.http` options.
+fn relay_api(home: &Home, http: serde_json::Value) {
     let profile = serde_json::json!({
         "core": {"plugins": []},
         "forger": {"plugins": []},
@@ -1261,7 +1255,7 @@ fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_bi
             {"package": "heartwood-pool"},
             {"package": "heartwood-p2p"},
             {"package": "heartwood-blockchain"},
-            {"package": "heartwood-api", "options": {"server": {"http": {"enabled": false}}}}
+            {"package": "heartwood-api", "options": {"server": {"http": http}}}
         ]}
     });
     let config = home.dir.join("config/heartwood/testnet");
@@ -1272,6 +1266,17 @@ fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_bi
         fs::write(config.join("crypto").join(file), "{}").unwrap();
     }
     fs::write(config.join("app.json"), profile.to_string()).unwrap();
+}
+
+#[test]
+fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_binary_untouched() {
+    let home = Home::new("api-disabled");
+    home.good_release();
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    relay_api(&home, serde_json::json!({"enabled": false}));
     let before = (
         home.pid("relay"),
         home.pid("forger"),
@@ -1302,6 +1307,56 @@ fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_bi
         (before.0, before.1)
     );
     assert_ne!(home.inode(&home.bin()), before.2);
+}
+
+#[test]
+fn a_relay_api_on_a_private_address_is_refused_before_restart_all_or_update_stops_anything() {
+    let home = Home::new("api-private");
+    home.good_release();
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    relay_api(&home, serde_json::json!({"host": "10.11.12.13"}));
+    let before = (
+        home.pid("relay"),
+        home.pid("forger"),
+        home.inode(&home.bin()),
+    );
+    let why = "its API is on 10.11.12.13, not on a loopback address, so its sync cannot be read from here";
+    let out = home.run(&[
+        "restart",
+        "all",
+        "--network",
+        "testnet",
+        "--sync-timeout",
+        "1s",
+        "--passphrase-file",
+        &pass,
+    ]);
+    refused(&out, 1, why);
+    refused(&out, 1, "nothing was stopped or started");
+    assert!(!text(&out.stdout).contains("stopped heartwood-testnet-"));
+    let out = home.update(&[
+        "--yes",
+        "--restart",
+        "--sync-timeout",
+        "1s",
+        "--passphrase-file",
+        &pass,
+    ]);
+    refused(&out, 1, why);
+    assert!(text(&out.stderr).contains("heartwood update --no-restart"));
+    assert!(!text(&out.stdout).contains("stopped heartwood-testnet-"));
+    assert_eq!(
+        (
+            home.pid("relay"),
+            home.pid("forger"),
+            home.inode(&home.bin())
+        ),
+        before
+    );
+    assert_eq!(home.status("forger"), "online");
 }
 
 #[test]

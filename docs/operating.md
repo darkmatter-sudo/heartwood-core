@@ -1687,9 +1687,12 @@ moment before, in the same command. A relay that is not in sync within `--sync-t
 forgers stopped and the command exits with status 1
 (`<name> not synced after 10m (...): no forger was started`); a wait that no forger follows says the
 same without the last words. A relay that serves no API (a relay profile without `heartwood-api`) can
-never be read for its sync: the wait fails at once, with `--no-wait` named when no forger follows.
+never be read for its sync, nor can one whose API is bound to an address that is not loopback (a
+`host` set to a private address: these commands read the API on loopback only): the wait fails at
+once, with `--no-wait` named when no forger follows.
 `restart all` and `start all --forger` refuse in that case before any role is stopped or started
-(`... cannot be waited for (it serves no API to read its sync from): nothing was stopped or started`),
+(`... cannot be waited for (it serves no API to read its sync from): nothing was stopped or started`,
+or `(its API is on <address>, not on a loopback address, so its sync cannot be read from here)`),
 for every token if one of them has such a relay. To do the same by hand, stop the forger, restart
 the relay, wait until it is synced, then start the forger; for a start, start the relay, wait, then
 start the forger.
@@ -2498,8 +2501,8 @@ By symptom:
 - "another update is running (pid N)": wait for it.
 - "<forger>: its unit wants <relay>, which does not run ...": see section 17, "Several roles at once":
   start the relay, wait for its sync, run the update again.
-- The message "it serves no API to read its sync from" means a planned forger restart needs to
-  check its relay's sync. `heartwood update`, `restart all` and `start all --forger` refuse with it
+- The message "it serves no API to read its sync from" (or "its API is on <address>, not on a
+  loopback address") means a planned forger restart needs to check its relay's sync. `heartwood update`, `restart all` and `start all --forger` refuse with it
   before any role is stopped or started.
   Run `heartwood update --no-restart`. Then stop the forger, restart the relay, wait for its sync
   and start the forger manually.
