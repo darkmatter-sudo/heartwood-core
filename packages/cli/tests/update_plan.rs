@@ -21,7 +21,7 @@ use heartwood_cli::supervisor::manager::Scope;
 use heartwood_cli::systemctl::UnitNode;
 use heartwood_cli::update_run::{
     Mark, Restart, UpdateOps, check_program, chosen_by, exec_start, execute, forger_start_command,
-    plan, started_after, users_of,
+    plan, started_after, unit_exec_start, users_of,
 };
 
 fn instance(token: &str, role: Role) -> Instance {
@@ -735,6 +735,46 @@ fn the_exec_start_line_is_read_back_as_service_install_writes_it() {
         ]
     );
     assert_eq!(exec_start("[Service]\nType=exec\n"), None);
+}
+
+#[test]
+fn a_drop_in_exec_start_is_the_one_read_and_an_empty_one_clears_the_lines_before_it() {
+    let dir = Scratch::new("drop-in");
+    let file = dir.0.join("heartwood-devnet-relay.service");
+    let unit = "[Service]\nType=exec\nExecStart=/srv/bin/heartwood relay run\n";
+    fs::write(&file, unit).unwrap();
+    assert_eq!(
+        unit_exec_start(&file, &[]).unwrap(),
+        ["/srv/bin/heartwood", "relay", "run"]
+    );
+    // `systemctl edit` writes its drop-in beside the unit file: systemd runs its line.
+    let beside = dir.0.join("heartwood-devnet-relay.service.d");
+    fs::create_dir(&beside).unwrap();
+    let reset = "[Service]\nExecStart=\nExecStart=/opt/old/heartwood relay run\n";
+    fs::write(beside.join("override.conf"), reset).unwrap();
+    assert_eq!(
+        unit_exec_start(&file, &[]).unwrap(),
+        ["/opt/old/heartwood", "relay", "run"]
+    );
+    // A drop-in systemd lists from another directory is read in the order of the names.
+    let other = dir.0.join("run");
+    fs::create_dir(&other).unwrap();
+    let later = "[Service]\nExecStart=\nExecStart=/run/bin/heartwood relay run\n";
+    fs::write(other.join("zz.conf"), later).unwrap();
+    let listed = [other.join("zz.conf"), beside.join("override.conf")];
+    assert_eq!(
+        unit_exec_start(&file, &listed).unwrap()[0],
+        "/run/bin/heartwood"
+    );
+    // A second line without the empty one first is not one command: refused.
+    let added = "[Service]\nExecStart=/opt/old/heartwood relay run\n";
+    fs::write(beside.join("override.conf"), added).unwrap();
+    let error = unit_exec_start(&file, &[]).unwrap_err();
+    assert!(error.contains("more than one ExecStart"), "{error}");
+    // Only an empty line left: no command.
+    fs::write(beside.join("override.conf"), "[Service]\nExecStart=\n").unwrap();
+    let error = unit_exec_start(&file, &[]).unwrap_err();
+    assert!(error.contains("no ExecStart"), "{error}");
 }
 
 /// A scratch directory in the target directory, removed when dropped.

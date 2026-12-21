@@ -577,6 +577,30 @@ fn a_rollback_puts_the_previous_binary_back_once_and_only_when_it_matches_the_re
 }
 
 #[test]
+fn a_rollback_refuses_a_binary_put_in_place_after_the_update_and_keeps_it() {
+    let home = Home::new("rollback-hand-installed");
+    home.good_release();
+    let prev = home.dir.join("bin/heartwood.prev");
+    ok(&home.update(&["--yes"]));
+    // A binary installed by hand after the update, as a new file (write, then rename).
+    let hand = script_of("0.3.0", "v0.3.0-testnet.1", "none", "exit 0");
+    let temp = home.dir.join("bin/heartwood.new");
+    fs::write(&temp, &hand).unwrap();
+    fs::set_permissions(&temp, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::rename(&temp, home.bin()).unwrap();
+    let kept = home.inode(&prev);
+    let out = rollback(&home);
+    refused(&out, 1, "is not the binary update installed");
+    assert!(
+        !text(&out.stdout).contains("roll back"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), hand);
+    assert_eq!(home.inode(&prev), kept);
+}
+
+#[test]
 fn a_release_not_signed_by_the_key_or_not_matching_its_hash_is_refused_and_nothing_changes() {
     let home = Home::new("signed");
     home.channel(TAG, -86_400, 180);
@@ -1243,14 +1267,8 @@ fn update_names_each_known_stopped_forger() {
     }
 }
 
-#[test]
-fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_binary_untouched() {
-    let home = Home::new("api-disabled");
-    home.good_release();
-    let pass = home.sealed_node_key();
-    home.sealed_forger_key(&pass);
-    home.start("relay", &pass);
-    home.start("forger", &pass);
+/// The testnet relay's profile, with `http` as its API's `server.http` options.
+fn relay_api(home: &Home, http: serde_json::Value) {
     let profile = serde_json::json!({
         "core": {"plugins": []},
         "forger": {"plugins": []},
@@ -1261,7 +1279,7 @@ fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_bi
             {"package": "heartwood-pool"},
             {"package": "heartwood-p2p"},
             {"package": "heartwood-blockchain"},
-            {"package": "heartwood-api", "options": {"server": {"http": {"enabled": false}}}}
+            {"package": "heartwood-api", "options": {"server": {"http": http}}}
         ]}
     });
     let config = home.dir.join("config/heartwood/testnet");
@@ -1272,6 +1290,17 @@ fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_bi
         fs::write(config.join("crypto").join(file), "{}").unwrap();
     }
     fs::write(config.join("app.json"), profile.to_string()).unwrap();
+}
+
+#[test]
+fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_binary_untouched() {
+    let home = Home::new("api-disabled");
+    home.good_release();
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    relay_api(&home, serde_json::json!({"enabled": false}));
     let before = (
         home.pid("relay"),
         home.pid("forger"),
@@ -1302,6 +1331,56 @@ fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_bi
         (before.0, before.1)
     );
     assert_ne!(home.inode(&home.bin()), before.2);
+}
+
+#[test]
+fn a_relay_api_on_a_private_address_is_refused_before_restart_all_or_update_stops_anything() {
+    let home = Home::new("api-private");
+    home.good_release();
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    relay_api(&home, serde_json::json!({"host": "10.11.12.13"}));
+    let before = (
+        home.pid("relay"),
+        home.pid("forger"),
+        home.inode(&home.bin()),
+    );
+    let why = "its API is on 10.11.12.13, not on a loopback address, so its sync cannot be read from here";
+    let out = home.run(&[
+        "restart",
+        "all",
+        "--network",
+        "testnet",
+        "--sync-timeout",
+        "1s",
+        "--passphrase-file",
+        &pass,
+    ]);
+    refused(&out, 1, why);
+    refused(&out, 1, "nothing was stopped or started");
+    assert!(!text(&out.stdout).contains("stopped heartwood-testnet-"));
+    let out = home.update(&[
+        "--yes",
+        "--restart",
+        "--sync-timeout",
+        "1s",
+        "--passphrase-file",
+        &pass,
+    ]);
+    refused(&out, 1, why);
+    assert!(text(&out.stderr).contains("heartwood update --no-restart"));
+    assert!(!text(&out.stdout).contains("stopped heartwood-testnet-"));
+    assert_eq!(
+        (
+            home.pid("relay"),
+            home.pid("forger"),
+            home.inode(&home.bin())
+        ),
+        before
+    );
+    assert_eq!(home.status("forger"), "online");
 }
 
 #[test]
@@ -1368,6 +1447,33 @@ fn a_rollback_to_a_binary_the_version_floor_refuses_is_refused_and_nothing_chang
     );
     assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
     assert!(home.dir.join("bin/heartwood.prev").exists());
+}
+
+#[test]
+fn a_rollback_with_the_relay_stopped_is_not_refused_by_a_floor_that_is_only_scheduled() {
+    let home = Home::new("rollback-floor-scheduled");
+    home.good_release();
+    home.sealed_node_key();
+    let old = script_of("0.0.9", "v0.1.0-testnet.1", "none", "exit 0");
+    fs::remove_file(home.bin()).unwrap();
+    fs::write(home.bin(), &old).unwrap();
+    fs::set_permissions(home.bin(), fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&built(&home, &["--yes"]));
+    // A floor scheduled from height 36,000 refuses 0.0.9, and no tip can be read (the relay is
+    // stopped): the floor in force is not known, so the rollback needs `--yes` and goes on with it.
+    let floor = ("HEARTWOOD_TEST_FLOOR_FROM", "0.0.9@36000");
+    let mut asked = home.built(&["update", "--rollback", "--network", "testnet"]);
+    asked.env("HEARTWOOD_TEST_UPDATE_TARGET", home.bin());
+    let out = asked.env(floor.0, floor.1).output().unwrap();
+    refused(&out, 1, "from height 36000");
+    refused(&out, 1, "pass --yes to go on");
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
+    let stdout = ok(&rollback_command(&home, &[])
+        .env(floor.0, floor.1)
+        .output()
+        .unwrap());
+    assert!(stdout.contains("rolled back to"), "{stdout}");
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), old);
 }
 
 #[test]
