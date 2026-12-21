@@ -697,16 +697,21 @@ impl Shared {
     /// room for itself by taking from blocks that hold no more than it does. Only an address that
     /// every other cap would admit takes a place, and its attempts that wait for room count as its
     /// sockets: one address takes no more places than it may hold sockets, however many attempts
-    /// it opens at once.
-    async fn admit_stranger(&self, ip: IpAddr) -> Result<(), CapRefusal> {
+    /// it opens at once. An attempt that takes a place is counted against the handshake limits
+    /// before the socket is told to end, so an address over them takes nobody's place; whether it
+    /// was counted.
+    async fn admit_stranger(&self, ip: IpAddr) -> Result<bool, CapRefusal> {
         let refused = match self.caps.admit_limited(ip) {
             Err(CapRefusal::Total) => CapRefusal::Total,
-            admitted => return admitted,
+            admitted => return admitted.map(|()| false),
         };
         let waiting = self.caps.wait_for_room(ip)?;
         let mut released = std::pin::pin!(self.released.notified());
         released.as_mut().enable();
-        if !self.evict_for(ip, waiting.in_subnet()) {
+        let now = self.clock.now_ms();
+        let handshake =
+            || (self.wire.as_ref()).is_none_or(|wire| wire.limiter().admit(ip, now).is_ok());
+        if !self.evict_for(ip, waiting.in_subnet(), handshake) {
             return Err(refused);
         }
         // Every socket that ends wakes every attempt that waits, and only one of them takes its
@@ -717,17 +722,17 @@ impl Shared {
             released.as_mut().enable();
             match self.caps.admit_limited(ip) {
                 Err(CapRefusal::Total) => {}
-                admitted => return admitted,
+                admitted => return admitted.map(|()| true),
             }
         }
         drop(waiting);
-        self.caps.admit_limited(ip)
+        self.caps.admit_limited(ip).map(|()| true)
     }
 
     /// Tell the newest socket of the /24 (or /48) with the most strangers' sockets to end, when
     /// that block holds more than the block of `ip` would with its `waiting` attempts admitted
-    /// (one more at least); whether one was told.
-    fn evict_for(&self, ip: IpAddr, waiting: usize) -> bool {
+    /// (one more at least) and `counted` admits the attempt; whether one was told.
+    fn evict_for(&self, ip: IpAddr, waiting: usize, counted: impl FnOnce() -> bool) -> bool {
         let block = |ip| crate::utils::subnet::prefix(ip, 3);
         let sessions = lock(&self.sessions);
         let mut evicted = lock(&self.evicted);
@@ -746,7 +751,7 @@ impl Shared {
         let Some((_, ids)) = biggest.filter(|(_, ids)| ids.len() > after) else {
             return false;
         };
-        let Some(victim) = ids.iter().max().copied() else {
+        let Some(victim) = ids.iter().max().copied().filter(|_| counted()) else {
             return false;
         };
         evicted.insert(victim);
@@ -778,16 +783,18 @@ impl Shared {
         // forger's addresses are counted and no cap refuses them.
         let forger = self.plugins.is_forger(ip);
         let trusted = !forger && self.peers.is_trusted(ip);
+        // A stranger that took a place was counted against the handshake limits as it did.
+        let mut counted = false;
         if forger {
             self.caps.admit_forger(ip);
         } else if let Err(cap) = match trusted {
             true => self.caps.admit_known(ip),
-            false => self.admit_stranger(ip).await,
+            false => (self.admit_stranger(ip).await).map(|took| counted = took),
         } {
             heartwood_kernel::debug!("Refused a connection from {ip}: {}", cap.as_str());
             return;
         }
-        if let Some(wire) = &self.wire {
+        if let Some(wire) = self.wire.as_ref().filter(|_| !counted) {
             // Before any TLS work: a source or a total over its limit costs the server nothing.
             // The forger's addresses have a ceiling of their own, ten times a source's.
             let now = self.clock.now_ms();
