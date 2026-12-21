@@ -211,8 +211,7 @@ pub fn states_at_some_tip(
     next: Option<(u32, u16)>,
 ) -> bool {
     let tip = (milestones.entries().iter())
-        .filter(|entry| entry.values.protocol_version.is_some())
-        .map(|entry| entry.height)
+        .filter_map(|entry| entry.values.protocol_version.map(|_| entry.height))
         .take_while(|&height| next.is_none_or(|(at, _)| height < at))
         .last()
         .unwrap_or(1)
@@ -221,7 +220,7 @@ pub fn states_at_some_tip(
 }
 
 /// Whether `milestones` set protocol `version` from `height`: a step this node knows.
-fn schedules(milestones: &Milestones, (height, version): (u32, u16)) -> bool {
+pub(crate) fn schedules(milestones: &Milestones, (height, version): (u32, u16)) -> bool {
     (milestones.entries().iter())
         .any(|entry| entry.height == height && entry.values.protocol_version == Some(version))
 }
@@ -242,31 +241,19 @@ fn compatible_with(protocol: u16, next: Option<(u32, u16)>, remote: &Hello) -> b
 /// version (a version this node has passed is known to it), and `schedule` does not set it (a
 /// later step of this node's own milestones is known to it).
 fn unknown_activation(schedule: Option<&Milestones>, local: &Hello, remote: &Hello) -> bool {
-    match remote.next {
-        Some(next) => {
-            local.next != Some(next)
-                && next.1 > local.protocol_version
-                && !schedule.is_some_and(|milestones| schedules(milestones, next))
-        }
-        None => false,
-    }
+    remote.next.is_some_and(|next| {
+        local.next != Some(next)
+            && next.1 > local.protocol_version
+            && !schedule.is_some_and(|milestones| schedules(milestones, next))
+    })
 }
 
 /// Check `remote`, the hello of the peer whose authenticated key has the id `authenticated`, against
 /// `local`: chain id, genesis hash, protocol compatibility, node id. The validator claim is checked
-/// by the caller with [`check_validator_by_id`]. The protocol is judged from the two hellos alone
-/// ([`check_hello_on`] with no schedule).
+/// by the caller with [`check_validator_by_id`]. The protocol is judged by [`compatible_on`] over
+/// `schedule`, this node's milestones (none judges by the two hellos alone), and a step of
+/// `schedule` is no unknown activation.
 pub fn check_hello(
-    local: &LocalHello,
-    remote: &Hello,
-    authenticated: NodeId,
-) -> Result<Accepted, HelloRefusal> {
-    check_hello_on(None, local, remote, authenticated)
-}
-
-/// [`check_hello`] by a node whose milestones are `schedule`: the protocol is judged by
-/// [`compatible_on`], and a step of `schedule` is no unknown activation.
-pub fn check_hello_on(
     schedule: Option<&Milestones>,
     local: &LocalHello,
     remote: &Hello,
@@ -295,22 +282,13 @@ pub fn check_hello_on(
 /// Read the hello in `bytes` and check it as [`check_hello`] does: the one entry the session calls
 /// with the first frame's payload.
 pub fn accept_hello(
-    local: &LocalHello,
-    bytes: &[u8],
-    authenticated: NodeId,
-) -> Result<Accepted, HelloRefusal> {
-    accept_hello_on(None, local, bytes, authenticated)
-}
-
-/// [`accept_hello`] by a node whose milestones are `schedule` ([`check_hello_on`]).
-pub fn accept_hello_on(
     schedule: Option<&Milestones>,
     local: &LocalHello,
     bytes: &[u8],
     authenticated: NodeId,
 ) -> Result<Accepted, HelloRefusal> {
     let remote = hello::decode(bytes).map_err(|_| HelloRefusal::BadHello)?;
-    check_hello_on(schedule, local, &remote, authenticated)
+    check_hello(schedule, local, &remote, authenticated)
 }
 
 /// The kind of connection a hello arrived on, which decides the key a claimed validator must have

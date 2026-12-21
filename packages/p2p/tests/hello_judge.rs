@@ -385,3 +385,20 @@ fn a_protocol_state_the_schedule_does_not_hold_is_still_refused() {
         Ok(())
     );
 }
+
+#[test]
+fn a_forger_link_is_judged_by_the_two_hellos_alone() {
+    // A forger finds the relay's version from the refusal of its first guess, and its link has its
+    // own rule for the next block: the relay's milestones admit nothing more on that link.
+    let (relay, forger) = (
+        KeyedChain::at_versions(150, &TWO_STEPS),
+        KeyedChain::at_versions(50, &TWO_STEPS),
+    );
+    let link = key(2);
+    let guess = hello_of(&forger, &link);
+    assert_eq!(judge(&relay, &guess, &link, LinkKind::Peer), Ok(()));
+    assert_eq!(
+        judge(&relay, &guess, &link, LinkKind::ForgerLink),
+        Err(JudgeError::Refused(HelloRefusal::IncompatibleProtocol))
+    );
+}

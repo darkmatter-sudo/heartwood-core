@@ -13,7 +13,7 @@ use heartwood_primitives::mldsa::AnyPublicKey;
 
 use super::{
     Accepted, HelloExchange, HelloRefusal, HelloSource, LinkKind, LocalHello, RegisteredKeys,
-    accept_hello_on, check_validator_by_id,
+    accept_hello, check_validator_by_id,
 };
 use crate::activation_record::{ActivationRecord, Announced};
 use crate::attestation::{node_round, rounds_ahead};
@@ -108,14 +108,16 @@ pub fn announced(chain: &dyn ChainView, tip: u32) -> (u16, Option<(u32, u16)>) {
 }
 
 /// Recheck an open session even when a peer already spoke the new protocol
-/// before this node crossed the boundary. A peer whose hello states what this node's milestones
-/// state at some tip is compatible here as at the hello ([`super::compatible_on`]).
-pub(crate) fn current(chain: &dyn ChainView, remote: &Hello) -> bool {
+/// before this node crossed the boundary. An ordinary peer whose hello states what this node's
+/// milestones state at some tip is compatible here as at the hello ([`super::compatible_on`]); a
+/// forger link keeps the hello-only rule (it has its own next-block rule).
+pub(crate) fn current(chain: &dyn ChainView, remote: &Hello, kind: LinkKind) -> bool {
     let (tip, floor) = chain.network_tip();
     let (protocol, next) = announced(chain, tip);
     let milestones = chain.milestones();
     (super::compatible_with(protocol, next, remote)
-        || super::states_at_some_tip(milestones, remote.protocol_version, remote.next))
+        || kind == LinkKind::Peer
+            && super::states_at_some_tip(milestones, remote.protocol_version, remote.next))
         && (milestones.protocol_upgrade(tip).is_none()
             || is_valid_version(Some(&remote.version), floor, &[], &chain.network().name))
 }
@@ -152,9 +154,10 @@ pub fn judge_hello(
     kind: LinkKind,
 ) -> Result<Accepted, JudgeError> {
     let local = identity.local(chain).ok_or(JudgeError::NoChain)?;
-    let accepted = accept_hello_on(Some(chain.milestones()), &local, bytes, authenticated)
-        .map_err(JudgeError::Refused)?;
-    if !current(chain, &accepted.remote) {
+    let schedule = (kind == LinkKind::Peer).then(|| chain.milestones());
+    let accepted =
+        accept_hello(schedule, &local, bytes, authenticated).map_err(JudgeError::Refused)?;
+    if !current(chain, &accepted.remote, kind) {
         return Err(JudgeError::Refused(HelloRefusal::IncompatibleProtocol));
     }
     check_validator_by_id(&accepted, kind, authenticated, &ChainKeys(chain))
@@ -195,7 +198,7 @@ pub fn dialer_hellos(
             move |authenticated: NodeId, remote: &Hello| by.note(&*noted, authenticated, remote);
         let schedule = Some(chain.milestones().clone());
         let gate = move |remote: &Hello| {
-            if !current(&*view, remote) {
+            if !current(&*view, remote, LinkKind::Peer) {
                 return Err(HelloRefusal::IncompatibleProtocol);
             }
             *record.lock().unwrap_or_else(PoisonError::into_inner) = Some(remote.clone());
@@ -208,7 +211,7 @@ pub fn dialer_hellos(
             held.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .as_ref()
-                .is_none_or(|remote| current(&*view, remote))
+                .is_none_or(|remote| current(&*view, remote, LinkKind::Peer))
         });
         Some(exchange)
     })
