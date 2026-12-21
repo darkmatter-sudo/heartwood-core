@@ -14,7 +14,7 @@ mod body;
 pub(crate) use body::{Body, Row};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// The `user_version` of an index with sealed history: schema version 8 with the sealed tables (it
 /// was 7 over schema version 6). The stopped upgrade of the database crate reads the same number.
