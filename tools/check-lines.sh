@@ -1021,7 +1021,10 @@ CHECKS=(
     # heartwood-core goes from 13,500 to 13,550 for the forger's announced activation, the online record that also feeds
     # the record of announced activations, and the attestations in the file that keeps it; it measures 13,530, nothing
     # trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13550"
+    # heartwood-core goes from 13,550 to 13,600 for the update fixes: the refusal of a relay API that is not on loopback,
+    # the relay's tip read from its store and the rollback's treatment of a floor only scheduled (with its test seam),
+    # and the rollback's check of the binary in place; it measures 13,595.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13600"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
