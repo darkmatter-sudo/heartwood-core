@@ -5,9 +5,9 @@
 //! A block above the indexed tip is `indexer_behind`.
 //!
 //! The balance at a height is the newest `balances` row at or below it. The nonce is the nonce of
-//! the newest transaction the account sent at or below the height (the nonce is the number of
-//! transactions the account has sent), and the account exists when it holds a balance above zero
-//! or has sent a transaction (`state.md`).
+//! the newest transaction the account sent at or below the height, or the nonce a later swap of
+//! its offer or claim of its name set (`account_nonces`), whichever is newer, and the account
+//! exists when it holds a balance above zero or its nonce is above zero (`state.md`).
 
 use std::collections::BTreeMap;
 
@@ -180,9 +180,16 @@ fn nonce_metadata(
     address: &Address,
     height: u32,
 ) -> Result<Value, ApiError> {
+    // The newest of the transactions the account sent and the transactions that raised its
+    // nonce without being sent by it (a swap of its offer, a claim of its name), by block order.
     let sent: Option<Vec<u8>> = connection
         .query_row(
-            "SELECT nonce FROM transactions WHERE sender = ?1 AND height <= ?2
+            "SELECT nonce FROM (
+                 SELECT height, position, nonce FROM transactions
+                 WHERE sender = ?1 AND height <= ?2
+                 UNION ALL
+                 SELECT height, position, nonce FROM account_nonces
+                 WHERE account = ?1 AND height <= ?2)
              ORDER BY height DESC, position DESC LIMIT 1",
             params![address.as_bytes().as_slice(), i64::from(height)],
             |row| row.get(0),

@@ -915,7 +915,10 @@ CHECKS=(
     # Election milestone, inactivity events and historical queries. Measured 12,158 lines, rounded up to 12,200.
     # heartwood-indexer goes from 13,600 to 13,700 for the lock entries of /account/all-balances and the routes of the
     # relay and of Mesh it answers not_supported; it measures 13,674.
-    "heartwood-indexer:packages/indexer/src:13700"
+    # heartwood-indexer goes from 13,700 to 13,800 for the nonces a swap or a name claim raises for an account that did not
+    # send it and the key a swap offer carries (index schema version 8); it measures 13,738, and 13,756 with the read fixes
+    # of the count lock, the stopped validator reads and the by-slot snapshot times.
+    "heartwood-indexer:packages/indexer/src:13800"
     "heartwood-api in-memory listings:packages/api/src/search:"
     "heartwood-api store listings:packages/api/src/controllers/validator_history.rs packages/api/src/controllers/rounds.rs packages/api/src/controllers/votes.rs packages/api/src/controllers/blockchain.rs packages/api/src/resources/missed_block.rs packages/api/src/resources/round.rs packages/api/src/resources/fee_statistics.rs:"
     # heartwood-core goes from 5,050 to 5,100: the relay builds the TLS side of its listener and its
@@ -1024,7 +1027,10 @@ CHECKS=(
     # heartwood-core goes from 13,500 to 13,550 for the forger's announced activation, the online record that also feeds
     # the record of announced activations, and the attestations in the file that keeps it; it measures 13,530, nothing
     # trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13550"
+    # heartwood-core goes from 13,550 to 13,600 for the update fixes: the refusal of a relay API that is not on loopback,
+    # the relay's tip read from its store and the rollback's treatment of a floor only scheduled (with its test seam),
+    # and the rollback's check of the binary in place; it measures 13,595.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13600"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
@@ -1105,7 +1111,9 @@ CHECKS=(
     # halted network (the read of the relay's status and the minute of reads); it measures 18,540.
     # heartwood-cli goes from 18,550 to 18,600 for the refusal of a plan whose sync wait cannot be read, before any role is
     # stopped or started; it measures 18,567.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18600"
+    # heartwood-cli goes from 18,600 to 18,650 for a unit's ExecStart read with its drop-ins (the systemd list of drop-ins,
+    # the reset of an empty line and the refusal of more than one); it measures 18,636.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18650"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"

@@ -7,7 +7,8 @@
 //!   network), which stops before it and starts after its sync; a forger chosen without its relay or
 //!   core starts again only once that running relay or core is synced ([`plan`]).
 //! - **Before anything stops.** Each chosen role's restart must run the file being replaced: the
-//!   program its supervisor recorded, or its unit's `ExecStart` program ([`check_program`]).
+//!   program its supervisor recorded, or its unit's `ExecStart` program as systemd runs it, its
+//!   drop-ins included ([`check_program`], [`unit_exec_start`]).
 //!   Otherwise the restart would start the old file, and the update is refused.
 //! - **Order** ([`execute`]): stop the forgers, the indexers, then the relays and cores, each
 //!   confirmed by its locks; replace the binary; start the relays and cores, each checked to run the
@@ -25,7 +26,7 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::errors::ProcessError;
@@ -349,11 +350,9 @@ pub fn restart_argv(
     if let Some(unit) = crate::systemctl::unit_of(instance)? {
         let file = unit
             .file
+            .as_ref()
             .ok_or_else(|| refused(format!("the file of its unit {} is not found", unit.unit)))?;
-        let text =
-            fs::read_to_string(&file).map_err(|e| refused(format!("{}: {e}", file.display())))?;
-        let argv = exec_start(&text)
-            .ok_or_else(|| refused(format!("{} has no ExecStart line", file.display())))?;
+        let argv = unit_exec_start(file, &unit.drop_in_paths()).map_err(refused)?;
         return Ok(argv.into_iter().map(Into::into).collect());
     }
     lifecycle::start_argv(instance, file)
@@ -382,10 +381,67 @@ pub fn check_program(instance: &Instance, target: &Path) -> Result<(), ProcessEr
     })
 }
 
+/// The words of the `ExecStart=` line systemd runs for the unit whose file is `file`: the file,
+/// then its drop-ins (those systemd lists, `listed`, and the `<file>.d/*.conf` beside the file, in
+/// the order of their names), each `ExecStart=` line in turn, an empty one clearing the lines
+/// before it. Refused when no line is left, or more than one (not one command).
+pub fn unit_exec_start(file: &Path, listed: &[PathBuf]) -> Result<Vec<String>, String> {
+    let mut lines: Vec<(PathBuf, String)> = Vec::new();
+    for path in std::iter::once(file.to_path_buf()).chain(drop_ins(file, listed)) {
+        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        for line in text.lines() {
+            let Some(value) = line.trim_start().strip_prefix("ExecStart=") else {
+                continue;
+            };
+            match value.trim().is_empty() {
+                true => lines.clear(),
+                false => lines.push((path.clone(), value.to_owned())),
+            }
+        }
+    }
+    match lines.as_slice() {
+        [] => Err(format!(
+            "{} has no ExecStart line, its drop-ins included",
+            file.display()
+        )),
+        [(_, line)] => Ok(words(line)),
+        _ => {
+            let files = lines.iter().map(|(path, _)| path.display().to_string());
+            let files: Vec<_> = files.collect();
+            Err(format!(
+                "{} has more than one ExecStart line, its drop-ins included ({}): add an empty `ExecStart=` before the one to run",
+                file.display(),
+                files.join(", ")
+            ))
+        }
+    }
+}
+
+/// The drop-ins of the unit whose file is `file`: `listed` and the `*.conf` files of `<file>.d`,
+/// each once, in the order of their names (as systemd reads them).
+fn drop_ins(file: &Path, listed: &[PathBuf]) -> Vec<PathBuf> {
+    let mut name = file.as_os_str().to_owned();
+    name.push(".d");
+    let beside = fs::read_dir(PathBuf::from(name)).into_iter().flatten();
+    let beside = beside.filter_map(|entry| entry.ok().map(|e| e.path()));
+    let mut all: Vec<PathBuf> = listed.iter().cloned().chain(beside).collect();
+    all.retain(|path| path.extension().is_some_and(|e| e == "conf") && path.is_file());
+    let mut seen = std::collections::BTreeSet::new();
+    all.retain(|path| seen.insert(path.clone()));
+    all.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    all
+}
+
 /// The words of the `ExecStart=` line of the unit text `unit`, unquoted as `service install` quotes
 /// them (`"…"` with `\\` and `\"`, and `%%` and `$$` for `%` and `$`).
 pub fn exec_start(unit: &str) -> Option<Vec<String>> {
-    let line = unit.lines().find_map(|l| l.strip_prefix("ExecStart="))?;
+    unit.lines()
+        .find_map(|l| l.strip_prefix("ExecStart="))
+        .map(words)
+}
+
+/// The words of an `ExecStart=` value, unquoted as [`exec_start`] says.
+fn words(line: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut chars = line.trim().chars().peekable();
     while chars.peek().is_some() {
@@ -413,7 +469,7 @@ pub fn exec_start(unit: &str) -> Option<Vec<String>> {
             chars.next();
         }
     }
-    Some(words)
+    words
 }
 
 /// The processes of this user whose program is the file at `target` (each process's

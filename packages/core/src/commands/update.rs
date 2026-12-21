@@ -386,6 +386,18 @@ impl Run {
                 prev.display()
             )));
         }
+        // The binary in place must be the one the record names: one installed by hand since would
+        // be replaced, and then deleted, under the record's name.
+        let current = sha256_file(&self.target)
+            .map(|h| hex(&h))
+            .map_err(message)?;
+        if current != record.sha256 {
+            let tag = record.tag.as_deref().unwrap_or("an unstamped binary");
+            return Err(refuse(&format!(
+                "{} is not the binary update installed (installed.json names {tag}); install the release you want with `heartwood update --to <tag>`",
+                self.target.display()
+            )));
+        }
         // The same checks as an install: the version floor in force, the store schema.
         let text = output(&prev, &["version", "--verbose"])?;
         self.floor(text.lines().next().unwrap_or_default())?;
@@ -560,29 +572,49 @@ impl Run {
     }
 
     /// Refuse a release whose version the version floor in force on this network refuses; without
-    /// the network's files to judge by, refuse unless `--yes`.
+    /// the network's files to judge by, refuse unless `--yes`. The floor in force is the one at the
+    /// relay's tip, read from its API, else from its store. Without a tip an install is judged by
+    /// the last floor scheduled; a rollback (whose relay is usually stopped because the new release
+    /// did not come up) is refused only by the floor in force from the first height, and a later
+    /// floor that refuses it needs `--yes`, since whether it is in force is not known.
     fn floor(&self, version: &str) -> Result<(), String> {
         use heartwood_cli::doctor::seams::NodeView;
         use heartwood_cli::seams::NodeApi;
         let Some(relay) = self.profiles.first() else {
             return self.unless_yes("no relay instance to read the version floor from");
         };
-        let height = super::all::api_address(relay)
+        let tip = super::all::api_address(relay)
             .ok()
             .and_then(|api| super::all::loopback().last_block(api).ok())
-            .map_or(u32::MAX, |block| block.height);
+            .map(|block| block.height)
+            .or_else(|| store_tip(relay));
         let view = crate::doctor_view::CoreNodeView::from_process();
-        let floor = view.floor(relay, version, height).map(|f| f.refused_now);
-        // Test seam: the floor of a network whose files a test cannot have refuses this version.
-        #[cfg(feature = "test-program")]
-        let floor = std::env::var("HEARTWOOD_TEST_FLOOR_REFUSES")
-            .map(|v| v == version)
-            .or(floor);
-        match floor {
-            Ok(true) => Err(format!(
+        let facts = |height| {
+            #[cfg(feature = "test-program")]
+            if let Some(facts) = test_floor(version, height) {
+                return Ok(facts);
+            }
+            view.floor(relay, version, height)
+        };
+        let unknown_tip = tip.is_none() && self.update.rollback;
+        let height = match (tip, unknown_tip) {
+            (Some(height), _) => height,
+            (None, true) => 1,
+            (None, false) => u32::MAX,
+        };
+        match facts(height) {
+            Ok(f) if f.refused_now => Err(format!(
                 "the version floor in force on {} refuses version {version}: not installed",
                 self.network
             )),
+            Ok(f) if unknown_tip && !f.refused_from.is_empty() => {
+                let from = f.refused_from.iter().map(u32::to_string);
+                let from = from.collect::<Vec<_>>().join(", ");
+                self.unless_yes(&format!(
+                    "the relay's tip cannot be read, so it is not known whether the version floor on {} scheduled from height {from} is in force; it refuses version {version}",
+                    self.network
+                ))
+            }
             Ok(_) => Ok(()),
             Err(e) => self.unless_yes(&format!("the version floor cannot be read ({e})")),
         }
@@ -627,6 +659,44 @@ impl Run {
         eprintln!("warning: {why}");
         Ok(())
     }
+}
+
+/// The tip of the store of `relay`, opened read-only; `None` when there is no store, no block or
+/// the store cannot be read by this binary.
+fn store_tip(relay: &Instance) -> Option<u32> {
+    use heartwood_database::ChainRead;
+    let settings = Settings::in_data_dir(&relay.paths.data);
+    if !settings.path.is_file() {
+        return None;
+    }
+    Reader::open(&settings).ok()?.tip_height().ok()?
+}
+
+/// Test seam: the floor of a network whose files a test cannot have. `HEARTWOOD_TEST_FLOOR_REFUSES`
+/// names the version the floor refuses from the first height (any other name: it refuses none);
+/// `HEARTWOOD_TEST_FLOOR_FROM` is `<version>@<height>`, a floor scheduled from that height.
+#[cfg(feature = "test-program")]
+fn test_floor(version: &str, height: u32) -> Option<heartwood_cli::doctor::seams::FloorFacts> {
+    use heartwood_cli::doctor::seams::FloorFacts;
+    if let Ok(refused) = std::env::var("HEARTWOOD_TEST_FLOOR_REFUSES") {
+        let refused_now = refused == version;
+        let refused_from = Vec::new();
+        return Some(FloorFacts {
+            refused_now,
+            refused_from,
+        });
+    }
+    let scheduled = std::env::var("HEARTWOOD_TEST_FLOOR_FROM").ok()?;
+    let (refused, from) = scheduled.split_once('@')?;
+    let from: u32 = from.parse().ok()?;
+    let refuses = refused == version;
+    Some(FloorFacts {
+        refused_now: refuses && height >= from,
+        refused_from: [from]
+            .into_iter()
+            .filter(|_| refuses && height < from)
+            .collect(),
+    })
 }
 
 /// Embedded networks can always use their release data, including after binary rollback.
@@ -891,6 +961,25 @@ mod tests {
             assert_eq!(fs::read_to_string(crypto.join(file)).unwrap(), file);
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_store_tip_is_none_without_a_store_or_a_block_and_nothing_is_created() {
+        use heartwood_cli::instance::{InstanceFlags, resolve};
+
+        let dir = std::env::temp_dir().join(format!("hw-update-tip-{}", std::process::id()));
+        let flags = InstanceFlags {
+            token: Some("update-tip".into()),
+            network: Some("devnet".into()),
+        };
+        let relay = resolve(Role::Relay, &flags, &|_| None, &dir, &dir).unwrap();
+        let settings = Settings::in_data_dir(&relay.paths.data);
+        assert_eq!(store_tip(&relay), None);
+        assert!(!settings.path.exists());
+        fs::create_dir_all(settings.path.parent().unwrap()).unwrap();
+        drop(heartwood_database::Database::open(&settings).unwrap());
+        assert_eq!(store_tip(&relay), None);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
