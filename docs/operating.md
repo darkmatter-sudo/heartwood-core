@@ -1681,10 +1681,13 @@ supervisor's state file in `<data>/run`, a service manager's record or an instal
 
 **Why the forger rule.** A leftover state file is enough to make a forger known, and the usual
 leftover comes from moving a validator to another machine. `heartwood start all` on the old machine
-would then start a second forger with the same key. Starting a forger therefore always takes the
-word `--forger`, and `restart all` and `heartwood update` start again only a forger that was running a
-moment before, in the same command. A relay that is not in sync within `--sync-timeout` leaves its
-forgers stopped and the command exits with status 1
+would then start a second forger with the same key. `start all` therefore starts a forger only with
+the word `--forger`, and `restart all` starts again only a forger that was running a moment before,
+in the same command. The exception is `heartwood update --restart` (and `--yes --restart`): made
+for an unattended restart, it also starts compatible stopped roles, forgers included, as
+`start all --forger` would ("Which roles it restarts", section 19). On the old machine of a moved
+validator use `--restart-<role>`, which selects running roles only. A relay that is not in sync
+within `--sync-timeout` leaves its forgers stopped and the command exits with status 1
 (`<name> not synced after 10m (...): no forger was started`); a wait that no forger follows says the
 same without the last words. A relay that serves no API (a relay profile without `heartwood-api`) can
 never be read for its sync, nor can one whose API is bound to an address that is not loopback (a

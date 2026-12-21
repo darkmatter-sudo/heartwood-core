@@ -11,7 +11,8 @@
 //!   leftover is a validator moved to another machine: `start all` starts no forger, and no core
 //!   (which forges), unless asked ([`plan_start`] with `forger`). `restart all` starts again only
 //!   the roles it stopped itself, and a forger only after its relays are synced
-//!   ([`plan_restart`]). The running state the plan was made from is read again by each stop: a
+//!   ([`plan_restart`]). `update --restart` is the exception: it also starts the compatible stopped
+//!   roles, forgers included, as `start all --forger` does (`update_run::chosen`). The running state the plan was made from is read again by each stop: a
 //!   role found already stopped there (stopped by another hand since, such as a forger moved to
 //!   another machine) is not started, and no forger starts after a relay or core left so.
 //! - **Relay or core.** They never run together. When both have state and neither runs,
