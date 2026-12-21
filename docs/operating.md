@@ -609,7 +609,9 @@ below the chain, follow [Raise an existing signing record](#raise-an-existing-si
   You assert that each named validator has never signed on this chain, including blocks that
   never reached it. The relay must report itself synced and show no block for the validator.
   An earlier-layout record blocks this path. Name the intended addresses on a multi-validator
-  forger. With no address, the flag covers every validator it holds. The first signature writes
+  forger. With no address, the flag covers every validator it holds. The install refuses an
+  address that is not one of the forger's validators on its network; before `validators.json`
+  exists it warns that it could not check the addresses. The first signature writes
   the signing record. Once the record exists, reinstall the unit without that validator's
   first-start flag and repeat the reload and restart. Keep the record. For foreground operation,
   use `heartwood forger run --never-signed [ADDRESS,...]` for the first start only.
