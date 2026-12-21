@@ -938,11 +938,6 @@ const CALLS: &[(&str, &str, Class)] = &[
         Class::Untyped,
     ),
     (
-        "indexer/src/routes/errors.rs",
-        "Indexer: the index could not be read: {error}",
-        Class::Untyped,
-    ),
-    (
         "indexer/src/routes/fees.rs",
         "Indexer: the fee floor of an estimate: {error}",
         Class::Untyped,
