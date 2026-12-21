@@ -1467,6 +1467,63 @@ fn after_a_bad_object_another_peer_s_copy_of_the_same_tip_is_fetched() {
     node.stop().unwrap();
 }
 
+/// A peer that names a tip and then serves no page of its branch (gone, or answering nothing) does
+/// not hide that tip: another peer that names the same tip is asked for the branch at once, and
+/// it is taken. No peer is blamed.
+#[test]
+fn a_supplier_that_serves_no_page_does_not_hide_the_tip_another_peer_serves() {
+    let fixture = Fixture::new("branch-supplier");
+    let (ours, theirs) = two_branches(&fixture);
+    fixture.clock_after(theirs.last().unwrap());
+    let node = holding(&fixture, &ours);
+    let peers = Peers::new(100, ours.clone());
+    // Both name the tip; the first named is asked first, and serves nothing.
+    *peers.claims.lock().unwrap() = vec![claim_of(&theirs, 4, 1), claim_of(&theirs, 4, 2)];
+    *peers.branch_of.lock().unwrap() = vec![(ip(1), Vec::new()), (ip(2), theirs.clone())];
+    let theirs_tip = peer_block(theirs.last().unwrap(), ip(2)).id;
+    runtime().block_on(async {
+        until("our chain", || node.handle().status().unwrap().height == 8).await;
+        let (task, handle, _hands) = follow(&fixture, &node, &peers, Vec::new());
+        until("their tip", || {
+            node.handle().status().unwrap().id == theirs_tip
+        })
+        .await;
+        let pages = peers.pages.lock().unwrap().clone();
+        assert_eq!(pages[..2], [(ip(1), 4, 400), (ip(2), 4, 400)]);
+        assert!(peers.bad_objects.lock().unwrap().is_empty());
+        assert!(peers.bad_branches.lock().unwrap().is_empty());
+        handle.stop();
+        task.await.unwrap().unwrap();
+    });
+    node.stop().unwrap();
+}
+
+/// When every peer that names a tip serves no page of its branch, each is asked once, and none
+/// again while the node keeps its tip: the follower does not loop on them.
+#[test]
+fn when_no_supplier_serves_a_page_each_is_asked_once() {
+    let fixture = Fixture::new("branch-no-supplier");
+    let (ours, theirs) = two_branches(&fixture);
+    fixture.clock_after(theirs.last().unwrap());
+    let node = holding(&fixture, &ours);
+    let peers = Peers::new(100, ours.clone());
+    *peers.claims.lock().unwrap() = vec![claim_of(&theirs, 4, 1), claim_of(&theirs, 4, 2)];
+    let ours_tip = peer_block(ours.last().unwrap(), ip(1)).id;
+    runtime().block_on(async {
+        until("our chain", || node.handle().status().unwrap().height == 8).await;
+        let (task, handle, _hands) = follow(&fixture, &node, &peers, Vec::new());
+        until("a page of each", || peers.pages.lock().unwrap().len() >= 2).await;
+        // Many polls of the idle follower.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let pages = peers.pages.lock().unwrap().clone();
+        assert_eq!(pages, vec![(ip(1), 4, 400), (ip(2), 4, 400)]);
+        assert_eq!(node.handle().status().unwrap().id, ours_tip);
+        handle.stop();
+        task.await.unwrap().unwrap();
+    });
+    node.stop().unwrap();
+}
+
 /// A candidate one of whose blocks would stop the node (the test's processor answers an internal
 /// error when the block is judged on the copy: a fault of the processor, no byte of any block
 /// changed) is not taken and leaves an error line that names its peer and the claimed height; the
