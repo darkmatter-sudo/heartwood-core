@@ -124,6 +124,7 @@ pub fn start(forger: ForgerConfig) -> Result<(), ForgerError> {
         base.token,
         base.network
     );
+    super::relay::log_warnings(&base.warnings);
     crate::selftest::at_start(Role::Forger.name())
         .map_err(|error| ForgerError::SelfTest(error.to_string()))?;
     let _host_locks = take_host_locks(&forger)?;
