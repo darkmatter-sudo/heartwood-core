@@ -39,6 +39,7 @@ mod indexer;
 mod offline;
 mod posted;
 mod reseed;
+mod schedule;
 mod transactions;
 mod upkeep_reseed;
 
