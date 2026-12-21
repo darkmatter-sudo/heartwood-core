@@ -2182,7 +2182,9 @@ first rollback. When no shared record exists, the updater accepts a selected tok
 `<data-root>/update/installed.json` only if both file hashes match.
 
 **`--rollback`** puts `heartwood.prev` back after checking its SHA-256 against `installed.json`, with
-the same checks of the version floor and the store schema, and restarts the same way. If the
+the same checks of the version floor and the store schema, and restarts the same way. The binary in
+place must also be the one `installed.json` records as installed: a binary put there by hand since
+is refused (`... is not the binary update installed ...`) and left in place. If the
 old binary gives no usable schema, every selected store gets a compatibility warning. It keeps the
 binary it replaces for the length of the run: when a relay or core does not come up on the binary put
 back, that binary is put back in turn (and `heartwood.prev` and `installed.json` are as they were), and

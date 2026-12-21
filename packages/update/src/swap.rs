@@ -350,8 +350,8 @@ impl Drop for Kept {
     }
 }
 
-/// Put `.prev` back over `target`, if it is the binary `installed.json` recorded, and return the
-/// new record (no `.prev` is left, so a second rollback is refused).
+/// Put `.prev` back over `target`, if it is the binary `installed.json` recorded and `target` is
+/// the binary it records as installed, and return the new record (no `.prev` is left, so a second rollback is refused).
 pub fn rollback(
     target: &Path,
     update_dir: &Path,
@@ -389,9 +389,19 @@ pub fn rollback_keeping(target: &Path, update_dir: &Path, now: u64) -> Result<Ke
     let file = sibling(target, "undo");
     let _ = fs::remove_file(&file);
     keep_old(target, &file, KeepOld::LinkOrCopy).at(&file)?;
+    // The kept file is the binary in place: it must be the one the record names, or the rollback
+    // would replace (and then delete) a binary that update never installed.
+    let sha256 = sha256_file(&file).map(|h| hex(&h));
+    if sha256.as_ref().ok() != Some(&record.sha256) {
+        let _ = fs::remove_file(&file);
+        sha256?;
+        return Err(refuse(
+            "the binary in place is not the one installed.json records",
+        ));
+    }
     let kept = Kept {
         target: target.to_path_buf(),
-        sha256: hex(&sha256_file(&file)?),
+        sha256: record.sha256.clone(),
         file,
         before: record,
         after: back,

@@ -386,6 +386,18 @@ impl Run {
                 prev.display()
             )));
         }
+        // The binary in place must be the one the record names: one installed by hand since would
+        // be replaced, and then deleted, under the record's name.
+        let current = sha256_file(&self.target)
+            .map(|h| hex(&h))
+            .map_err(message)?;
+        if current != record.sha256 {
+            let tag = record.tag.as_deref().unwrap_or("an unstamped binary");
+            return Err(refuse(&format!(
+                "{} is not the binary update installed (installed.json names {tag}); install the release you want with `heartwood update --to <tag>`",
+                self.target.display()
+            )));
+        }
         // The same checks as an install: the version floor in force, the store schema.
         let text = output(&prev, &["version", "--verbose"])?;
         self.floor(text.lines().next().unwrap_or_default())?;

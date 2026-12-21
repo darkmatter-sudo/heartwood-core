@@ -577,6 +577,30 @@ fn a_rollback_puts_the_previous_binary_back_once_and_only_when_it_matches_the_re
 }
 
 #[test]
+fn a_rollback_refuses_a_binary_put_in_place_after_the_update_and_keeps_it() {
+    let home = Home::new("rollback-hand-installed");
+    home.good_release();
+    let prev = home.dir.join("bin/heartwood.prev");
+    ok(&home.update(&["--yes"]));
+    // A binary installed by hand after the update, as a new file (write, then rename).
+    let hand = script_of("0.3.0", "v0.3.0-testnet.1", "none", "exit 0");
+    let temp = home.dir.join("bin/heartwood.new");
+    fs::write(&temp, &hand).unwrap();
+    fs::set_permissions(&temp, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::rename(&temp, home.bin()).unwrap();
+    let kept = home.inode(&prev);
+    let out = rollback(&home);
+    refused(&out, 1, "is not the binary update installed");
+    assert!(
+        !text(&out.stdout).contains("roll back"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), hand);
+    assert_eq!(home.inode(&prev), kept);
+}
+
+#[test]
 fn a_release_not_signed_by_the_key_or_not_matching_its_hash_is_refused_and_nothing_changes() {
     let home = Home::new("signed");
     home.channel(TAG, -86_400, 180);
