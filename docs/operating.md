@@ -1078,7 +1078,10 @@ passphrase, the key derived from it and the opened seed are held in pages of the
 is asked to keep out of swap, left out of core files and wiped when the command ends; if the system
 refuses the lock the command goes on and says so once on its error output. A passphrase file is held to
 the rule the key files are: a symbolic link, or a file that its group or others have any permission
-over, is refused. One trailing line end is not part of the passphrase. A new passphrase is at least 8
+over, is refused. One form is accepted for a passphrase file only, never for a key file: the credential
+systemd gives a system unit with `User=` (root's file, mode 0400 with an access control list entry for
+the service's user, shown as 0440). It must be owned by root and group root, have no group write or
+execute bit and no bit for others, and lie directly in the directory `$CREDENTIALS_DIRECTORY` names. One trailing line end is not part of the passphrase. A new passphrase is at least 8
 bytes.
 
 For a service that must start without a person, put the passphrase where the service manager keeps
