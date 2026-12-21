@@ -181,7 +181,7 @@ freeze them has not been run on the new formats.
 | Inbound sockets from all addresses together, and the part of them only known peers may use | 512 and 128 | `maxInboundConnections`, `reservedInboundConnections` |
 | Time an inbound session may make no request after its hello before it is closed, pings answered or not | 60 s | `idleAfterHelloSeconds` |
 | Requests per second to one peer; `postTransactions` per second | 100; 25 | `rateLimit`, `rateLimitPostTransactions` |
-| The score at which an address or a node id is banned; the decay | 100; 20 points a minute | fixed |
+| The score at which an address (an IPv6 address counts by its /64) or a node id is banned; the decay | 100; 20 points a minute | fixed |
 | The weights of an offence | 10 for an invalid signature or a request over the limit; 25 for a refusal or a failed handshake check | fixed |
 | The score at which a block of addresses (/24, IPv6 /64) is banned; the decay | 500; 100 points a minute | fixed |
 | How long a ban lasts | 10 seconds | `server.banSeconds` |

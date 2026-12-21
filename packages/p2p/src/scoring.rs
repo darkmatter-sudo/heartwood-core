@@ -144,12 +144,12 @@ impl Offence {
 /// stage. The rules enforce by default; with `enforce` off the board only records, and the
 /// answers below 499 ban at once as the reference's do.
 ///
-/// The same weights score three keys of a source: its address, its node id where its handshake
-/// verified a key, and its subnet ([`subnet_of`]). The address and the node id have the line
-/// `ban_at`. A subnet scores the offences of the addresses in it that are not yet banned (an
-/// address that crosses its own line leaves the subnet's score), against a line and a decay five
-/// times as large, so that one abusive address never takes its neighbours with it, and many
-/// addresses of a block each below their own line together do.
+/// The same weights score three keys of a source: its address (an IPv6 address by its /64), its
+/// node id where its handshake verified a key, and its subnet ([`subnet_of`]). The address and
+/// the node id have the line `ban_at`. A subnet scores the offences of the addresses in it that
+/// are not yet banned (an address that crosses its own line leaves the subnet's score), against a
+/// line and a decay five times as large, so that one abusive address never takes its neighbours
+/// with it, and many addresses of a block each below their own line together do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScoreRules {
     /// Whether crossing a line bans.
@@ -207,6 +207,13 @@ pub type NodeKey = [u8; 32];
 /// named by its first address.
 pub fn subnet_of(ip: IpAddr) -> IpAddr {
     crate::utils::subnet::prefix(ip, 4)
+}
+
+/// The address an offence is scored against on the address line: an IPv4 address as it is, an
+/// IPv6 address as its /64, as the handshake and request limits and the bans count it, since an
+/// address of a /64 costs its holder nothing.
+fn address_of(ip: IpAddr) -> IpAddr {
+    crate::server::handshake_limit::source(ip)
 }
 
 /// Who an offence is scored against: the address it came from and, where the handshake of its
@@ -430,7 +437,8 @@ impl ScoreBoard {
         let (line, subnet_line) = (self.line(), self.subnet_line());
         let weight = self.weight(offence);
         let subnet = subnet_of(source.ip);
-        let by_address = self.addresses.add_crossing(source.ip, line, weight, now_ms);
+        let address = address_of(source.ip);
+        let by_address = self.addresses.add_crossing(address, line, weight, now_ms);
         let by_node = match source.node_id {
             Some(id) => self.nodes.add(id, line, weight, now_ms),
             None => false,
@@ -462,7 +470,7 @@ impl ScoreBoard {
 
     /// The score of the address `source` at `now_ms`, in whole points, after its decay.
     pub fn score(&self, source: IpAddr, now_ms: i64) -> u32 {
-        self.addresses.score(source, self.line(), now_ms)
+        self.addresses.score(address_of(source), self.line(), now_ms)
     }
 
     /// The score of the node `id` at `now_ms`, in whole points.
@@ -1027,28 +1035,27 @@ mod tests {
     }
 
     #[test]
-    fn subnets_of_ipv6_are_scored_by_their_64() {
+    fn the_addresses_of_an_ipv6_64_are_one_address_for_the_scores() {
         let mut board = ScoreBoard::new(ScoreRules::default());
         let ip = |n: u16| IpAddr::from([0x2001, 0xdb8, 1, 1, 0, 0, 0, n]);
-        let mut crossed = Crossed::default();
-        // 60 addresses of one /64, 9 failures each.
-        'flood: for n in 1..=60 {
-            for _ in 0..9 {
-                let at = board.offend_from(&source(ip(n), None), Offence::InvalidSignature, 0);
-                if at.any() {
-                    crossed = at;
-                    break 'flood;
-                }
-            }
+        // A refusal of 25 points from each of four addresses of one /64: the /64 crosses the
+        // address line of 100 at the fourth, as one IPv4 address would.
+        for n in 1..=3 {
+            assert!(!board.offend_from(&source(ip(n), None), Offence::Refused, 0).any());
         }
+        assert_eq!(board.score(ip(9), 0), 75);
+        let crossed = board.offend_from(&source(ip(4), None), Offence::Refused, 0);
         assert_eq!(
             crossed,
             Crossed {
-                subnet: true,
+                address: true,
                 ..Crossed::default()
             }
         );
+        assert_eq!(board.score(ip(1), 0), 0, "the score began again");
+        // Another /64 of the same /48 has a score of its own.
         let elsewhere = IpAddr::from([0x2001, 0xdb8, 1, 2, 0, 0, 0, 1]);
+        assert_eq!(board.score(elsewhere, 0), 0);
         assert_eq!(board.subnet_score(elsewhere, 0), 0);
     }
 
