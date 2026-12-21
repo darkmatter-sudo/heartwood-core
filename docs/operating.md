@@ -2087,7 +2087,10 @@ heartwood update --network testnet --reinstall             download, check and i
 6. **The new binary.** It is asked what it is (`version --verbose`): it must say `release: <tag>` and
    `features: none`, and it gives its `store_schema`.
 7. **Each role to restart.** Its restart must run the file being replaced: the program its supervisor
-   recorded, or its unit's `ExecStart` program. Otherwise the update is refused:
+   recorded, or its unit's `ExecStart` program as systemd runs it, drop-ins included (those
+   `systemctl show --property=DropInPaths` lists and the `<unit>.d/*.conf` beside the unit file; an
+   empty `ExecStart=` clears the lines before it, and more than one line left is refused). Otherwise
+   the update is refused:
    `<name>: runs <path>, not <file>: restart would start the old file` (install the unit again from the
    binary at its permanent place, section 14). Its start checks, the keys included, must pass, and
    the new binary must accept its command line (a flag a release removed or renamed is refused here).

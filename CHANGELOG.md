@@ -18,6 +18,7 @@
 - `restart all`, `start all --forger` and `heartwood update --restart` also refuse before stopping any role when the relay's API is bound to an address that is not loopback, whose sync they cannot read. Before, they stopped the forger, waited the whole `--sync-timeout` and left it stopped.
 - `heartwood update --rollback` reads the relay's tip from its store when its API gives none. With no tip at all, a version floor that is only scheduled no longer refuses the rollback as if it were in force: it needs `--yes`. A floor in force from the first height still refuses.
 - `heartwood update --rollback` refuses when the binary in place is not the one `installed.json` records (one installed by hand after the update). Before, it replaced that binary, deleted it after the restart and named the recorded release instead.
+- `heartwood update` reads a unit's `ExecStart` with its drop-ins, as systemd runs it, for the checks before and after a restart and for the new binary's check of the command line. Before, a drop-in that ran another file left the role on the old binary while the update reported success.
 - Like `start`, `restart <role>` now checks that the systemd unit stays active for about a second. If the node exits at startup, the command reports the unit's state and shows how to read its journal.
 
 ## v0.2.0-testnet.1
