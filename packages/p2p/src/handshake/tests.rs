@@ -136,7 +136,8 @@ fn protocol_versions_are_compatible_when_equal_or_one_side_is_about_to_pass_the_
     assert!(!compatible(&with_versions(1, Some((1000, 2))), &plain(3)));
     // Equal versions are compatible whatever either side announces.
     assert!(compatible(&with_versions(1, Some((1000, 2))), &plain(1)));
-    // Both announce: equal versions are compatible, different ones are not.
+    // Both announce: equal versions are compatible, different ones are not from the hellos alone
+    // (a node's own milestones may still admit them: `compatible_on`).
     assert!(compatible(
         &with_versions(1, Some((1000, 2))),
         &with_versions(1, Some((900, 2)))
@@ -145,6 +146,75 @@ fn protocol_versions_are_compatible_when_equal_or_one_side_is_about_to_pass_the_
         &with_versions(1, Some((1000, 2))),
         &with_versions(2, Some((2000, 3)))
     ));
+}
+
+/// Milestones that set protocol 1 from height 1, 2 from 1000 and 3 from 2000, with an entry at
+/// 1500 that sets no version.
+fn two_steps() -> Milestones {
+    let text = serde_json::json!({"milestones": [
+        {"height": 1, "activeValidators": 53, "blockTime": 8, "protocolVersion": 1},
+        {"height": 1000, "protocolVersion": 2},
+        {"height": 1500, "blockTime": 7},
+        {"height": 2000, "protocolVersion": 3},
+    ]});
+    Milestones::load(&text.to_string(), heartwood_crypto::managers::Hrp::Tice).unwrap()
+}
+
+#[test]
+fn a_node_admits_every_pair_its_own_milestones_state_at_some_tip_and_no_other() {
+    let schedule = two_steps();
+    let states = [(1, Some((1000, 2))), (2, Some((2000, 3))), (3, None)];
+    for (protocol, next) in states {
+        assert!(
+            states_at_some_tip(&schedule, protocol, next),
+            "{protocol} {next:?}"
+        );
+    }
+    let foreign = [
+        (1, None),
+        (2, None),
+        (1, Some((2000, 3))),
+        (2, Some((1500, 3))),
+        (2, Some((2000, 4))),
+        (3, Some((3000, 4))),
+        (4, None),
+        (1, Some((1, 2))),
+    ];
+    for (protocol, next) in foreign {
+        assert!(
+            !states_at_some_tip(&schedule, protocol, next),
+            "{protocol} {next:?}"
+        );
+    }
+    // Any two states of the schedule are compatible both ways for a node that knows it, and
+    // the two that both announce a step are not from the hellos alone.
+    for (a, b) in states
+        .iter()
+        .flat_map(|a| states.iter().map(move |b| (a, b)))
+    {
+        let (a, b) = (with_versions(a.0, a.1), with_versions(b.0, b.1));
+        assert!(compatible_on(Some(&schedule), &a, &b));
+        assert!(compatible_on(Some(&schedule), &b, &a));
+    }
+    let (behind, ahead) = (
+        with_versions(1, Some((1000, 2))),
+        with_versions(2, Some((2000, 3))),
+    );
+    assert!(!compatible_on(None, &behind, &ahead));
+    // A step of the schedule is no unknown activation; one it does not hold is.
+    let (key, mut hello) = peer(2);
+    hello.next = Some((2000, 3));
+    let id = NodeId::of(&key);
+    let accepted = check_hello_on(Some(&schedule), &local(), &hello, id).unwrap();
+    assert!(!accepted.unknown_activation);
+    assert!(
+        check_hello(&local(), &hello, id)
+            .unwrap()
+            .unknown_activation
+    );
+    hello.next = Some((2500, 3));
+    let accepted = check_hello_on(Some(&schedule), &local(), &hello, id).unwrap();
+    assert!(accepted.unknown_activation);
 }
 
 #[test]

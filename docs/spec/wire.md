@@ -179,8 +179,8 @@ carries these fields:
 |---|---|
 | `chainId` | The network's chain id; a different value disconnects (`chain_id_mismatch`) |
 | `genesisHash` | The genesis hash; a different value disconnects (`genesis_mismatch`) |
-| `protocolVersion` | The `protocolVersion` of the latest milestone entry at or below the sender's tip that sets it (`config.md`). Peers are compatible when the two `protocolVersion` values are equal, or when exactly one side announces an activation (`next` set) whose version equals the other side's `protocolVersion`: the announcing side is about to pass what the other has passed. Otherwise `incompatible_protocol` |
-| `next` | Height and `protocolVersion` of the first milestone entry above the tip that sets one, or none; an unknown one is only a warning, never a disconnect |
+| `protocolVersion` | The `protocolVersion` of the latest milestone entry at or below the sender's tip that sets it (`config.md`). Peers are compatible when the two `protocolVersion` values are equal; or when exactly one side announces an activation (`next` set) whose version equals the other side's `protocolVersion`: the announcing side is about to pass what the other has passed; or when the peer's `protocolVersion` and `next` are exactly the pair the judging node's own milestones give at some tip at or above height 1 (the version at that tip and the first entry above it that sets one, or none above the last): the peer is only behind or ahead on the same schedule, such as a node syncing from genesis. Each side judges with its own milestones; the hello carries no tip height. Otherwise `incompatible_protocol` |
+| `next` | Height and `protocolVersion` of the first milestone entry above the tip that sets one, or none; an unknown one (not the node's own, above its version, and not an entry of its milestones) is only a warning, never a disconnect |
 | `nodeId` | Must equal the id of the key the transport authenticated (`node_id_mismatch`) |
 | `validator` | Optional: the validator address the peer claims (`validator_key_mismatch` if its node key is not the presented one) |
 | ports | The peer's listening ports: peer-to-peer, API, indexer |
@@ -244,7 +244,8 @@ tip of H, require protocol 3 or a compatible announced transition and software
 ### Announced activations
 
 A node warns its operator when a peer announces an activation `(H, v)` it does not know: the
-peer's `next` is not the node's own, and `v` is above the node's `protocolVersion`. The node counts
+peer's `next` is not the node's own, `v` is above the node's `protocolVersion`, and no entry of the
+node's milestones sets `v` from `H`. The node counts
 such announcements in seats, not in peers. A seated validator of the node's round counts toward
 `(H, v)` when one of the node keys it registered (role 3) is the key the transport authenticated
 for a peer whose hello announces `(H, v)`, or whose hello states a `protocolVersion` of `v` or
@@ -542,7 +543,7 @@ events, scores and tests. A refused hello is the one refusal that is also answer
 | `bad_hello` | The hello does not parse |
 | `chain_id_mismatch` | The hello's chain id differs |
 | `genesis_mismatch` | The hello's genesis hash differs |
-| `incompatible_protocol` | The protocols are neither equal nor related by an announced activation, or the hello misses the active coordinated software floor |
+| `incompatible_protocol` | The protocols are neither equal, nor related by an announced activation, nor a pair the node's own milestones give at some tip, or the hello misses the active coordinated software floor |
 | `node_id_mismatch` | The hello's node id is not the id of the key the transport authenticated |
 | `validator_key_mismatch` | The claimed validator's registered node key is not the presented key |
 | `bad_attestation` | An attestation object is malformed |
