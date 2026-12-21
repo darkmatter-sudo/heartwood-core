@@ -441,7 +441,11 @@ mod tests {
         );
         // A forwarded hop that is a trusted proxy in mapped form is skipped too.
         assert_eq!(
-            client_address(address("10.0.0.1"), Some("198.51.100.9, 10.0.0.2"), &trusted),
+            client_address(
+                address("10.0.0.1"),
+                Some("198.51.100.9, 10.0.0.2"),
+                &trusted
+            ),
             address("198.51.100.9")
         );
     }
