@@ -815,7 +815,10 @@ CHECKS=(
     # remedy; it measures 12,312.
     # heartwood-blockchain goes from 12,350 to 12,400 for the hold below an activation the seats announce (the verdict, the
     # gate of a block and of a branch, the follower's pause and the quorum); it measures 12,369.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12400"
+    # heartwood-blockchain goes from 12,400 to 12,450 for a branch the node could not judge yet (the outcome of its own,
+    # and the follower's retry at the slot's start or after a doubling wait instead of the ten-minute abandon); it
+    # measures 12,427, nothing trimmed.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12450"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
