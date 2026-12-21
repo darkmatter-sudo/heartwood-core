@@ -912,7 +912,10 @@ CHECKS=(
     # Election milestone, inactivity events and historical queries. Measured 12,158 lines, rounded up to 12,200.
     # heartwood-indexer goes from 13,600 to 13,700 for the lock entries of /account/all-balances and the routes of the
     # relay and of Mesh it answers not_supported; it measures 13,674.
-    "heartwood-indexer:packages/indexer/src:13700"
+    # heartwood-indexer goes from 13,700 to 13,800 for the nonces a swap or a name claim raises for an account that did not
+    # send it and the key a swap offer carries (index schema version 8); it measures 13,738, and 13,756 with the read fixes
+    # of the count lock, the stopped validator reads and the by-slot snapshot times.
+    "heartwood-indexer:packages/indexer/src:13800"
     "heartwood-api in-memory listings:packages/api/src/search:"
     "heartwood-api store listings:packages/api/src/controllers/validator_history.rs packages/api/src/controllers/rounds.rs packages/api/src/controllers/votes.rs packages/api/src/controllers/blockchain.rs packages/api/src/resources/missed_block.rs packages/api/src/resources/round.rs packages/api/src/resources/fee_statistics.rs:"
     # heartwood-core goes from 5,050 to 5,100: the relay builds the TLS side of its listener and its
