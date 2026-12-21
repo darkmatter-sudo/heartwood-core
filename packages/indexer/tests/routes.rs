@@ -905,6 +905,48 @@ fn a_read_that_spends_its_time_is_stopped_and_the_connection_serves_the_next_rea
 }
 
 #[test]
+fn a_validator_read_stopped_at_its_time_answers_unavailable() {
+    use heartwood_indexer::reader::Reader;
+    let mut fixture = Fixture::new("validator-budget");
+    let producer = actor();
+    let val = *producer.address.as_bytes();
+    let mut spec = BlockSpec::new(1, val, Vec::new());
+    // Enough registrations that listing them takes more than one look at the clock.
+    spec.registrations = (0..800_u32)
+        .map(|n| {
+            let mut address = [0_u8; 32];
+            address[..4].copy_from_slice(&n.to_be_bytes());
+            RegistrationRow {
+                position: n,
+                address,
+                name: format!("v{n:04}"),
+            }
+        })
+        .collect();
+    spec.rounds = vec![RoundRow {
+        round: 1,
+        validator: val,
+        rank: 1,
+        seated: true,
+        vote_weight: 0,
+        voters: 0,
+        consensus_key: None,
+        snapshot_height: 1,
+    }];
+    fixture.push(&spec);
+    // The control: with the default time the snapshot is read.
+    ok(&fixture.ask("/validator/snapshot", json!({})));
+    // With no time at all the read is stopped: `unavailable` (retriable), as on every other route.
+    fixture.context.reader = Reader::open(&fixture.path, 1)
+        .expect("a reader")
+        .with_budget(std::time::Duration::ZERO);
+    let stopped = fixture.ask("/validator/snapshot", json!({}));
+    assert_eq!(stopped.status, 503, "{}", stopped.body);
+    assert_eq!(stopped.body["code"], 6001, "{}", stopped.body);
+    assert_eq!(stopped.body["retriable"], true, "{}", stopped.body);
+}
+
+#[test]
 fn indexer_requests_built_from_required_schema_fields_reach_the_controller() {
     let c = chain("schema");
     let document: Value =

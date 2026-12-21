@@ -1,6 +1,5 @@
 //! `/validator/rounds` (`indexer.md` section 2.9): the round history of a validator.
 
-use heartwood_kernel::{RoundScheme, SlotOrigin};
 use serde_json::{Value, json};
 
 use super::errors::ApiError;
@@ -114,6 +113,5 @@ fn snapshot_block(
 /// Whether the chain counts its rounds by slot at `height`.
 fn by_slot_at(context: &Context, height: i64) -> Result<bool, ApiError> {
     let at = u32::try_from(height).map_err(|_| ApiError::internal())?;
-    let scheme = RoundScheme::in_force(&context.milestones, at, SlotOrigin::FRESH_GENESIS);
-    Ok(matches!(scheme, RoundScheme::BySlot { .. }))
+    Ok(crate::source::counts_by_slot(&context.milestones, at))
 }
