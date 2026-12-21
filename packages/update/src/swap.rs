@@ -386,22 +386,17 @@ pub fn rollback_keeping(target: &Path, update_dir: &Path, now: u64) -> Result<Ke
         prev_sha256: None,
         time: now,
     };
+    // The binary in place must be the one the record names, or the rollback would replace (and
+    // then delete) a binary that update never installed.
+    if hex(&sha256_file(target)?) != record.sha256 {
+        return Err(refuse("the binary in place is not the one recorded"));
+    }
     let file = sibling(target, "undo");
     let _ = fs::remove_file(&file);
     keep_old(target, &file, KeepOld::LinkOrCopy).at(&file)?;
-    // The kept file is the binary in place: it must be the one the record names, or the rollback
-    // would replace (and then delete) a binary that update never installed.
-    let sha256 = sha256_file(&file).map(|h| hex(&h));
-    if sha256.as_ref().ok() != Some(&record.sha256) {
-        let _ = fs::remove_file(&file);
-        sha256?;
-        return Err(refuse(
-            "the binary in place is not the one installed.json records",
-        ));
-    }
     let kept = Kept {
         target: target.to_path_buf(),
-        sha256: record.sha256.clone(),
+        sha256: hex(&sha256_file(&file)?),
         file,
         before: record,
         after: back,

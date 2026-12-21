@@ -277,7 +277,7 @@ fn rollback_is_refused_when_the_binary_in_place_is_not_the_recorded_one() {
     fs::write(&other, b"#!/bin/sh\necho hand-built heartwood\n").unwrap();
     fs::rename(&other, &setup.target).unwrap();
     let refused = Err(UpdateError::Rollback(
-        "the binary in place is not the one installed.json records".to_owned(),
+        "the binary in place is not the one recorded".to_owned(),
     ));
     assert_eq!(
         rollback_keeping(&setup.target, &setup.update_dir, 1).map(|k| k.after.clone()),
