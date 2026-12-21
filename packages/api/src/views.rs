@@ -31,6 +31,7 @@ use heartwood_state::validators::{ValidatorRecord, ValidatorSet};
 use thiserror::Error;
 
 use crate::errors::ApiError;
+use crate::plugins::rate_limit::ClientKey;
 
 /// A future the trait objects of this module return.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -707,8 +708,9 @@ pub trait PoolView: Send + Sync {
 pub trait Submitter: Send + Sync {
     /// The most transactions one submission carries (the pool's per-request count).
     fn max_per_request(&self) -> usize;
-    /// Offer `entries` to the pool, in order.
-    fn submit(&self, entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>>;
+    /// Offer `entries` to the pool, in order, for `client` (the client of the rate limit): a view
+    /// may share its places among clients by it.
+    fn submit(&self, client: ClientKey, entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>>;
     /// Whether the transaction `id` is already on the canonical chain (`already_confirmed`).
     fn confirmed(&self, id: [u8; 32]) -> BoxFuture<'_, Read<bool>>;
 }

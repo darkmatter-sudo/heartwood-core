@@ -28,6 +28,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use heartwood_api::plugins::rate_limit::ClientKey;
 use heartwood_api::views::{
     AssetCreated, AssetPage, AssetQuery, BlockAt, BoxFuture, BuiltProof, ChainView, EnforcedTip,
     EvidencePage, EvidencePlace, EvidenceRow, ExitPage, ExitRow, FinalityProofSource,
@@ -112,6 +113,11 @@ const WALK_CLOCK_EVERY: u32 = 1_024;
 /// whose request gave up: well below the 256 places of the pool's lane, so that the API cannot
 /// crowd out the transactions the peers post. One more is answered `Busy` without being queued.
 const API_POSTS: usize = 64;
+
+/// How many of the [`API_POSTS`] places one client may hold (the client of the API's rate limit),
+/// so that one client cannot take them all: one more of its submissions is answered `Busy`
+/// without being queued, and the other clients still find places.
+const API_POSTS_PER_CLIENT: usize = API_POSTS / 8;
 
 /// How long a pool read or a submission waits for the node thread before it answers `Busy`.
 const NODE_WAIT: Duration = Duration::from_secs(5);
@@ -269,7 +275,34 @@ pub struct ApiViews {
     /// The units locked per asset, kept for the tip they were summed at.
     locked: Mutex<LockedTotals>,
     /// The places for the API's submissions outstanding at the node thread.
-    posts: Arc<tokio::sync::Semaphore>,
+    posts: Arc<PostPlaces>,
+}
+
+/// The places of the API's submissions outstanding at the node thread, by client (a client that
+/// holds none has no entry): [`API_POSTS`] over all clients, [`API_POSTS_PER_CLIENT`] per client.
+type PostPlaces = Mutex<std::collections::HashMap<ClientKey, usize>>;
+
+/// A place for a submission of `client`, or `None` when all are taken or the client holds its
+/// share.
+fn take_post_place(places: &Arc<PostPlaces>, client: ClientKey) -> Option<PostPlace> {
+    let mut held = places.lock().unwrap_or_else(PoisonError::into_inner);
+    let have = held.get(&client).copied().unwrap_or(0);
+    if have >= API_POSTS_PER_CLIENT || held.values().sum::<usize>() >= API_POSTS {
+        return None;
+    }
+    held.insert(client, have + 1);
+    Some(PostPlace(Arc::clone(places), client))
+}
+
+/// A place of a submission; given back on drop.
+struct PostPlace(Arc<PostPlaces>, ClientKey);
+
+impl Drop for PostPlace {
+    fn drop(&mut self) {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        held.entry(self.1).and_modify(|have| *have -= 1);
+        held.retain(|_, have| *have > 0);
+    }
 }
 
 /// The most totals kept for one tip.
@@ -319,7 +352,7 @@ impl ApiViews {
             builds: Arc::new(tokio::sync::Semaphore::new(BUILDS)),
             ceiling,
             locked: Mutex::new(LockedTotals::default()),
-            posts: Arc::new(tokio::sync::Semaphore::new(API_POSTS)),
+            posts: Arc::new(PostPlaces::default()),
         })
     }
 
@@ -1323,7 +1356,7 @@ async fn post_and_announce(
     announce: Arc<Announcements>,
     entries: Vec<Entry>,
     wait: Duration,
-    place: Option<tokio::sync::OwnedSemaphorePermit>,
+    place: Option<PostPlace>,
 ) -> Read<BatchResult> {
     let (reply, answer) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
@@ -1343,10 +1376,12 @@ async fn post_and_announce(
         .map_err(node_error)
 }
 
-/// [`post_and_announce`] for a submission of the API: at most [`API_POSTS`] are outstanding at the
-/// node thread; one more is answered `Busy` without being queued.
+/// [`post_and_announce`] for a submission of the API from `client`: at most [`API_POSTS`] are
+/// outstanding at the node thread, [`API_POSTS_PER_CLIENT`] of one client; one more is answered
+/// `Busy` without being queued.
 async fn queue_post(
-    places: &Arc<tokio::sync::Semaphore>,
+    places: &Arc<PostPlaces>,
+    client: ClientKey,
     post: impl std::future::Future<Output = Result<BatchResult, NodeError>> + Send + 'static,
     announce: Arc<Announcements>,
     entries: Vec<Entry>,
@@ -1354,9 +1389,7 @@ async fn queue_post(
 ) -> Read<BatchResult> {
     // The place is taken before the post is queued and goes with it: it is given back when the
     // node thread has answered, not when the request stops waiting.
-    let place = Arc::clone(places)
-        .try_acquire_owned()
-        .map_err(|_| ViewError::Busy)?;
+    let place = take_post_place(places, client).ok_or(ViewError::Busy)?;
     post_and_announce(post, announce, entries, wait, Some(place)).await
 }
 
@@ -1432,12 +1465,13 @@ impl Submitter for ApiViews {
         self.max_per_request
     }
 
-    fn submit(&self, entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>> {
+    fn submit(&self, client: ClientKey, entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>> {
         let node = self.node.clone();
         let sent = entries.clone();
         let post = async move { node.post_transactions(sent).await };
         Box::pin(queue_post(
             &self.posts,
+            client,
             post,
             Arc::clone(&self.announce),
             entries,
@@ -1971,18 +2005,28 @@ mod tests {
             Arc::new(heartwood_kernel::ManualClock::new(1_000_000)),
             40,
         ));
-        let places = Arc::new(tokio::sync::Semaphore::new(API_POSTS));
+        let places = Arc::new(PostPlaces::default());
         let queued = Arc::new(AtomicUsize::new(0));
         let mut answers = Vec::new();
-        // The node thread is away: no post is ever answered, and each request gives up.
-        for _ in 0..API_POSTS + 10 {
+        // The node thread is away: no post is ever answered, and each request gives up. Each post
+        // comes from a client of its own, so no client's share is what refuses it.
+        for index in 0..API_POSTS + 10 {
+            let [_, _, c, d] = u32::try_from(index).unwrap_or(u32::MAX).to_be_bytes();
+            let key = ClientKey::V4(std::net::Ipv4Addr::new(203, 0, c, d));
             let queued = Arc::clone(&queued);
             let post = async move {
                 queued.fetch_add(1, Ordering::SeqCst);
                 std::future::pending::<Result<BatchResult, NodeError>>().await
             };
             let waited = Duration::from_millis(5);
-            let answer = queue_post(&places, post, Arc::clone(&announce), Vec::new(), waited);
+            let answer = queue_post(
+                &places,
+                key,
+                post,
+                Arc::clone(&announce),
+                Vec::new(),
+                waited,
+            );
             answers.push(answer.await);
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1991,6 +2035,53 @@ mod tests {
                 .iter()
                 .all(|answer| matches!(answer, Err(ViewError::Busy)))
         );
+        assert_eq!(queued.load(Ordering::SeqCst), API_POSTS);
+    }
+
+    #[tokio::test]
+    async fn one_client_holds_at_most_its_share_of_the_api_posts_and_others_still_queue() {
+        use std::net::Ipv4Addr;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const { assert!(API_POSTS_PER_CLIENT < API_POSTS) };
+        let announce = Arc::new(Announcements::new(
+            Arc::new(heartwood_kernel::ManualClock::new(1_000_000)),
+            40,
+        ));
+        let places = Arc::new(PostPlaces::default());
+        let queued = Arc::new(AtomicUsize::new(0));
+        let client = |last: u8| ClientKey::V4(Ipv4Addr::new(198, 51, 100, last));
+        // The node thread is away: no post is ever answered, and each request gives up.
+        let post_for = |key: ClientKey| {
+            let queued = Arc::clone(&queued);
+            let post = async move {
+                queued.fetch_add(1, Ordering::SeqCst);
+                std::future::pending::<Result<BatchResult, NodeError>>().await
+            };
+            let waited = Duration::from_millis(5);
+            queue_post(
+                &places,
+                key,
+                post,
+                Arc::clone(&announce),
+                Vec::new(),
+                waited,
+            )
+        };
+        // One client posts far more than its share: only its share is queued.
+        for _ in 0..API_POSTS + 10 {
+            assert!(matches!(post_for(client(1)).await, Err(ViewError::Busy)));
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(queued.load(Ordering::SeqCst), API_POSTS_PER_CLIENT);
+        // Another client still has places of its own.
+        assert!(matches!(post_for(client(2)).await, Err(ViewError::Busy)));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(queued.load(Ordering::SeqCst), API_POSTS_PER_CLIENT + 1);
+        // Many clients together still queue at most the whole cap.
+        for last in 3..=200 {
+            let _ = post_for(client(last)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(queued.load(Ordering::SeqCst), API_POSTS);
     }
 
