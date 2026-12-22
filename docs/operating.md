@@ -1421,13 +1421,15 @@ and no `--out` it removes nothing and prints the steps for `/etc/systemd/system`
 
 ## 15. Ports and firewall
 
-The relay listens on two ports and the indexer on one. The forger listens on none.
+The relay listens on two ports and the indexer on two: its own port and a P2P port on loopback. The
+forger listens on none.
 
 | Port | What | Who should reach it |
 | --- | --- | --- |
 | P2P port | Node-to-node traffic over TLS 1.3 (`wss://`), and the port a forger uses to reach its relay | Public peers, or only your own forger and failover relays if the relay is private |
 | API port | The node's HTTP API (plain HTTP) | Not the public: keep it on loopback or on a private address, or put a separate API relay behind an edge |
 | Indexer port | The indexer's routes and event stream (plain HTTP) | Behind an edge only |
+| Indexer P2P port | The indexer's own P2P listener, on `127.0.0.1` | Only its relay on the same machine, over loopback |
 
 The P2P number comes from `HEARTWOOD_P2P_HOST` and `HEARTWOOD_P2P_PORT` in `.env` (or the `server.hostname`
 and `server.port` options of the `heartwood-p2p` entry). Without them the node's built-in default is
@@ -1439,6 +1441,15 @@ on `127.0.0.1` at the network's API port (`ports.api` of `network.json`). There 
 transport: `server.transport` is refused as not an option. On the public testnet (`chain_id: 17668`), the
 default ports are `17668` (P2P, open inbound on public relays), `17669` (API, loopback or behind a TLS
 reverse proxy), and `17670` (indexer, loopback or behind a TLS reverse proxy).
+
+The indexer is an instance of its own, and its `.env` names the network's P2P port as the relay's
+does. So that an indexer beside its relay does not take the relay's P2P port, the template's `indexer`
+profile sets the `server.port` option of its `heartwood-p2p` entry to the number after the indexer's
+port (`7671` on mainnet, `17671` on the testnet, `27671` on a development network); the option wins
+over `HEARTWOOD_P2P_PORT`. An `app.json` written before this release has no such option: the indexer
+then takes `HEARTWOOD_P2P_PORT` and does not start beside a relay that holds that port ("address
+already in use"). Add `"port": 17671` (the number of your network) next to `"hostname": "127.0.0.1"`
+in that entry, or set another `HEARTWOOD_P2P_PORT` in the indexer's `.env`.
 
 - On a validator's relay, leave `server.http.host` unset (the default is `127.0.0.1`) or set it to
   `127.0.0.1`, so the API answers on the machine only, or turn the API off (section 16). The API limits
@@ -2502,6 +2513,11 @@ By symptom:
 - "the database has schema version ...; this node reads version ...: the store was written by an earlier
   release": the new release does not upgrade the store; delete `<data>/database` and nothing else, and start
   again to sync from the network (section 19, A store of an earlier release).
+- "the database has schema version 3; this node reads version 4: the node changes a store of schema version 3
+  to version 4 in place at its next start" (from a command such as `checkpoint verify` that reads the store
+  before the node's first start of this release): keep the store. Keep a copy of `<data>/database`, start the
+  relay or the core once, then run the command again (section 19, Back up before upgrading from schema
+  version 3).
 - "the database has schema version 3 but no table recovery_decisions" (or `finality_changes`): an earlier build of this release made the
   store; delete `<data>/database` and nothing else, and start again to sync from the network (section 19).
 - "cannot read .../.env": create the file in the configuration directory; it may be empty.

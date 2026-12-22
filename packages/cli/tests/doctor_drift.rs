@@ -903,6 +903,11 @@ const CALLS: &[(&str, &str, Class)] = &[
         Class::Untyped,
     ),
     (
+        "blockchain/src/restore.rs",
+        "Replaying the state from the genesis block over the {tip} stored blocks: {why}",
+        Class::Untyped,
+    ),
+    (
         "blockchain/src/evidence_observer.rs",
         "The blocks {} and {} are no evidence: {why}",
         Class::Untyped,
