@@ -528,13 +528,13 @@ mod tests {
         connection
             .execute_batch(crate::schema::SCHEMA)
             .expect("the schema");
-        let mut nonce = 0;
+        let mut nonce: u64 = 0;
         for height in 1..=heights {
-            nonce += 1;
+            nonce = nonce.checked_add(1).expect("a nonce");
             sent(&connection, height, 0, 7, nonce);
-            if height % 3 == 0 {
+            if height.is_multiple_of(3) {
                 sent(&connection, height, 1, 9, u64::from(height));
-                nonce += 1;
+                nonce = nonce.checked_add(1).expect("a nonce");
                 raised(&connection, height, 1, 7, nonce);
             }
         }
@@ -599,7 +599,7 @@ mod tests {
                 let sender = u8::try_from(draw(&mut state) % 6).expect("an account");
                 sent(&connection, height, position, sender, draw(&mut state));
                 for account in 0..6 {
-                    if account != sender && draw(&mut state) % 4 == 0 {
+                    if account != sender && draw(&mut state).is_multiple_of(4) {
                         raised(&connection, height, position, account, draw(&mut state));
                     }
                 }
