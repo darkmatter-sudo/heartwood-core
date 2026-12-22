@@ -9,7 +9,11 @@
 //!   the round the chain is in. When the slot's forger is not one of the validators this forger
 //!   holds: if the next one is, ask the relay to sync; wait until the slot's end. When it is: start
 //!   the slot's attempts on their own task and check again at the slot's end. A relay's error is
-//!   logged gracefully; any other sends `forger.failed`; the next check is in 2 s.
+//!   logged gracefully; any other sends `forger.failed`; the next check is in 2 s. With more than
+//!   one relay, the network state of the relay in use is read at the check too, when the loop
+//!   comes to the relay and then once a round, never twice within 30 s: a relay that does not
+//!   allow forging is passed over and the round loaded again, since a relay cut off from the
+//!   network gives the forging order of its own tip, and a validator's slot there is not its slot.
 //! - **An attempt**: the slot's producer from the round's forging order (the relay's current forger
 //!   must be the same validator), the relay's network state (its tip must be the round's, its
 //!   slot must have no block yet, and its quorum must allow forging), the round of the block's
@@ -94,6 +98,8 @@ const MAX_SLOTS_OFF: u64 = 1;
 const PASS_OVER_AFTER: u32 = 2;
 /// The wait between two attempts in a slot.
 pub const ATTEMPT_PAUSE_MS: u64 = 1_000;
+/// The least time between two reads of a relay's network state at the slot check.
+const CHECK_GAP: Duration = Duration::from_secs(30);
 
 /// The cross-check a block signature is verified under: every consensus object, no transaction.
 pub(crate) const POLICY: CrossCheckPolicy = CrossCheckPolicy {
@@ -522,6 +528,10 @@ struct State {
     out_of_sync_ends: u32,
     /// Whether the run of such ends was told to the operator for a relay that does not allow it.
     gate_told: bool,
+    /// The relay the slot check used last, and for each relay when the slot check last read its
+    /// network state and whether it was told that the relay does not allow forging.
+    checked_relay: Option<Option<String>>,
+    network_checks: Vec<(Option<String>, tokio::time::Instant, bool)>,
     first_check: Duration,
 }
 
@@ -1003,6 +1013,7 @@ impl<L: RelayLink + 'static> Inner<L> {
         if round.timestamp < 0 {
             return Ok(self.until_slot_end(&round));
         }
+        let round = self.from_a_relay_that_allows_forging(round).await?;
         let current = self.scheduled(&round, 0)?;
         let Some(index) = self.ours(current) else {
             if self.ours(self.scheduled(&round, 1)?).is_some() {
@@ -1031,6 +1042,76 @@ impl<L: RelayLink + 'static> Inner<L> {
         );
         self.state().log_app_ready = true;
         Ok(self.until_slot_end(&round))
+    }
+
+    /// `round`, or, when the network state of the relay in use is due to be read and it does not
+    /// allow forging, the round of the next relay the link takes after it is passed over (with
+    /// more than one relay; [`Inner::network_check_due`]).
+    async fn from_a_relay_that_allows_forging(
+        &self,
+        mut round: CurrentRound,
+    ) -> Result<CurrentRound, Failure> {
+        for _ in 0..self.link.relays() {
+            let Some(relay) = self.network_check_due(&round) else {
+                break;
+            };
+            let height = round.last_block.height.saturating_add(1);
+            let seats = u32::from(self.milestones.at(height).active_validators.unwrap_or(0));
+            let deadline = self.deadline(RouteId::GetNetworkState, self.block_time(height)?);
+            let state = self.link.get_network_state(false, deadline).await?;
+            let allows = state.can_forge(seats)
+                && matches!(
+                    state.status,
+                    NetworkStateStatus::Default | NetworkStateStatus::Test
+                );
+            let tell = {
+                let mut checks = self.state();
+                let told = (checks.network_checks.iter_mut()).find(|(name, ..)| *name == relay);
+                told.is_some_and(|(.., told)| !std::mem::replace(told, !allows) && !allows)
+            };
+            if tell {
+                let relay = relay.unwrap_or_else(|| "in use".into());
+                warning!(
+                    "The relay {relay} is passed over: its network state does not allow forging (it is not synced, or its quorum is too small), and the forging order of a relay cut off from the network is not the network's"
+                );
+            }
+            if allows {
+                break;
+            }
+            self.link.pass_over();
+            round = self.load_round().await?;
+        }
+        Ok(round)
+    }
+
+    /// The relay in use, when the slot check is to read its network state: with more than one
+    /// relay, when the loop has come to it since the last check, or a round has passed since its
+    /// state was last read, and never within [`CHECK_GAP`] of that read.
+    fn network_check_due(&self, round: &CurrentRound) -> Option<Option<String>> {
+        if self.link.relays() < 2 {
+            return None;
+        }
+        let relay = self.link.relay_name();
+        let params = self
+            .milestones
+            .at(round.last_block.height.saturating_add(1));
+        let seats = u64::from(params.active_validators.unwrap_or(0));
+        let round_time = seats.saturating_mul(u64::from(params.block_time.unwrap_or(0)));
+        let round_time = Duration::from_secs(round_time);
+        let now = tokio::time::Instant::now();
+        let mut state = self.state();
+        let came = state.checked_relay.replace(relay.clone()) != Some(relay.clone());
+        let checks = &mut state.network_checks;
+        let Some(check) = checks.iter_mut().find(|(name, ..)| *name == relay) else {
+            checks.push((relay.clone(), now, false));
+            return Some(relay);
+        };
+        let since = now.saturating_duration_since(check.1);
+        let due = since >= CHECK_GAP && (came || since >= round_time);
+        due.then(|| {
+            check.1 = now;
+            relay
+        })
     }
 
     /// The slot the round is for, by the block time at the height of its block.
