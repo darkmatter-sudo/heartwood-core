@@ -1542,6 +1542,36 @@ with that id, in both directions, and a connection that does not is refused befo
 sent. `hiddenPeers`, `relayRole` and `sentries` build a layout in which a validator's relay stays
 private behind public sentries; they are described in [hardening.md](hardening.md).
 
+### A relay that no other node holds as a peer
+
+A validator's attestation leaves its relay in one way only: in the relay's answer to `getStatus`, which
+other nodes ask only of the peers they hold. A node holds your relay as a peer only after it has pinged
+it back at the P2P port your relay states, and it holds one peer per address. So a relay whose P2P
+port cannot be reached from outside (a closed port, NAT without a forward, a forward to another outside
+port, a second relay behind an address that already has one) can follow the chain, and its forgers forge
+normally, but its validators' attestations reach no other node. Its own API shows them attested; every
+other relay shows no attestation for them, does not count them toward its forging gate, and refuses
+a revoke they send as `validator_offline` (a resigned validator makes no blocks, so others have to admit
+its revoke).
+
+The relay says so in its log. When forgers are linked to it and it holds peers of its own, but no peer
+has asked it for its status for 20 minutes, it warns "No peer has asked this relay for its status for N
+minutes, so the attestations of its N linked validators reach no other node ...", and again at most once
+an hour while that lasts. The next request from a peer is logged at info level as "A peer asked this
+relay for its status again". A relay with no linked forger, or with no peer at all (a development network
+of one node), does not warn.
+
+To fix it, do one of these:
+
+- Make the relay's P2P port reachable from outside at the port it states (`HEARTWOOD_P2P_PORT`): open
+  the host firewall, and on a home connection forward the same outside port to it. Test the port from
+  another machine, not from the relay's own host. Once the port answers, the nodes the relay sends
+  requests to ping it back, hold it as a peer and ask for its status, usually within minutes.
+- Or link the forger to a second relay that is reachable as well (the forger's `relays`, section 9;
+  layout B of [hardening.md](hardening.md)), so that the attestation is served from there.
+- A private relay behind sentries (above) is held as a peer by its sentries, which pass its
+  attestations on; it does not warn while they ask for its status.
+
 ## 16. Validator shapes
 
 These are the shapes a validator uses on a public network. Each uses the files and options above.
@@ -2541,6 +2571,12 @@ the round or pending for the next, of a validator that has not resigned for good
   relay that does not sync, above) and that your own validators' attestations are made (a validator
   that waits for a seat attests through any relay that admits its link, section 8):
   `heartwood doctor` has the `quorum.*` checks.
+
+**The validator is attested on its own relay but not on others.** Its relay's API shows an attestation,
+while a public relay's `/validator` answer shows none, and votes or revokes naming it are refused as
+`validator_offline`. Look for the warning "No peer has asked this relay for its status" in the relay's
+log: no other node holds the relay as a peer, so its attestations reach nobody. Section 15, "A relay
+that no other node holds as a peer", says what to do.
 
 If you suspect a security problem, do not post it in public: report it privately as
 [SECURITY.md](../SECURITY.md) says, through the IceRoot organisation's GitHub private vulnerability
