@@ -1565,6 +1565,10 @@ attestation. On an earlier release a relay with no list refuses the
 link of a validator that no round seats: put `validators.json` in that relay's configuration directory
 until the relay is upgraded. The refusal is logged once a request as "A forger link from ... was
 refused: the key is not the consensus key of a registered validator that has not resigned for good".
+A relay that refuses the forger's hello itself (a key of no registered validator,
+`validator_key_mismatch`; another network, `chain_id_mismatch` or `genesis_mismatch`) logs it at
+debug level only, as "Refused the hello of ...: <code>". The forger names it: "The relay at ... refused
+the link of validator ...: <code>", a warning at most once in five minutes for each relay and key.
 
 ### Bans, scores and limits by address, by node id and by block of addresses
 
@@ -1658,8 +1662,11 @@ To fix it, do one of these:
   the host firewall, and on a home connection forward the same outside port to it. Test the port from
   another machine, not from the relay's own host. Once the port answers, the nodes the relay sends
   requests to ping it back, hold it as a peer and ask for its status, usually within minutes.
-- Or link the forger to a second relay that is reachable as well (the forger's `relays`, section 9;
-  layout B of [hardening.md](hardening.md)), so that the attestation is served from there.
+- Or list a relay that is reachable first in the forger's `relays` (section 9; layout B of
+  [hardening.md](hardening.md)), so that the attestation is served from there. Each of the forger's
+  attesters serves the first relay of that list that is ready, as the slot loop does: a reachable
+  relay listed after this one serves no attestation while this one is up, and listing it first also
+  moves the forger's block calls to it.
 - A private relay behind sentries (above) is held as a peer by its sentries, which pass its
   attestations on; it does not warn while they ask for its status.
 
@@ -2155,8 +2162,9 @@ release it was started from. A forger left on the previous release across an act
 the round: the relay compares the protocol version that the forger's hello states for the block after
 its tip with its own, and from the block before the activation answers the round with
 `incompatible_protocol` ([wire.md](spec/wire.md), "The forger link"). The forger writes one warning,
-"The relay refused the round", for as long as the refusal lasts and signs nothing on a refused round;
-a forger of a release before that check logs the answer as a failed request in every slot. The cure
+"The relay refused the round", for as long as the refusal lasts and signs nothing on a refused round
+(a failed attestation poll, "Attestation: ...", is written at most once a minute for each key while
+its text stays the same); a forger of a release before that check logs the answer as a failed request in every slot. The cure
 is the order above: stop the forger and the relay, replace the binary of both, start the relay, wait
 for sync, start the forger. A forger of the same release as its relay is served at every height: the
 relay judges it by the hello its link was made with, which names the first activation above the tip
@@ -2732,8 +2740,10 @@ the round or pending for the next, of a validator that has not resigned for good
   link to the relay and the relay's load.
 - The forging gate (a local liveness rule, not a consensus rule): a forger forges only when its relay
   counts at least 27 of the 53 seated validators online through valid attestations. The forger
-  writes "The relay's quorum does not allow forging" at debug level only, one line a slot; at a
-  higher log level the line is not there. If too few are online, check the relay's peers (as for a
+  writes "The relay's quorum does not allow forging" at debug level, one line a slot, and one warning
+  "The relay ... does not allow forging now" for each run of such attempts. After two such attempts
+  in a row it takes the next relay in its `relays` that is ready, as for a relay out of sync; with no
+  other relay ready it stays. If too few are online, check the relay's peers (as for a
   relay that does not sync, above) and that your own validators' attestations are made (a validator
   that waits for a seat attests through any relay that admits its link, section 8):
   `heartwood doctor` has the `quorum.*` checks.

@@ -1089,7 +1089,11 @@ CHECKS=(
     # heartwood-forger goes from 5,050 to 5,150 for the rise bound of the signing record after a restart and the
     # split of the first-start flag (never signed against lost record); it measures 5,118.
     # heartwood-forger goes from 5,150 to 5,200 for the one network state read per attempt; it measures 5,159.
-    "heartwood-forger:packages/forger/src !packages/forger/src/malicious.rs:5350"
+    # heartwood-forger goes from 5,350 to 5,400 for the forger's links (#207, #209, #210): a relay that does not allow
+    # forging passed over and told once a run, a keyless call first on a link whose calls were answered, the relay's
+    # refusal of a key's hello named once for each relay and key, the first-start refusal of a key not in force told,
+    # and a lasting attestation failure told once a minute; it measures 5,382, nothing trimmed.
+    "heartwood-forger:packages/forger/src !packages/forger/src/malicious.rs:5400"
     "heartwood-forger loop and relay client:packages/forger/src/forger_service.rs packages/forger/src/client.rs packages/forger/src/deadlines.rs:"
     "heartwood-forger forging, keys, record and attester:packages/forger/src/signing_record.rs packages/forger/src/attestation.rs:"
     "heartwood-forger malicious mode (malicious feature only; listed apart):packages/forger/src/malicious.rs:"
