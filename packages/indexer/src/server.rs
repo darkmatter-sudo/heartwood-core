@@ -354,7 +354,8 @@ async fn events(
         stop: shared.stop.clone(),
         _place: place,
         _client: client,
-        // The connection is not idle, and not past its life, while the stream is open.
+        // The connection is not idle, and not past its life, while the stream is open; a write
+        // that waits the idle time for a client that reads nothing still ends it.
         _serving: busy.as_ref().map(Busy::enter),
     };
     let frames = futures_util::stream::unfold(open, |mut open| async move {
