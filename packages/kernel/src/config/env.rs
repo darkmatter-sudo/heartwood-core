@@ -12,6 +12,10 @@
 //! JavaScript prints it (`0042` is `42`), `true` and `false` as themselves. A key whose dotted
 //! parts name `__proto__`, `prototype` or `constructor` is skipped, and any other key with a dot
 //! refuses the file, as the reference's nested assignment into the environment fails on it.
+//!
+//! A key the node sets itself before it reads the file (`HEARTWOOD_PATH_*`, `HEARTWOOD_TOKEN`, ...:
+//! [`names::not_read_from_file`]) is not read from it, whatever the process holds; the load names
+//! each such line in [`Env::unread`], for the start's warnings.
 
 use std::path::{Path, PathBuf};
 
@@ -29,6 +33,7 @@ const PROTOTYPE: [&str; 3] = ["__proto__", "prototype", "constructor"];
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Env {
     vars: IndexMap<String, String>,
+    unread: Vec<String>,
 }
 
 /// The environment was refused: an `.env` file could not be read, or a variable has the name of
@@ -47,6 +52,7 @@ impl Env {
     pub fn from_vars(vars: impl IntoIterator<Item = (String, String)>) -> Env {
         Env {
             vars: vars.into_iter().collect(),
+            unread: Vec::new(),
         }
     }
 
@@ -58,6 +64,13 @@ impl Env {
     /// Whether `name` is set to a non-empty value.
     pub fn is_set(&self, name: &str) -> bool {
         self.get(name).is_some_and(|value| !value.is_empty())
+    }
+
+    /// The lines of the `.env` file under a name the node sets itself before it reads the file
+    /// ([`names::not_read_from_file`]), each saying where to set it instead: for the start's
+    /// warnings.
+    pub fn unread(&self) -> &[String] {
+        &self.unread
     }
 
     /// The environment as a lookup function, as the components' defaults read it.
@@ -110,13 +123,16 @@ pub fn load(
     let pairs = dot_env::parse(&String::from_utf8_lossy(&text));
     names::check_file_names(pairs.iter().map(|(key, _)| key.as_str()))
         .map_err(|old| refused(&path, old))?;
+    let mut unread = Vec::new();
     for (key, value) in pairs {
-        let parts: Vec<&str> = key.split('.').collect();
-        if parts.iter().any(|part| PROTOTYPE.contains(part)) || vars.contains_key(&key) {
+        if let Some(how) = names::not_read_from_file(&key) {
+            unread.push(format!("{key} in {} is not read: {how}", path.display()));
             continue;
-        } else if parts.len() > 1 {
-            return Err(fail(format!("{key} cannot be set as a variable")));
         }
+        if skipped(&key) || vars.contains_key(&key) {
+            continue;
+        }
+        check_file_key(&key).map_err(fail)?;
         let text = match value {
             EnvValue::Number(number) => js::number_to_string(number),
             EnvValue::Bool(flag) => flag.to_string(),
@@ -124,7 +140,22 @@ pub fn load(
         };
         vars.insert(key, text);
     }
-    Ok(Env { vars })
+    Ok(Env { vars, unread })
+}
+
+/// Whether the node's load skips `key`, a key of its `.env` file: a dotted part of it names
+/// `__proto__`, `prototype` or `constructor`.
+pub fn skipped(key: &str) -> bool {
+    key.split('.').any(|part| PROTOTYPE.contains(&part))
+}
+
+/// The start's refusal of `key`, a key of its `.env` file that it does not skip ([`skipped`]):
+/// any key with a dot refuses the file. `env set` applies it to every key of the file it writes.
+pub fn check_file_key(key: &str) -> Result<(), String> {
+    match key.contains('.') && !skipped(key) {
+        true => Err(format!("{key} cannot be set as a variable")),
+        false => Ok(()),
+    }
 }
 
 #[cfg(test)]

@@ -59,14 +59,16 @@ pub struct Renamed {
     pub old: String,
     /// The name to write instead, when there is one.
     pub replacement: Option<String>,
-    /// Why the setting is gone, when there is no replacement.
+    /// Why the setting is gone, when there is no replacement; else where to set the replacement,
+    /// when that is not `.env`.
     pub reason: Option<&'static str>,
 }
 
 impl fmt::Display for Renamed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (&self.replacement, self.reason) {
-            (Some(new), _) => write!(f, "{} is an old name: use {new}", self.old),
+            (Some(new), None) => write!(f, "{} is an old name: use {new}", self.old),
+            (Some(new), Some(how)) => write!(f, "{} is an old name: use {new}, {how}", self.old),
             (None, Some(reason)) => write!(f, "{} is no longer read: {reason}", self.old),
             (None, None) => write!(f, "{} is no longer read", self.old),
         }
@@ -89,6 +91,25 @@ const KEPT_VARIABLES: &[&str] = &[
     "MAX_TRANSACTIONS_IN_POOL", "TRANSACTION_POOL_MAX_PER_SENDER", "TRANSACTION_POOL_MAX_PER_REQUEST",
     "SERVICE_MANAGER", "SERVICE_UNIT",
 ];
+
+/// Where a directory's variable is set: the node chooses its directories before it reads `.env`.
+const PATH_HOW: &str = "set in the process's environment or the unit's Environment= lines (the node does not read it from .env)";
+
+/// The variables the node sets itself before it reads its `.env` file, from its process's
+/// environment (the directories) or from its flags and `config.json` (the token and the names of
+/// the network and the environment), so that a line of the file under one of these names is never
+/// read: where to set `name` instead, or `None` for any other name.
+pub fn not_read_from_file(name: &str) -> Option<&'static str> {
+    let suffix = name.strip_prefix(VARIABLE_PREFIX)?;
+    if suffix.starts_with("PATH_") && KEPT_VARIABLES.contains(&suffix) {
+        return Some(PATH_HOW);
+    }
+    let set = ["TOKEN", "NETWORK_NAME", "ENV"];
+    let found = REMOVED_VARIABLES
+        .iter()
+        .find(|(key, _)| set.contains(key) && *key == suffix);
+    found.map(|(_, how)| *how)
+}
 
 /// The variables of the earlier node that have no counterpart, with the reason. A setting that moved
 /// to a flag or to `app.json` says where it is now: no `HEARTWOOD_` variable of that name is read.
@@ -217,10 +238,11 @@ fn variable(name: &str, suffix: &str) -> Option<Renamed> {
     let old = name.to_owned();
     if KEPT_VARIABLES.contains(&suffix) {
         let replacement = Some(format!("{VARIABLE_PREFIX}{suffix}"));
+        let reason = suffix.starts_with("PATH_").then_some(PATH_HOW);
         return Some(Renamed {
             old,
             replacement,
-            reason: None,
+            reason,
         });
     }
     let (_, reason) = REMOVED_VARIABLES.iter().find(|(key, _)| *key == suffix)?;
@@ -304,6 +326,37 @@ mod tests {
     }
 
     #[test]
+    fn a_variable_the_node_sets_before_it_reads_the_file_says_where_to_set_it_instead() {
+        for kind in ["DATA", "CONFIG", "CACHE", "LOG", "TEMP"] {
+            let how = not_read_from_file(&format!("HEARTWOOD_PATH_{kind}")).unwrap();
+            assert!(how.contains("process's environment"), "{how}");
+            let old = replacement_for(&format!("CORE_PATH_{kind}"))
+                .unwrap()
+                .to_string();
+            assert!(
+                old.ends_with(how) && old.contains("not read it from .env"),
+                "{old}"
+            );
+        }
+        let token = not_read_from_file("HEARTWOOD_TOKEN").unwrap();
+        assert!(token.contains("--token"), "{token}");
+        assert!(not_read_from_file("HEARTWOOD_NETWORK_NAME").is_some());
+        assert!(not_read_from_file("HEARTWOOD_ENV").is_some());
+        for read in [
+            "HEARTWOOD_P2P_PORT",
+            "HEARTWOOD_API_HOST",
+            "HEARTWOOD_PATH_X",
+            "PATH_DATA",
+        ] {
+            assert_eq!(not_read_from_file(read), None, "{read}");
+        }
+        assert_eq!(
+            replacement_for("CORE_P2P_PORT").unwrap().to_string(),
+            "CORE_P2P_PORT is an old name: use HEARTWOOD_P2P_PORT"
+        );
+    }
+
+    #[test]
     fn an_old_option_of_the_command_line_names_its_replacement() {
         for arg in ["--delegate", "--delegate=alice"] {
             let renamed = replacement_for_flag(arg).expect("an old option");
@@ -365,7 +418,8 @@ mod tests {
             fn $test() {
                 let renamed = replacement_for($old).expect("an old name");
                 assert_eq!(renamed.replacement.as_deref(), Some($new));
-                assert_eq!(renamed.to_string(), format!("{} is an old name: use {}", $old, $new));
+                let text = renamed.to_string();
+                assert!(text.starts_with(&format!("{} is an old name: use {}", $old, $new)), "{text}");
                 assert_eq!(replacement_for($new), None);
                 assert!(check_names([$old]).is_err());
             }

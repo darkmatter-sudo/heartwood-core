@@ -423,18 +423,17 @@ impl Base {
                 home,
                 cwd,
             );
-            let text = candidates
-                .into_iter()
-                .find_map(|path| std::fs::read(path).ok());
-            let file: Value = text
-                .and_then(|t| serde_json::from_slice(&t).ok())
-                .unwrap_or_default();
-            let field = |key: &str| file.get(key).and_then(Value::as_str).map(str::to_owned);
-            token = token.or_else(|| field("token"));
-            network = network.or_else(|| field("network"));
+            // A broken file is refused with its path and reason, as the command line refuses it.
+            let read = heartwood_cli::instance::read_config(&candidates);
+            let (named_token, named_network) = read.map_err(|error| error.to_string())?;
+            token = token.or(named_token);
+            let config = candidates.last().cloned().unwrap_or_default();
+            let missing = heartwood_cli::errors::InstanceError::MissingNetwork { config };
+            network = Some(network.or(named_network).ok_or(missing.to_string())?);
         }
         let token = token.unwrap_or_else(|| "heartwood".into());
-        let network = network.ok_or("no network: give --network, or name it in config.json")?;
+        // Given by its flag, or found above.
+        let network = network.unwrap_or_default();
         let named = check_name("token", &token).and_then(|()| check_name("network", &network));
         named.map_err(|error| error.to_string())?;
         let paths = resolve_paths(&token, &network, &|name| lookup(name).cloned(), home, cwd);
@@ -463,6 +462,7 @@ impl Base {
         let app = app::load(&paths.config, role).map_err(|e| text(&e))?;
         let ignored = app.ignored.iter().map(|what| format!("{what} is not read"));
         let mut warnings: Vec<String> = ignored.collect();
+        warnings.extend(env.unread().iter().cloned());
         // A variable is set as the reference reads it; an environment's name only when `test`.
         let asked = |name: &&str| {
             env.is_set(name) && (!name.ends_with("_ENV") || env.get(name) == Some("test"))
@@ -976,6 +976,64 @@ mod tests {
             warnings,
             ["the heartwood-pool option maxTransactionBytes is not known and is not read"]
         );
+    }
+
+    /// Without `--network`, a broken `config.json` is refused with its path and reason, and a
+    /// missing network names the file that was read, as the command line says both.
+    #[test]
+    fn a_broken_config_file_or_a_missing_network_names_the_file() {
+        let tree = crate::app::testing::Tree::new("config-json-broken");
+        let vars = vec![(
+            "HEARTWOOD_PATH_CONFIG".to_owned(),
+            tree.config().display().to_string(),
+        )];
+        let (home, cwd) = (
+            tree.root.path().join("home"),
+            tree.root.path().to_path_buf(),
+        );
+        let load = || Base::load(Role::Relay, (None, None), None, (&vars, &home, &cwd));
+        let file = tree.config().join("config.json");
+        let missing = load().unwrap_err();
+        let named = missing.strip_prefix("no network: pass --network or set it in ");
+        assert!(
+            named.is_some_and(|path| path.ends_with("config.json")),
+            "{missing}"
+        );
+        for text in ["{\n", r#"{"network": 27668}"#] {
+            fs::write(&file, text).unwrap();
+            let refused = load().unwrap_err();
+            let wanted = format!("{} is not valid: ", file.display());
+            assert!(refused.starts_with(&wanted), "{refused}");
+        }
+        fs::write(&file, r#"{"network": "devnet"}"#).unwrap();
+        assert_eq!(load().unwrap().network, "devnet");
+    }
+
+    /// A directory's variable in `.env` is read nowhere: the start says so and where to set it.
+    #[test]
+    fn a_directory_variable_in_the_env_file_is_named_in_a_warning_and_moves_nothing() {
+        let tree = crate::app::testing::Tree::new("env-path-unread");
+        let elsewhere = tree.root.path().join("bigdisk");
+        let line = format!(
+            "HEARTWOOD_PATH_DATA={}\nHEARTWOOD_TOKEN=x\n",
+            elsewhere.display()
+        );
+        fs::write(tree.config().join(".env"), line).unwrap();
+        let config = tree.load();
+        assert_eq!(config.paths.data, tree.root.path().join("data"));
+        let unread: Vec<_> = config
+            .warnings
+            .iter()
+            .filter(|w| w.contains(".env"))
+            .collect();
+        assert_eq!(unread.len(), 2, "{:?}", config.warnings);
+        assert!(
+            unread[0].starts_with("HEARTWOOD_PATH_DATA in "),
+            "{}",
+            unread[0]
+        );
+        assert!(unread[0].contains("process's environment"), "{}", unread[0]);
+        assert!(unread[1].contains("--token"), "{}", unread[1]);
     }
 
     #[test]

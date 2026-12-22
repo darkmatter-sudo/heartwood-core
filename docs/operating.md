@@ -210,7 +210,10 @@ directory's path. The `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `
 variables are honoured. An override replaces the whole path, network directory included; a leading
 `~` is expanded. `heartwood env paths` prints the five paths of an instance. The earlier node's
 variables (`CORE_PATH_DATA` and the others) and directories (`<token>-core/<network>`) are not read:
-a start that meets an old variable name stops and names the new one.
+a start that meets an old variable name stops and names the new one. The node reads an override from its
+process's environment (under a unit, its `Environment=` lines), never from `.env`: it chooses its directories
+before it reads that file. `env set` refuses these five names, and a start whose `.env` holds one warns
+that the line is not read.
 
 The configuration directory holds:
 
@@ -354,6 +357,11 @@ symbolic link where the file should be. It refuses a key with a line break, `=`,
 with a line break, a carriage return or a Unicode line separator, and anything the node would read
 differently from what you gave (a value with white space at its ends, one inside double quotes, or
 digits the node reads as a number that prints otherwise, such as `007`), so that what `env get` shows is what you set.
+It also refuses a key that the node's start refuses or skips (a key with a dot, or with a part named
+`__proto__`, `prototype` or `constructor`), a variable the node sets itself before it reads the file
+(`HEARTWOOD_PATH_*`, `HEARTWOOD_TOKEN`, `HEARTWOOD_NETWORK_NAME`, `HEARTWOOD_ENV`; the message says where
+to set it instead), and a file that already holds a key the start refuses (a dotted
+key or a name of the earlier node): fix that line by hand first.
 
 The ports of a network come from its name when `config publish` writes `.env`: 27668 for a
 development network (`devnet`, `devnet-<name>`), 17668 for `testnet`, 7668 for any other name; the API
@@ -2090,7 +2098,7 @@ heartwood update --network testnet --reinstall             download, check and i
 | Flag | What it does |
 | --- | --- |
 | `--check` | Reads the network's channel file and says `update available: <installed> -> <newest>`, `up to date: <installed>`, or, when the channel's newest release is older than the installed one, `the channel is behind this binary: ...`; changes nothing. It is refused together with `--to` (it always names the newest release) |
-| `--to TAG` | Installs `TAG` (`vX.Y.Z-testnet.N` on the test network, `vX.Y.Z` on mainnet) instead of the newest. A tag older than the installed one is refused unless `--yes` is also given |
+| `--to TAG` | Installs `TAG` (`vX.Y.Z-testnet.N` on the test network, `vX.Y.Z` on mainnet) instead of the newest. A tag older than the installed one is refused unless `--yes` is also given. Without `--to`, a channel whose newest release is older than the installed one installs nothing: the update says `the channel is behind this binary: ...`, as `--check` does, and exits with 0 |
 | `--rollback` | Puts `heartwood.prev` back and restarts as an update does (below) |
 | `--reinstall` | Downloads, checks and installs the installed release again |
 | `--release-dir DIR` | Reads the release's files and the channel file from `DIR` instead of downloading them (a machine without internet access) |
@@ -2334,7 +2342,14 @@ These are for recovery only, and act on the relay. None of them touches the forg
   makes the command refuse too, naming the file. While a marker of an owed anchor write is there
   (`<data>/finality-anchor.owed` or `<data>/database/finality-anchor.owed`, below), or a marker's place cannot be
   looked at or a marker cannot be read, the command refuses, whatever the target, before it reads the anchor
-  file.
+  file. Last, a rollback that removes more blocks than `databaseRollback.maxBlockRewind` of the relay's
+  `heartwood-blockchain` entry in `app.json` allows (10,000 by default) is refused before anything is deleted:
+  `The rollback is refused: it removes <n> blocks, more than databaseRollback.maxBlockRewind (<max>) ...`;
+  raise the bound there for a longer rollback. The same bound holds for a rollback that `heartwood update` offers.
+  A rollback is one transaction, so one that is refused or fails leaves the store untouched; by default it removes
+  at most 10,000 blocks. Raising `maxBlockRewind` makes that one transaction larger, and SQLite's write-ahead log
+  of it (beside the store in `<data>/database`) needs free disk space to match until the rollback ends.
+  `databaseRollback.steps` is accepted and checked (a whole number of at least 1) but not read.
   Both `snapshot rollback` and `state clear` keep the applied milestone entries at or below the tip they leave. On
   a relay that enforces finality the next start compares them with `crypto/milestones.json` and refuses to start
   when an entry at or below that tip has changed, naming its height; an entry above it may change. Both commands
@@ -2498,7 +2513,8 @@ By symptom:
 - Run `heartwood <role> status`. If it says `errored`, read `heartwood <role> log --error` and the node's
   own log (section 18).
 - A message that names an old setting ("... is an old name: use HEARTWOOD_..." or "... is no longer
-  read: ..."): rename the variable in `.env`, or delete the setting and do what the message says
+  read: ..."): rename the variable where it is set (a directory's `HEARTWOOD_PATH_*` in the process's
+  environment or the unit, as the message says; any other in `.env`), or delete the setting and do what the message says
   instead (an API setting, for example, is an option of the `heartwood-api` entry in `app.json`).
 - "the store belongs to another chain: the store holds chain N (genesis A, ...), this node runs chain N
   (genesis B, ...)": the data directory holds the chain of another network or of another genesis (a

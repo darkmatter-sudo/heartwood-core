@@ -189,6 +189,11 @@ pub fn passphrase(
                     "The passphrase file {} is a link, is not a regular file, or can be read or written by others: make it private (mode 0600 or 0400, owned by this user or root), or give a systemd credential from $CREDENTIALS_DIRECTORY",
                     path.display()
                 )),
+                KeystoreError::Format(_) => input(format!(
+                    "The passphrase file {} is longer than {} KiB, the most the command reads",
+                    path.display(),
+                    INPUT_LIMIT / 1024
+                )),
                 other => other.into(),
             })?;
             if bytes.last() == Some(&b'\n') {

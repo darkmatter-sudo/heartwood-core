@@ -289,10 +289,11 @@ macro_rules! old_path_variable {
             )
             .unwrap_err();
             assert!(matches!(refused, InstanceError::OldName(_)), "{refused:?}");
-            assert_eq!(
-                refused.to_string(),
-                format!("(environment): {} is an old name: use {}", $old, $new)
-            );
+            // The new name, and where it is set: not in .env, which is read after the directories.
+            let text = refused.to_string();
+            let named = format!("(environment): {} is an old name: use {}, ", $old, $new);
+            assert!(text.starts_with(&named), "{text}");
+            assert!(text.contains("process's environment"), "{text}");
         }
     )*};
 }

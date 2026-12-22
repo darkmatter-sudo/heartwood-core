@@ -17,14 +17,16 @@
 //! (`finality-anchor.owed`), or either place cannot be looked at, the rollback is refused, whatever
 //! its target, on every network. Then, on a network that enforces finality, a target below the
 //! relay's finality anchor file is refused, naming the anchor, and so is a file the start would
-//! refuse; without the file the rollback goes on. The file is never written here.
+//! refuse; without the file the rollback goes on. The file is never written here. Last, a
+//! rollback that removes more blocks than `databaseRollback.maxBlockRewind` of the relay's
+//! `heartwood-blockchain` entry in `app.json` allows (10,000 by default) is refused.
 
 use std::fmt::Display;
 use std::path::Path;
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use heartwood_blockchain::ChainStore;
+use heartwood_blockchain::{BlockchainOptions, ChainStore};
 use heartwood_blockchain::{milestones, rollback};
 use heartwood_cli::instance::{InstanceFlags, resolve};
 use heartwood_cli::recovery::Confirm;
@@ -100,13 +102,14 @@ fn roll_back(flags: &RollbackFlags, offer: Option<&mut dyn Confirm>) -> Result<b
     let names = (Some(&*instance.token), Some(&*instance.network));
     let base = Base::load(Role::Relay, names, None, (&process, &home, &cwd))?;
     let files = crate::config::load_node_crypto(&base.network, &base.paths.config)?;
-    let logger = base
-        .app
-        .plugins
-        .iter()
-        .find(|p| p.package == Package::Logger.name());
-    let logger = logger.map_or_else(|| json!({}), |plugin| plugin.options.clone());
-    let logger = crate::options::logger(&logger, &base.env).map_err(text)?;
+    let options = |package: Package| {
+        let mut plugins = base.app.plugins.iter();
+        let plugin = plugins.find(|p| p.package == package.name());
+        plugin.map_or_else(|| json!({}), |plugin| plugin.options.clone())
+    };
+    let logger = crate::options::logger(&options(Package::Logger), &base.env).map_err(text)?;
+    let bounds = crate::options::blockchain(&options(Package::Blockchain)).map_err(text)?;
+    let request = (request, bounds.database_rollback.max_block_rewind);
     let stem = format!("{}-{}-snapshot", instance.token, instance.network);
     let _logs = heartwood_logger::init(&logger, &base.paths.log, &stem).map_err(text)?;
     let data = &instance.paths.data;
@@ -122,7 +125,8 @@ fn roll_back(flags: &RollbackFlags, offer: Option<&mut dyn Confirm>) -> Result<b
 /// of that file are all looked up from the one directory `data`. The request is judged before
 /// anything is deleted ([`rollback::plan_judged`]): first the store's applied first milestone
 /// entry against the first entry of `milestones`, then the plan, then the markers, on every
-/// network, then, where `milestones` enforce finality, the anchor file.
+/// network, then, where `milestones` enforce finality, the anchor file, then the default bound
+/// of `databaseRollback.maxBlockRewind` ([`rollback::within_bound`]).
 ///
 /// # Errors
 ///
@@ -134,15 +138,18 @@ pub fn roll_back_in(
     request: (Option<i64>, Option<i64>),
     log: &mut dyn FnMut(Level, String),
 ) -> Result<bool, String> {
+    let bounds = BlockchainOptions::default().database_rollback;
+    let request = (request, bounds.max_block_rewind);
     guarded(data, chain, milestones, request, log, None)
 }
 
-/// In offer mode derive the request from the store alone. A clean store needs no action.
+/// In offer mode derive the request from the store alone. A clean store needs no action. A plan
+/// that removes more than `rewind` blocks is refused before anything is deleted.
 pub fn guarded(
     data: &Path,
     (chain_id, genesis_hash): (u64, Option<[u8; 32]>),
     milestones: &Milestones,
-    request: (Option<i64>, Option<i64>),
+    (request, rewind): ((Option<i64>, Option<i64>), u32),
     log: &mut dyn FnMut(Level, String),
     offer: Option<&mut dyn Confirm>,
 ) -> Result<bool, String> {
@@ -182,6 +189,7 @@ pub fn guarded(
         request
     };
     let guarded = rollback::plan_judged(&snapshot, request, current, milestones, data, chain);
+    let guarded = guarded.and_then(|plan| rollback::within_bound(plan, rewind));
     let refused = match guarded {
         Ok(plan) => {
             if let Some(input) = offer {
