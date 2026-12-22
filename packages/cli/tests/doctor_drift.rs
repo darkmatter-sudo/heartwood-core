@@ -570,6 +570,8 @@ const FORGER_NOT_READ: &[&str] = &[
     // a disagreement between the two reported heights.
     "Validator {address} skips slot {slot}: the relay does not report itself synced ({:?}); --never-signed requires a synced relay for the first signature",
     "The relay's round names no id for its last block",
+    // A relay that does not allow forging: the debug line of each attempt is the one read.
+    "does not allow forging now",
     "showed its latest block at height",
 ];
 

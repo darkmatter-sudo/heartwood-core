@@ -1762,6 +1762,149 @@ async fn a_relay_that_leaves_attempts_out_of_sync_is_passed_over_after_two_in_a_
     );
 }
 
+/// Two stand-in relays behind one link, as the client holds a forger's relays: the calls go to the
+/// relay in use, and a pass-over takes the other one. The first relay stops allowing forging (it
+/// reports a cold start) once it has been sent a block.
+struct TwoRelays {
+    relays: [Arc<ChainRelay>; 2],
+    using: std::sync::atomic::AtomicUsize,
+    passed_over: AtomicU64,
+}
+
+impl TwoRelays {
+    fn now(&self) -> &ChainRelay {
+        &self.relays[self.using.load(Ordering::SeqCst)]
+    }
+}
+
+impl RelayLink for TwoRelays {
+    async fn get_round(&self) -> Result<CurrentRound, RelayError> {
+        self.now().get_round().await
+    }
+
+    async fn get_slot_number(
+        &self,
+        at: Option<i64>,
+        deadline: Deadline,
+    ) -> Result<i64, RelayError> {
+        self.now().get_slot_number(at, deadline).await
+    }
+
+    async fn get_network_state(
+        &self,
+        log: bool,
+        deadline: Deadline,
+    ) -> Result<NetworkState, RelayError> {
+        self.now().get_network_state(log, deadline).await
+    }
+
+    async fn get_status(&self, deadline: Deadline) -> Result<StatusReply, RelayError> {
+        self.now().get_status(deadline).await
+    }
+
+    async fn get_transactions(
+        &self,
+        deadline: Deadline,
+    ) -> Result<Option<ForgingTransactions>, RelayError> {
+        self.now().get_transactions(deadline).await
+    }
+
+    async fn get_own_latest(&self, who: &Address, deadline: Deadline) -> Result<u32, RelayError> {
+        self.now().get_own_latest(who, deadline).await
+    }
+
+    async fn broadcast_block(&self, bytes: &[u8], deadline: Deadline) {
+        self.now().broadcast_block(bytes, deadline).await;
+        *self.relays[0].status.lock().unwrap() = NetworkStateStatus::ColdStart;
+    }
+
+    async fn sync_with_network(&self) -> Result<(), RelayError> {
+        Ok(())
+    }
+
+    async fn emit_event(&self, _event: ForgerEvent) {}
+
+    fn pass_over(&self) {
+        self.passed_over.fetch_add(1, Ordering::SeqCst);
+        self.using.fetch_xor(1, Ordering::SeqCst);
+    }
+
+    fn dispose(&self) {}
+}
+
+/// A relay that answers but does not allow forging (here it took no block it was sent and then
+/// reports a cold start) is passed over as a relay out of sync is, so the forger goes on on its
+/// next relay. The block it had signed for the slot is sent there again, not a second one: the
+/// signing record still allows one block for each slot over both relays.
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_does_not_allow_forging_is_passed_over_and_each_slot_keeps_one_block() {
+    let lines = capture_lines();
+    let net = Arc::new(Net::new(3, 2, Limits::default()));
+    let clock: Arc<dyn Clock> = Arc::new(LoopClock {
+        base_ms: 8_100,
+        start: tokio::time::Instant::now(),
+    });
+    let mut first = Arc::into_inner(ChainRelay::new(&net, false)).expect("one reference");
+    first.clock = Some(clock.clone());
+    let (first, second) = (Arc::new(first), ChainRelay::with_clock(&net, clock.clone()));
+    let link = Arc::new(TwoRelays {
+        relays: [first.clone(), second.clone()],
+        using: std::sync::atomic::AtomicUsize::new(0),
+        passed_over: AtomicU64::new(0),
+    });
+    let scratch = Scratch::new("gate-pass-over");
+    let service = ForgerService::new(ForgerParts {
+        link: link.clone(),
+        chain: chain_of(&net),
+        validators: hold_all(&net),
+        milestones: Arc::new(milestones(3, Limits::default(), 5)),
+        record: Some(open_record(&scratch, &net)),
+        clock,
+        epoch_ms: 0,
+        delay: Duration::ZERO,
+    })
+    .expect("a service");
+    service.boot().await;
+    let (trigger, shutdown) = ShutdownSignal::new();
+    {
+        let run = service.run(shutdown);
+        tokio::pin!(run);
+        tokio::select! {
+            () = &mut run => panic!("the loop ended by itself"),
+            () = tokio::time::sleep(Duration::from_secs(30)) => {}
+        }
+        trigger.trigger();
+        run.await;
+    }
+    assert_eq!(first.posted().len(), 1, "one block on the first relay");
+    assert!(
+        link.passed_over.load(Ordering::SeqCst) >= 1,
+        "the relay that does not allow forging is passed over"
+    );
+    let (on_first, on_second) = (first.posted(), second.posted());
+    assert!(
+        on_second.len() >= 3,
+        "forged on the second relay: {}",
+        on_second.len()
+    );
+    assert_eq!(
+        decode(&on_second[0]).1,
+        decode(&on_first[0]).1,
+        "the slot's block is sent again, not signed again"
+    );
+    accepted(&second, on_second.len());
+    // One block for each slot, over both relays.
+    let mut by_slot = std::collections::BTreeMap::new();
+    for bytes in on_first.iter().chain(&on_second) {
+        let (header, id, _) = decode(bytes);
+        let slot = header.timestamp / u32::from(net.block_time());
+        assert_eq!(*by_slot.entry(slot).or_insert(id), id, "slot {slot}");
+    }
+    assert_eq!(by_slot.len(), on_second.len());
+    let told = lines_with(&lines, "does not allow forging now");
+    assert_eq!(told.len(), 1, "{:?}", lines_with(&lines, "allow forging"));
+}
+
 /// On a chain whose rounds are counted by height the round is the relay's word, but it cannot be
 /// above what the forger's own clock allows: a relay that names a round far ahead does not open the
 /// window of the keys for it.

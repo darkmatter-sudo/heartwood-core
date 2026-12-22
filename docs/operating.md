@@ -2627,8 +2627,10 @@ the round or pending for the next, of a validator that has not resigned for good
   link to the relay and the relay's load.
 - The forging gate (a local liveness rule, not a consensus rule): a forger forges only when its relay
   counts at least 27 of the 53 seated validators online through valid attestations. The forger
-  writes "The relay's quorum does not allow forging" at debug level only, one line a slot; at a
-  higher log level the line is not there. If too few are online, check the relay's peers (as for a
+  writes "The relay's quorum does not allow forging" at debug level, one line a slot, and one warning
+  "The relay ... does not allow forging now" for each run of such attempts. After two such attempts
+  in a row it takes the next relay in its `relays` that is ready, as for a relay out of sync; with no
+  other relay ready it stays. If too few are online, check the relay's peers (as for a
   relay that does not sync, above) and that your own validators' attestations are made (a validator
   that waits for a seat attests through any relay that admits its link, section 8):
   `heartwood doctor` has the `quorum.*` checks.
