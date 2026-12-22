@@ -1131,7 +1131,11 @@ CHECKS=(
     # heartwood-cli goes from 18,650 to 18,700 for the refusal that names the pending key file's flag and the passphrase
     # file's own refusal; it measures 18,645, and 18,658 together with a unit's Wants= read with its drop-ins, nothing
     # trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18700"
+    # heartwood-cli goes from 18,700 to 18,750 for the command-line fixes: env set's refusal of the keys the node's load
+    # refuses, skips or never reads from .env, the run commands' read of config.json, the follower's read across a rotation
+    # and the passphrase file's size refusal; it measures 18,691 alone and 18,700 on dev with the open pull requests,
+    # nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18750"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
