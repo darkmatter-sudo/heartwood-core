@@ -134,7 +134,7 @@ pub fn start(forger: ForgerConfig) -> Result<(), ForgerError> {
         .clone()
         .unwrap_or_else(|| Unlocker::new(forger.passphrase_file.clone()));
     let result = runtime.block_on(async {
-        let attached = Attached::start(&forger, relays, &unlock).await?;
+        let attached = start_alone(&forger, relays, &unlock).await?;
         signals.requested().await;
         heartwood_kernel::info!("Shutdown requested: stopping");
         attached.stop().await;
@@ -145,6 +145,20 @@ pub fn start(forger: ForgerConfig) -> Result<(), ForgerError> {
     }
     runtime.shutdown_timeout(Duration::from_secs(5));
     result
+}
+
+/// The parts of a forger that runs as a process of its own, started from `forger` over `relays`;
+/// nothing asks for the passphrase after its keys are open.
+async fn start_alone(
+    forger: &ForgerConfig,
+    relays: Options,
+    unlock: &Unlocker,
+) -> Result<Attached, ForgerError> {
+    let attached = Attached::start(forger, relays, unlock).await?;
+    // The keys are open: the kept copy of a passphrase typed at the terminal is overwritten now,
+    // not when the process ends, as the relay's is.
+    unlock.release();
+    Ok(attached)
 }
 
 /// One key, one forger on this host: the host-wide locks of the validators of `forger`'s key
@@ -770,6 +784,77 @@ mod tests {
         check(&right).unwrap();
         // A forger in the foreground asks at its own start, as before.
         check_keys_in(&config, "devnet", "t", Some(&wrong), None).unwrap();
+    }
+
+    /// A forger of its own asks for the passphrase of its sealed keys at the terminal once; the
+    /// copy kept from that question is overwritten once the keys are open, as the relay's is, and
+    /// not kept until the process ends.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_passphrase_typed_for_a_forger_of_its_own_is_overwritten_once_its_keys_are_open() {
+        use heartwood_cli::key::{self, Cost, KeyKind, Passphrase};
+        heartwood_primitives::mldsa::selftest::run().unwrap();
+        let dir = Scratch::new("forger-alone-release");
+        let (milestones, network) = crate::app::testing::devnet();
+        let paths = heartwood_kernel::paths::Paths {
+            config: dir.path().join("config"),
+            data: dir.path().join("data"),
+            cache: dir.path().join("cache"),
+            log: dir.path().join("log"),
+            temp: dir.path().join("temp"),
+        };
+        std::fs::create_dir_all(&paths.config).unwrap();
+        std::fs::create_dir_all(&paths.data).unwrap();
+        let cost = Cost {
+            memory_mib: 19,
+            iterations: 2,
+        };
+        let pass = Passphrase::from_text("scratch key file");
+        key::new(&paths.config.join("c.key"), KeyKind::MlDsa65, cost, &pass).unwrap();
+        let flags = ValidatorFlags {
+            address: Some(Address::from_bytes([1; 32]).to_text(Hrp::Tice)),
+            consensus_keystore: Some("c.key".into()),
+            ..ValidatorFlags::default()
+        };
+        write(&paths.config, &[flags], false).unwrap();
+        let forger = ForgerConfig {
+            base: crate::config::Base {
+                token: "t".into(),
+                network: "devnet".into(),
+                paths,
+                env: heartwood_kernel::config::Env::default(),
+                app: heartwood_kernel::config::app::AppConfig {
+                    plugins: Vec::new(),
+                    ignored: Vec::new(),
+                },
+                warnings: Vec::new(),
+            },
+            logger: serde_json::json!({}),
+            forger: serde_json::json!({}),
+            crypto: heartwood_kernel::config::crypto::CryptoFiles {
+                network,
+                milestones,
+                milestones_text: String::new(),
+                genesis: serde_json::Value::Null,
+            },
+            passphrase_file: None,
+            unlock: None,
+            first_start_without_record: false,
+            never_signed: None,
+        };
+        // No relay listens there: the forger starts and waits for one.
+        let node_id = heartwood_p2p::tls::NodeId::from_hex(&"ab".repeat(32)).unwrap();
+        let options = Options {
+            relays: vec![RelayHost::new("127.0.0.1", 1, node_id).unwrap()],
+            delay: Duration::ZERO,
+            local_address: None,
+        };
+        let unlock = Unlocker::typed("scratch key file");
+        let attached = start_alone(&forger, options, &unlock).await.unwrap();
+        assert!(
+            !unlock.holds(),
+            "the typed passphrase is still held after the keys are open"
+        );
+        attached.stop().await;
     }
 
     /// A started forger whose signing record does not read exits after its unlock, which outlasts
