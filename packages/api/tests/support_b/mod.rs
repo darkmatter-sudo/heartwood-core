@@ -22,6 +22,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Request, StatusCode};
+use heartwood_api::plugins::rate_limit::ClientKey;
 use heartwood_api::views::{
     BoxFuture, ChainView, NetworkView, PeerRecord, PoolView, Read, Submitter, SyncView, ViewError,
 };
@@ -227,7 +228,7 @@ impl Submitter for Pooled {
         40
     }
 
-    fn submit(&self, entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>> {
+    fn submit(&self, _client: ClientKey, entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>> {
         Box::pin(async move {
             self.handle
                 .post_transactions(entries)

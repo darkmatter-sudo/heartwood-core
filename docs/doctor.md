@@ -47,6 +47,10 @@ What the doctor reads of this node, and what it says it cannot:
   forger forge is a debug line: `quorum.forging-allowed` answers `unknown` on a log kept at info.
 - `forger.one-key-one-forger` always answers `unknown`: the node writes no line when a key signs
   on another node.
+- `net.reachable` cannot see this host from outside and answers `unknown`, except when the
+  relay's newest line about its status is its warning that no peer has asked for it: then it, and
+  `quorum.attestation`, warn that no other node holds the relay as a peer (see
+  [operating.md](operating.md), section 15, "A relay that no other node holds as a peer").
 - The doctor reads the sync state, the tip and the peers from `/network/status`. The peers are
   there only when the operator has switched peer disclosure on (`options.disclosePeers`); without
   it `peers.count`, `peers.height` and `version.peers` answer `unknown` and say so. The API gives
@@ -113,9 +117,12 @@ heartwood doctor mcp [--token T] [--network N]
   both roles and the host. `--role indexer` checks the host and the indexer. Its `process.roles`
   finding reports on the indexer's run files. Its `config.load` finding checks the indexer options
   and the single pinned relay in `peers.json`, even before the first start. The JSON report's
-  `scope.roles` lists selected roles with run files. The indexer's relay lock does not count
-  as a second running role. `host.memory` checks the indexer for swap. There is no indexer
-  sizing estimate for `host.resources`. Checks left out by the selector are skipped.
+  `scope.roles` lists selected roles with run files. A lock that an indexer or a core holds for
+  the relay or the forger is no role of its own, while that process runs or after it stopped:
+  only a process, pid file or supervisor state of the relay or the forger itself counts (a core's
+  own check, `process.core-role`, comes with a later release). `host.memory` checks the indexer
+  for swap. There is no indexer sizing estimate for `host.resources`. Checks left out by the
+  selector are skipped.
 - `--check ID` runs only the named checks (repeat it for several); `heartwood doctor checks`
   lists the ids.
 - `--window` sets how far back the log and store checks look, from `5m` to `24h` (default
@@ -273,7 +280,9 @@ By default the report is safe to paste where others can read it:
   prints the home as `~` and the user's name as `user` too. The home and the user's name are the
   `HOME` and `USER` variables: a path outside `HOME` is printed whole, and without `USER` a user
   name in such a path stays, so set both where the doctor runs with a cleared environment (see
-  [doctor-mcp.md](doctor-mcp.md)).
+  [doctor-mcp.md](doctor-mcp.md)). Below the home nothing else in a path is replaced, and
+  outside it the instance's token, its network and the role names stay, so a user or a host named
+  like one of them (an account named `heartwood`) still gets paths that exist.
 - **Long hex runs.** In untrusted text, any run of 64 hexadecimal characters or more becomes
   `[hex, N characters]`. Block ids in the typed facts stay: they are public chain data.
 - **Validator names, addresses and public keys** stay by default, since they are public on the

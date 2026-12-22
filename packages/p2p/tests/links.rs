@@ -41,7 +41,7 @@ use heartwood_p2p::server::seams::SessionId;
 use heartwood_p2p::server::seams::{RouteHandlers, ServerRefusal, ServerRequest, SessionEvents};
 use heartwood_p2p::server::wire::Wire;
 use heartwood_p2p::server::{P2pServer, ServerParts};
-use heartwood_p2p::status_server::StatusServer;
+use heartwood_p2p::status_server::{LOOK_EVERY, StatusServer, UNASKED_FOR_MS, WARN_EVERY_MS};
 use heartwood_p2p::testing::server::FakePeers;
 use heartwood_p2p::tls::{self, AnyNode, NodeIdentity, TlsProfile};
 use heartwood_p2p::transport::{Dial, Stream};
@@ -332,16 +332,14 @@ impl Relay {
         let session = AttestationLinks::new(node.clone(), clock.clone())
             .with_online(online.clone() as Arc<dyn OnlineSink>);
         let session = Arc::new(configure(session));
-        let status = Arc::new(StatusServer::new(
-            node.clone(),
-            session.clone(),
-            clock.clone(),
-        ));
-        let scoring = Arc::new(Scoring::default());
         let peers = Arc::new(FakePeers::default());
+        let side: Arc<dyn PeerSide> = side.unwrap_or_else(|| peers.clone());
+        let status = StatusServer::new(node.clone(), session.clone(), clock.clone());
+        let status = Arc::new(status.with_peers(side.clone()));
+        let scoring = Arc::new(Scoring::default());
         let controllers = Arc::new(Controllers::new(ControllerParts {
             node: node.clone(),
-            peers: side.unwrap_or_else(|| peers.clone()),
+            peers: side,
             attestation: session.clone(),
             status: status.clone(),
             clock: clock.clone(),
@@ -1117,14 +1115,26 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Warnings {
 impl Warnings {
     /// Collect the warnings and errors this thread logs until the guard is dropped.
     fn collect() -> (Warnings, tracing::subscriber::DefaultGuard) {
+        Warnings::collect_at(tracing::Level::WARN)
+    }
+
+    /// Collect the lines at `level` and above this thread logs until the guard is dropped.
+    fn collect_at(level: tracing::Level) -> (Warnings, tracing::subscriber::DefaultGuard) {
         let lines = Warnings::default();
         let subscriber = tracing_subscriber::fmt()
             .with_writer(lines.clone())
             .with_ansi(false)
             .without_time()
-            .with_max_level(tracing::Level::WARN)
+            .with_max_level(level)
             .finish();
         (lines, tracing::subscriber::set_default(subscriber))
+    }
+
+    /// How many lines hold `text`.
+    fn count(&self, text: &str) -> usize {
+        let bytes = self.0.lock().unwrap().clone();
+        let lines = String::from_utf8(bytes).expect("the lines are text");
+        lines.lines().filter(|line| line.contains(text)).count()
     }
 
     /// The lines of the refusals of a forger link, one text each.
@@ -2221,4 +2231,128 @@ async fn a_forger_read_of_the_network_state_waits_for_a_slow_peer_that_carries_a
     // fast ping's 2.5 s.
     assert_eq!(started.elapsed(), Duration::from_millis(2_400));
     assert!(side.client.finished.lock().unwrap().contains(&peer(1)));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Attestations that reach no other node
+
+/// The warning of a relay whose status no peer asks for.
+const UNASKED: &str = "No peer has asked this relay for its status for";
+/// The line of the first peer's request after it.
+const ASKED_AGAIN: &str = "A peer asked this relay for its status again";
+
+fn millis(wait: Duration) -> i64 {
+    i64::try_from(wait.as_millis()).unwrap()
+}
+
+/// A relay that holds one peer (`with_peer`) and has validator 2's forger linked (`linked`).
+async fn reach_relay(with_peer: bool, linked: bool) -> Relay {
+    let side = Arc::new(slow_peer::Monitored::new(&[]));
+    if with_peer {
+        side.add(1, true, &[]);
+    }
+    let relay = Relay::with_peers(2, side);
+    if linked {
+        relay.open(1);
+        assert_eq!(
+            relay.ask(1, &key(2, 0)).await.unwrap(),
+            AttestationRequest::Round(2)
+        );
+    }
+    relay
+}
+
+/// The peer at `peer(1)` asks the relay for its status.
+async fn peer_asks(relay: &Relay) {
+    let request = ServerRequest {
+        payload: status_request(VERSION),
+        ip: peer(1),
+        session: SessionId(90),
+        from_forger: false,
+        node_id: None,
+    };
+    let reply = relay.controllers.handle(RouteId::GetStatus, request).await;
+    reply.expect("the status reply");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_linked_relay_no_peer_asks_for_its_status_warns_once_an_hour_until_one_asks() {
+    let (lines, _guard) = Warnings::collect_at(tracing::Level::INFO);
+    let relay = reach_relay(true, true).await;
+    // The forger link's own status read is not a peer's.
+    let (k, body) = (key(2, 0), status_request(VERSION));
+    let forger_read = relay.call(RouteId::GetStatus, 1, &k, &body).await;
+    forger_read.expect("the forger's status reply");
+    relay.clock.advance(UNASKED_FOR_MS - 1);
+    relay.status.look();
+    assert_eq!(
+        lines.count(UNASKED),
+        0,
+        "warned before the silence was long"
+    );
+    relay.clock.advance(1);
+    relay.status.look();
+    assert_eq!(lines.count(UNASKED), 1);
+    assert_eq!(
+        lines.count("its 1 linked validators reach no other node"),
+        1
+    );
+    // Looked at every minute, it repeats once an hour.
+    relay.clock.advance(WARN_EVERY_MS - 1);
+    relay.status.look();
+    assert_eq!(lines.count(UNASKED), 1);
+    relay.clock.advance(1);
+    relay.status.look();
+    assert_eq!(lines.count(UNASKED), 2);
+    // A peer asks: one line says so, and the count starts again.
+    peer_asks(&relay).await;
+    peer_asks(&relay).await;
+    assert_eq!(lines.count(ASKED_AGAIN), 1);
+    relay.clock.advance(UNASKED_FOR_MS - 1);
+    relay.status.look();
+    assert_eq!(lines.count(UNASKED), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_linked_relay_a_peer_asks_for_its_status_every_two_minutes_never_warns() {
+    let (lines, _guard) = Warnings::collect_at(tracing::Level::INFO);
+    let relay = reach_relay(true, true).await;
+    for minute in 1..=180 {
+        relay.clock.advance(millis(LOOK_EVERY));
+        if minute % 2 == 0 {
+            peer_asks(&relay).await;
+        }
+        relay.status.look();
+    }
+    assert_eq!(lines.count(UNASKED), 0);
+    assert_eq!(lines.count(ASKED_AGAIN), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_relay_with_no_linked_forger_or_no_peer_of_its_own_does_not_warn() {
+    let (lines, _guard) = Warnings::collect();
+    for (with_peer, linked) in [(true, false), (false, true)] {
+        let relay = reach_relay(with_peer, linked).await;
+        relay.clock.advance(UNASKED_FOR_MS * 10);
+        relay.status.look();
+    }
+    assert_eq!(lines.count(UNASKED), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_status_task_looks_once_a_minute_until_the_shutdown() {
+    let (lines, _guard) = Warnings::collect();
+    let relay = reach_relay(true, true).await;
+    let (stop, shutdown) = watch::channel(false);
+    let status = relay.status.clone();
+    let task = tokio::spawn(async move { status.run(shutdown).await });
+    let minutes = UNASKED_FOR_MS / millis(LOOK_EVERY);
+    for _ in 0..minutes {
+        relay.clock.advance(millis(LOOK_EVERY));
+        sleep(LOOK_EVERY).await;
+    }
+    sleep(Duration::from_millis(1)).await;
+    stop.send(true).unwrap();
+    task.await.unwrap();
+    assert_eq!(lines.count(UNASKED), 1);
 }

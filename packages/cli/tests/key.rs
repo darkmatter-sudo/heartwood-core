@@ -262,7 +262,7 @@ fn a_passphrase_file_gives_the_text_without_its_line_end_and_is_checked_like_a_k
     private(&file, GOOD, 0o640);
     let error = key::passphrase(&from, "Passphrase", false).err().unwrap();
     assert!(
-        matches!(error, KeyError::Keystore(KeystoreError::Unsafe(_))),
+        matches!(&error, KeyError::Input(why) if why.starts_with("The passphrase file ")),
         "{error:?}"
     );
     assert!(matches!(

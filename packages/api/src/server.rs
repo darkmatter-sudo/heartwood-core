@@ -524,11 +524,12 @@ async fn serve(
     busy: &Busy,
     spec: &RouteSpec,
     fields: &Fields,
+    client: ClientKey,
 ) -> Result<crate::response::Reply, ApiError> {
     let _serving = busy.enter();
     match tokio::time::timeout(
         context.config.limits.request_timeout,
-        dispatch(context, spec, fields),
+        dispatch(context, spec, fields, client),
     )
     .await
     {
@@ -566,7 +567,7 @@ async fn run(
     }
     if spec.method == Method::Get {
         let _permit = work_permit(shared, client)?;
-        return serve(context, busy, spec, &Fields::empty()).await;
+        return serve(context, busy, spec, &Fields::empty(), client).await;
     }
     let (parts, body) = request.into_parts();
     let json = parts
@@ -617,7 +618,7 @@ async fn run(
         .then(|| shared.heavy.take(client))
         .transpose()?;
     let _permit = work_permit(shared, client)?;
-    serve(context, busy, spec, &fields).await
+    serve(context, busy, spec, &fields, client).await
 }
 
 /// Serve `context` on a listener that is already bound until `shutdown` completes, then finish

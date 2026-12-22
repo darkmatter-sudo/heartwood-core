@@ -609,10 +609,13 @@ below the chain, follow [Raise an existing signing record](#raise-an-existing-si
   You assert that each named validator has never signed on this chain, including blocks that
   never reached it. The relay must report itself synced and show no block for the validator.
   An earlier-layout record blocks this path. Name the intended addresses on a multi-validator
-  forger. With no address, the flag covers every validator it holds. The first signature writes
+  forger. With no address, the flag covers every validator it holds. The install refuses an
+  address that is not one of the forger's validators on its network; before `validators.json`
+  exists it warns that it could not check the addresses. The first signature writes
   the signing record. Once the record exists, reinstall the unit without that validator's
   first-start flag and repeat the reload and restart. Keep the record. For foreground operation,
-  use `heartwood forger run --never-signed [ADDRESS,...]` for the first start only.
+  use `heartwood forger run --never-signed [ADDRESS,...]` for the first start only, or, on the
+  core role (section 11), `heartwood core run --never-signed [ADDRESS,...]`.
 
   On v0.1.0-testnet.4 and earlier, start with the installed service stopped.
   Keep `heartwood forger run --never-signed <address>` running until the validator forges its first block.
@@ -961,8 +964,10 @@ takes `--passphrase-file` once for everything it opens.
 One process holds the core's, the relay's and the forger's locks of its instance, so the split commands
 refuse while it runs, naming it ("<name> runs inside <core name>: use core <verb>", for a `stop`,
 `restart`, `status` or `log` of the relay or the forger, and "... is already running" for a `start`).
-An indexer never runs inside a core and is never told so; its `start` refuses while a relay or a core
-of its token runs:
+A running indexer holds its relay's lock in the same way, and the relay's commands name it ("<name>
+runs inside <indexer name>: use indexer <verb>"; `relay start` and `core start` say "<indexer name>
+is already running"). An indexer never runs inside a core and is never told so; its `start` refuses
+while a relay or a core of its token runs:
 
 ```text
 heartwood core start --network devnet-solo --network-start
@@ -998,8 +1003,10 @@ addresses: `--consensus-keystore FILE` (an encrypted key file of the configurati
 `key new` or `key encrypt`), or, on a development network only, `--consensus-seed SEED` or
 `--consensus-seed-file FILE` (the file must be private to its user and not a link). With none of the
 three, the command generates a seed for each address (also a development network only). `--force`
-replaces a file that is there. The pending key of a validator is added with `--address ADDRESS` and
-`--next-consensus-keystore FILE` or `--next-consensus-seed [SEED]`, and made the enacted key with
+replaces a file that is there: the new file lists only the validators of the command, with no
+pending key, and the refusal without `--force` names what it would drop. The pending key of a
+validator is added with `--address ADDRESS` and `--next-consensus-keystore FILE` (or, on a
+development network only, `--next-consensus-seed [SEED]`), and made the enacted key with
 `--address ADDRESS --promote-consensus-seed` when the chain has enacted it. The command writes the
 file at mode 0600 through a temporary file and a rename and refuses a symbolic link where the file
 should be. With an encrypted key, `validators.json` records the file name and key id. The command
@@ -1073,7 +1080,10 @@ passphrase, the key derived from it and the opened seed are held in pages of the
 is asked to keep out of swap, left out of core files and wiped when the command ends; if the system
 refuses the lock the command goes on and says so once on its error output. A passphrase file is held to
 the rule the key files are: a symbolic link, or a file that its group or others have any permission
-over, is refused. One trailing line end is not part of the passphrase. A new passphrase is at least 8
+over, is refused. One form is accepted for a passphrase file only, never for a key file: the credential
+systemd gives a system unit with `User=` (root's file, mode 0400 with an access control list entry for
+the service's user, shown as 0440). It must be owned by root and group root, have no group write or
+execute bit and no bit for others, and lie directly in the directory `$CREDENTIALS_DIRECTORY` names. One trailing line end is not part of the passphrase. A new passphrase is at least 8
 bytes.
 
 For a service that must start without a person, put the passphrase where the service manager keeps
@@ -1413,13 +1423,15 @@ and no `--out` it removes nothing and prints the steps for `/etc/systemd/system`
 
 ## 15. Ports and firewall
 
-The relay listens on two ports and the indexer on one. The forger listens on none.
+The relay listens on two ports and the indexer on two: its own port and a P2P port on loopback. The
+forger listens on none.
 
 | Port | What | Who should reach it |
 | --- | --- | --- |
 | P2P port | Node-to-node traffic over TLS 1.3 (`wss://`), and the port a forger uses to reach its relay | Public peers, or only your own forger and failover relays if the relay is private |
 | API port | The node's HTTP API (plain HTTP) | Not the public: keep it on loopback or on a private address, or put a separate API relay behind an edge |
 | Indexer port | The indexer's routes and event stream (plain HTTP) | Behind an edge only |
+| Indexer P2P port | The indexer's own P2P listener, on `127.0.0.1` | Only its relay on the same machine, over loopback |
 
 The P2P number comes from `HEARTWOOD_P2P_HOST` and `HEARTWOOD_P2P_PORT` in `.env` (or the `server.hostname`
 and `server.port` options of the `heartwood-p2p` entry). Without them the node's built-in default is
@@ -1431,6 +1443,15 @@ on `127.0.0.1` at the network's API port (`ports.api` of `network.json`). There 
 transport: `server.transport` is refused as not an option. On the public testnet (`chain_id: 17668`), the
 default ports are `17668` (P2P, open inbound on public relays), `17669` (API, loopback or behind a TLS
 reverse proxy), and `17670` (indexer, loopback or behind a TLS reverse proxy).
+
+The indexer is an instance of its own, and its `.env` names the network's P2P port as the relay's
+does. So that an indexer beside its relay does not take the relay's P2P port, the template's `indexer`
+profile sets the `server.port` option of its `heartwood-p2p` entry to the number after the indexer's
+port (`7671` on mainnet, `17671` on the testnet, `27671` on a development network); the option wins
+over `HEARTWOOD_P2P_PORT`. An `app.json` written before this release has no such option: the indexer
+then takes `HEARTWOOD_P2P_PORT` and does not start beside a relay that holds that port ("address
+already in use"). Add `"port": 17671` (the number of your network) next to `"hostname": "127.0.0.1"`
+in that entry, or set another `HEARTWOOD_P2P_PORT` in the indexer's `.env`.
 
 - On a validator's relay, leave `server.http.host` unset (the default is `127.0.0.1`) or set it to
   `127.0.0.1`, so the API answers on the machine only, or turn the API off (section 16). The API limits
@@ -1541,6 +1562,36 @@ them: the node resolves names and keeps time through the host.
 with that id, in both directions, and a connection that does not is refused before any message is
 sent. `hiddenPeers`, `relayRole` and `sentries` build a layout in which a validator's relay stays
 private behind public sentries; they are described in [hardening.md](hardening.md).
+
+### A relay that no other node holds as a peer
+
+A validator's attestation leaves its relay in one way only: in the relay's answer to `getStatus`, which
+other nodes ask only of the peers they hold. A node holds your relay as a peer only after it has pinged
+it back at the P2P port your relay states, and it holds one peer per address. So a relay whose P2P
+port cannot be reached from outside (a closed port, NAT without a forward, a forward to another outside
+port, a second relay behind an address that already has one) can follow the chain, and its forgers forge
+normally, but its validators' attestations reach no other node. Its own API shows them attested; every
+other relay shows no attestation for them, does not count them toward its forging gate, and refuses
+a revoke they send as `validator_offline` (a resigned validator makes no blocks, so others have to admit
+its revoke).
+
+The relay says so in its log. When forgers are linked to it and it holds peers of its own, but no peer
+has asked it for its status for 20 minutes, it warns "No peer has asked this relay for its status for N
+minutes, so the attestations of its N linked validators reach no other node ...", and again at most once
+an hour while that lasts. The next request from a peer is logged at info level as "A peer asked this
+relay for its status again". A relay with no linked forger, or with no peer at all (a development network
+of one node), does not warn.
+
+To fix it, do one of these:
+
+- Make the relay's P2P port reachable from outside at the port it states (`HEARTWOOD_P2P_PORT`): open
+  the host firewall, and on a home connection forward the same outside port to it. Test the port from
+  another machine, not from the relay's own host. Once the port answers, the nodes the relay sends
+  requests to ping it back, hold it as a peer and ask for its status, usually within minutes.
+- Or link the forger to a second relay that is reachable as well (the forger's `relays`, section 9;
+  layout B of [hardening.md](hardening.md)), so that the attestation is served from there.
+- A private relay behind sentries (above) is held as a peer by its sentries, which pass its
+  attestations on; it does not warn while they ask for its status.
 
 ## 16. Validator shapes
 
@@ -1660,7 +1711,8 @@ forger takes `--skip-prompts` (accepted and ignored) and `--passphrase-file`; th
 `--passphrase-file`. Flags are written in kebab case; the earlier camelCase spellings
 (`--networkStart`, `--skipPrompts`, `--chainOnly` and the others) are still accepted, so that older
 scripts keep working, and are not shown in the help. The forger's one-time record flags
-(`--never-signed`, `--first-start-without-record`, section 7) belong to `forger run`, not to `start`.
+(`--never-signed`, `--first-start-without-record`, section 7) belong to `forger run` and `core run`,
+not to `start`.
 `--yes` (`-y`) confirms without a question wherever a command asks one; `--force` means "overwrite"
 (`config publish`, `network generate`, `config forger`), and on `pool clear` and `state clear` it is
 still accepted as the earlier spelling of `--yes`.
@@ -1675,7 +1727,7 @@ supervisor's state file in `<data>/run`, a service manager's record or an instal
 | --- | --- |
 | `heartwood status` or `heartwood status all` | One row per known role, or one stopped relay row when no role is known; `--json` prints the rows as JSON |
 | `heartwood stop all` | Stops the forgers first, then the indexers, then the relays and cores, each confirmed by its locks being released. Roles already stopped are named and left; with nothing known it says `nothing to stop: no role is known here` |
-| `heartwood start all` | Starts the known stopped relay or core of each token, waits until it is in sync (`--sync-timeout`, default `10m`), then starts its indexers. **It starts a forger, or a core (which forges), only when `--forger` is given**; without it it says `forger not started: <name>: pass --forger to start it`, after the `started` line of the relay and before the wait for its sync. `--no-wait` skips the sync wait and is refused together with `--forger`. With nothing known it says ``nothing to start: no role is known here; start it the first time with `heartwood relay start` ``. `--sync-timeout` is at most `168h` |
+| `heartwood start all` | Starts the known stopped relay or core of each token, waits until it is in sync (`--sync-timeout`, default `10m`), then starts its indexers (or an indexer in place of its token's relay or core, when it ran last). **It starts a forger, or a core (which forges), only when `--forger` is given**; without it it says `forger not started: <name>: pass --forger to start it`, after the `started` line of the relay and before the wait for its sync. `--no-wait` skips the sync wait and is refused together with `--forger`. With nothing known it says ``nothing to start: no role is known here; start it the first time with `heartwood relay start` ``. `--sync-timeout` is at most `168h` |
 | `heartwood restart all` | Restarts only the roles that run now, in the order of an upgrade: forgers stopped first, then indexers, then relays and cores; relays and cores started again, their sync waited for, then indexers and forgers. A role it finds already stopped when it comes to stop it (stopped by another hand meanwhile) is not started |
 | `heartwood log all` | Refused: name one role |
 
@@ -1700,11 +1752,14 @@ for every token if one of them has such a relay. To do the same by hand, stop th
 the relay, wait until it is synced, then start the forger; for a start, start the relay, wait, then
 start the forger.
 
-- **Relay or core.** They never run together. When both have state and neither runs, `start all`
-  takes the one that stands when only one does (it has a unit, or its supervisor's last run did not
-  end `errored`: a core that started and died at once loses to a relay with a unit), else the one
+- **Relay, core or indexer.** They never run together: a core and an indexer hold the relay's lock.
+  When more than one of a token has state and none runs, `start all` (and `update --restart`) takes
+  the one that stands when only one does (it has a unit, or its supervisor's last run did not end
+  `errored`: a core that started and died at once loses to a relay with a unit), else the one
   started last (from the start time in its state file), and refuses with
-  `both <relay> and <core> have state and neither has a start time: name one` when neither has one.
+  `both <relay> and <core> have state and neither has a start time: name one` when none has one.
+  The others are said and left (`not started: <relay>: it cannot run beside <indexer>, started in
+  its place`).
 - **Passphrases.** `start all` and `restart all` start a role with the command line its supervisor
   recorded, or its unit's. A forger or a core with sealed keys that recorded no `--passphrase-file`
   needs `--passphrase-file PATH`; a relay or an indexer with a sealed node key needs
@@ -2463,6 +2518,11 @@ By symptom:
 - "the database has schema version ...; this node reads version ...: the store was written by an earlier
   release": the new release does not upgrade the store; delete `<data>/database` and nothing else, and start
   again to sync from the network (section 19, A store of an earlier release).
+- "the database has schema version 3; this node reads version 4: the node changes a store of schema version 3
+  to version 4 in place at its next start" (from a command such as `checkpoint verify` that reads the store
+  before the node's first start of this release): keep the store. Keep a copy of `<data>/database`, start the
+  relay or the core once, then run the command again (section 19, Back up before upgrading from schema
+  version 3).
 - "the database has schema version 3 but no table recovery_decisions" (or `finality_changes`): an earlier build of this release made the
   store; delete `<data>/database` and nothing else, and start again to sync from the network (section 19).
 - "cannot read .../.env": create the file in the configuration directory; it may be empty.
@@ -2556,6 +2616,12 @@ the round or pending for the next, of a validator that has not resigned for good
   relay that does not sync, above) and that your own validators' attestations are made (a validator
   that waits for a seat attests through any relay that admits its link, section 8):
   `heartwood doctor` has the `quorum.*` checks.
+
+**The validator is attested on its own relay but not on others.** Its relay's API shows an attestation,
+while a public relay's `/validator` answer shows none, and votes or revokes naming it are refused as
+`validator_offline`. Look for the warning "No peer has asked this relay for its status" in the relay's
+log: no other node holds the relay as a peer, so its attestations reach nobody. Section 15, "A relay
+that no other node holds as a peer", says what to do.
 
 If you suspect a security problem, do not post it in public: report it privately as
 [SECURITY.md](../SECURITY.md) says, through the IceRoot organisation's GitHub private vulnerability

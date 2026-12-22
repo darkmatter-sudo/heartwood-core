@@ -57,6 +57,7 @@
       "advice": {
         "indexer-unverified": "The running indexer's version is unavailable. Check software_version and release on /indexer/status.",
         "same": "The {role} runs {running}, the installed version.",
+        "started-before": "The {role} started before {installed} was installed and still runs the binary it started from. Restart it with `heartwood {role} restart`. See https://docs.iceroot.com/validators/doctor/#version-installed.",
         "restart-pending": "The {role} still runs {running} while {installed} is installed. Restart it with `heartwood {role} restart`. See https://docs.iceroot.com/validators/doctor/#version-installed."
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#version-installed"

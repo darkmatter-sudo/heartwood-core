@@ -41,9 +41,9 @@
         "the process table"
       ],
       "rules": {
-        "pass": "The log shows no fork recovery, download failure or corruption line in the window.",
-        "warn": "The log shows 1 or 2 fork recoveries, a download failure, or a corruption line while the relay still runs.",
-        "fail": "The log shows 3 or more fork recoveries in the window, or a corruption line and the relay is stopped.",
+        "pass": "The log shows no fork recovery, switch to another branch, removal of blocks, download failure or corruption line in the window.",
+        "warn": "The log shows 1 or 2 forks (a fork recovery of an earlier release, a switch to another branch or a removal of blocks), a download failure, or a corruption line while the relay still runs.",
+        "fail": "The log shows 3 or more forks in the window, or a corruption line and the relay is stopped.",
         "unknown": "The relay's log could not be read, or its level hides info lines.",
         "skipped": "This host does not run a relay."
       },

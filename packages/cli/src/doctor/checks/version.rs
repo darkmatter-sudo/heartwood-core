@@ -117,22 +117,26 @@ pub fn installed(input: &CheckInput<'_>) -> Vec<Finding> {
         }
         let api = (role == Role::Relay).then(|| core_version(view)).flatten();
         let text = api.as_deref().unwrap_or(&process.row.version);
-        let Some(running) = version(text) else {
+        // A process that started before the installed file was replaced runs an earlier build.
+        let older = text == crate::seams::OLDER;
+        let running = version(text);
+        if running.is_none() && !older {
             if role == Role::Indexer {
                 let verdict = (Status::Unknown, "indexer-unverified");
                 return fin(input, subject, (Process, verdict, Facts::new()));
             }
             return unknown(Unknown::new(Source::Process, Reason::Unparsed));
-        };
+        }
         let Some(latest) = version(installed) else {
             return unknown(Unknown::new(Source::Build, Reason::Unparsed));
         };
-        let verdict = either(text == installed, (Pass, "same"), (Warn, "restart-pending"));
-        let facts = vec![
-            ("role", Fact::Word(role.name())),
-            ("running", Fact::Id(running)),
-            ("installed", Fact::Id(latest)),
-        ];
+        let verdict = match older {
+            true => (Warn, "started-before"),
+            false => either(text == installed, (Pass, "same"), (Warn, "restart-pending")),
+        };
+        let mut facts = vec![("role", Fact::Word(role.name()))];
+        facts.extend(running.map(|running| ("running", Fact::Id(running))));
+        facts.push(("installed", Fact::Id(latest)));
         fin(input, subject, (Process, verdict, facts))
     })
 }

@@ -80,6 +80,15 @@ fn recoveries(n: usize) -> Vec<LineKind> {
     vec![LineKind::ForkRecoveryStarted; n]
 }
 
+/// The lines the relay writes for `n` switches to another branch.
+fn switches(n: usize) -> Vec<LineKind> {
+    let line = "Switched to another branch after height 1176: 3 block(s) taken back, 4 applied, 0 transaction(s) left to the peers' pools";
+    super::classified(Role::Relay, Level::Info, &vec![line; n])
+}
+
+/// The line the relay writes when it takes 24 blocks back.
+const REMOVAL: &str = "Removing 24 block(s). Reset to height 1176 \u{26a0}\u{fe0f}";
+
 /// Every case of the area.
 pub fn cases() -> Vec<Case> {
     let synced = vec![LineKind::RelayStarted, LineKind::InSync];
@@ -234,6 +243,24 @@ pub fn cases() -> Vec<Case> {
         ),
         forks("forks: none", Vec::new(), Status::Pass, "none"),
         forks("forks: one recovery", recoveries(1), Status::Warn, "some"),
+        forks(
+            "forks: one branch switch",
+            switches(1),
+            Status::Warn,
+            "some",
+        ),
+        forks(
+            "forks: four branch switches",
+            switches(4),
+            Status::Fail,
+            "many",
+        ),
+        forks(
+            "forks: blocks taken back",
+            super::classified(Role::Relay, Level::Info, &[REMOVAL]),
+            Status::Warn,
+            "some",
+        ),
         forks("forks: two recoveries", recoveries(2), Status::Warn, "some"),
         forks(
             "forks: three recoveries",
@@ -339,6 +366,18 @@ fn forks_are_counted_over_the_minutes_of_the_window() {
     assert!(finding.facts.contains(&("forks", Fact::Int(2))));
     assert!(finding.facts.contains(&("minutes", Fact::Int(60))));
     assert_eq!(finding.basis, Basis::Log);
+}
+
+#[test]
+fn a_recovery_of_an_earlier_release_and_its_removal_count_as_one_fork() {
+    let mut view = view(SupervisedStatus::Online, None);
+    let mut kinds = recoveries(1);
+    kinds.extend(super::classified(Role::Relay, Level::Info, &[REMOVAL]));
+    kinds.extend(switches(1));
+    kinds.extend(super::classified(Role::Relay, Level::Info, &[REMOVAL]));
+    view.logs.insert(Role::Relay, Ok(log(kinds)));
+    let findings = run("sync.forks", &view);
+    assert!(findings[0].facts.contains(&("forks", Fact::Int(3))));
 }
 
 #[test]

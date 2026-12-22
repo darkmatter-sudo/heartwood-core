@@ -10,6 +10,7 @@ use crate::controllers::{
     validators, votes, wallets,
 };
 use crate::errors::{ApiCode, ApiError};
+use crate::plugins::rate_limit::ClientKey;
 use crate::request::{Fields, check_network};
 use crate::response::Answer;
 
@@ -427,7 +428,12 @@ pub fn not_supported(served: Served) -> ApiError {
 
 /// Judge the shape of the request and its network, then call the route's controller. `fields` is
 /// the request object (an empty object for a `GET`).
-pub async fn dispatch(context: &ApiContext, spec: &RouteSpec, fields: &Fields) -> Answer {
+pub async fn dispatch(
+    context: &ApiContext,
+    spec: &RouteSpec,
+    fields: &Fields,
+    client: ClientKey,
+) -> Answer {
     if let Route::Unsupported(served) = spec.route {
         return Err(not_supported(served));
     }
@@ -456,7 +462,7 @@ pub async fn dispatch(context: &ApiContext, spec: &RouteSpec, fields: &Fields) -
         Route::AccountBalance => wallets::balance(context, fields).await,
         Route::AccountAllBalances => wallets::all_balances(context, fields).await,
         Route::AccountDetails => wallets::details(context, fields).await,
-        Route::TransactionSubmit => transactions::submit(context, fields).await,
+        Route::TransactionSubmit => transactions::submit(context, fields, client).await,
         Route::ValidatorList => validators::list(context, fields).await,
         Route::Validator => validators::one(context, fields).await,
         Route::ValidatorVoters => votes::voters(context, fields).await,

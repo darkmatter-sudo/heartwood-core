@@ -435,6 +435,42 @@ fn install_persists_the_assertion_and_warns_only_about_missing_records() {
             "{written}"
         );
     }
+    // An address the forger does not hold, or one of the other network, is refused before the
+    // unit is written or printed, as the forger's start would refuse it at every start.
+    let before = fs::read(&unit).unwrap();
+    let stranger = Address::from_bytes([3; 32]).to_text(Hrp::Tice);
+    let other_network = a.to_text(Hrp::Ice);
+    for (named, why) in [
+        (stranger.clone(), "which this forger does not hold"),
+        (
+            format!("{first},{stranger}"),
+            "which this forger does not hold",
+        ),
+        (
+            other_network.clone(),
+            "not an address of the network devnet",
+        ),
+    ] {
+        for dry_run in [&[][..], &["--dry-run"][..]] {
+            let refused = node.run(&[&args[..], dry_run, &["--never-signed", &named]].concat());
+            assert!(!refused.status.success(), "{named} {dry_run:?}");
+            let stderr = text(&refused.stderr);
+            assert!(stderr.contains(why), "{stderr}");
+            assert!(stderr.contains(&format!("{first}, {second}")), "{stderr}");
+            assert!(text(&refused.stdout).is_empty());
+        }
+    }
+    assert_eq!(before, fs::read(&unit).unwrap());
+    // With no key file yet the addresses cannot be checked: the unit is written, with a warning.
+    fs::rename(config.join("validators.json"), node.root.join("held.json")).unwrap();
+    let unchecked = node.run(&[&args[..], &["--dry-run", "--never-signed", &stranger]].concat());
+    assert!(unchecked.status.success(), "{}", text(&unchecked.stderr));
+    assert!(
+        text(&unchecked.stderr).contains("could not check the --never-signed addresses"),
+        "{}",
+        text(&unchecked.stderr)
+    );
+    fs::rename(node.root.join("held.json"), config.join("validators.json")).unwrap();
     let mut relay = args;
     relay[3] = "relay";
     let wrong_role = node.run(&[&relay[..], &["--never-signed"]].concat());
@@ -803,6 +839,11 @@ fn guide_network_generation_and_doctor_role_selection() {
     for role in ["relay", "forger", "indexer"] {
         fs::write(run.join(format!("{role}.lock")), []).unwrap();
     }
+    // The relay's lock file is also an indexer's: a relay is here by a state file of its own.
+    let state = json!({"name":"verify-devnet-relay","status":"stopped","supervisorPid":1,"pid":null,
+        "argv":["heartwood","relay","run"],"startedAt":1,"restarts":0,"unstable":0,
+        "lastExit":"exit status: 0","version":"0.1.0"});
+    fs::write(run.join("relay.state.json"), state.to_string()).unwrap();
 
     let both = |role: &str| {
         let cli = node.run(&[

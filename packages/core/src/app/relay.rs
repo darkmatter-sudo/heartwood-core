@@ -962,11 +962,12 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
     let hidden = HiddenPeers::new(options.hidden_peers.iter().cloned())
         .with_keys(Arc::clone(&keys) as Arc<dyn VerifiedKeys>);
     let hidden = Arc::new(hidden);
-    let status = Arc::new(StatusServer::new(
+    let status = StatusServer::new(
         Arc::clone(&as_node),
         Arc::clone(&attestation),
         Arc::clone(&clock),
-    ));
+    );
+    let status = Arc::new(status.with_peers(Arc::clone(&side)));
     let scoring = Arc::new(Scoring::default());
     let handlers = Controllers::new(ControllerParts {
         node: Arc::clone(&as_node),

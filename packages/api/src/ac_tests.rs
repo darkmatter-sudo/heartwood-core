@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::context::ApiContext;
 use crate::errors::ApiError;
+use crate::plugins::rate_limit::ClientKey;
 use crate::request::Fields;
 use crate::response::Body;
 use crate::routes::{ROUTES, dispatch, served_now};
@@ -309,7 +310,7 @@ impl Submitter for DroppedPool {
     fn max_per_request(&self) -> usize {
         40
     }
-    fn submit(&self, _entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>> {
+    fn submit(&self, _client: ClientKey, _entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>> {
         Box::pin(async { Ok(BatchResult::default()) })
     }
     fn confirmed(&self, _id: [u8; 32]) -> BoxFuture<'_, Read<bool>> {
@@ -358,7 +359,12 @@ fn call(context: &ApiContext, path: &str, mut body: Value) -> Result<Value, ApiE
     }
     body["network_identifier"] = json!({ "blockchain": "iceroot", "network": "iceroot-devnet" });
     let fields = Fields::from_value(body)?;
-    let reply = block_on(dispatch(context, spec, &fields))?;
+    let reply = block_on(dispatch(
+        context,
+        spec,
+        &fields,
+        ClientKey::V4(std::net::Ipv4Addr::UNSPECIFIED),
+    ))?;
     match reply.body {
         Body::Json(value) => Ok(value),
         Body::Text(text) => Ok(Value::from(text)),

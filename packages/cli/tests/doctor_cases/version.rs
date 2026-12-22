@@ -311,6 +311,13 @@ pub fn cases() -> Vec<Case> {
             "restart-pending",
         ),
         installed(
+            "installed: the forger started before the installed file was replaced",
+            running(same, Some("older")),
+            FORGER,
+            Status::Warn,
+            "started-before",
+        ),
+        installed(
             "installed: the relay still runs the first testnet build",
             running(testnet_1, None),
             RELAY,

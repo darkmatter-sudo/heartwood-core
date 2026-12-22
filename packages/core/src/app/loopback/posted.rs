@@ -513,7 +513,20 @@ impl Pair {
     /// what is left of the twenty seconds: a request waits, before its own limit starts, for the
     /// client's getBlocks rate limit to the peer, which B's own follower and checks share, and on a
     /// machine with little CPU to spare that wait alone could outlast the test.
+    ///
+    /// B's follower is stopped first, so it ends B's part in the test. That limit is one getBlocks
+    /// in two seconds, and the idle follower asks A every 500 ms, skipping a tick the limit would
+    /// hold: its ticks fall on the same grid as the windows it opens, so it often takes the next
+    /// window in the millisecond it opens, while a waiting request looks again only every second.
+    /// With the follower running, the request could wait out all twenty seconds.
     async fn assert_usable_source(&self, name: &str, height: u32) {
+        let mut follower = self.b.follower.subscribe();
+        self.b.follower.stop();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while follower.changed().await.is_ok() {}
+        })
+        .await
+        .expect("B's follower to stop");
         let limit = tokio::time::Instant::now() + Duration::from_secs(20);
         let monitor = &self.b.relay.monitor;
         let block = loop {
@@ -641,9 +654,6 @@ async fn the_node_refuses_the_valid_block_of_another_schedule_and_the_session_st
     );
     pair.assert_untouched("the refused block of another seat", &sessions);
     assert_eq!(b.handle.committed().tip.height, tip.height);
-    // The honest peer has no violation of the monitor: it is still a usable source of blocks.
-    pair.assert_usable_source("after the refused block of another seat", tip.height)
-        .await;
 
     // The postBlock limit is a few blocks in a few seconds: let the window pass.
     tokio::time::sleep(Duration::from_secs(3)).await;
@@ -652,6 +662,11 @@ async fn the_node_refuses_the_valid_block_of_another_schedule_and_the_session_st
     assert_eq!(id_at(b, tip.height + 1), Some(id_of(&extension)));
     pair.assert_untouched("the block of the node's own seat", &sessions);
     pair.assert_no_refusal_is_a_ban();
+    // The honest peer has no violation of the monitor: it is still a usable source of blocks. A
+    // violation or a setting aside would last far longer than this test, so the check holds for
+    // the refused block as well as for the applied one.
+    pair.assert_usable_source("after the refused block of another seat", tip.height)
+        .await;
     pair.stop().await;
 }
 

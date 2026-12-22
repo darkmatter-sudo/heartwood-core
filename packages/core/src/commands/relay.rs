@@ -159,7 +159,7 @@ pub fn run(command: RelayCommand) -> ExitCode {
             Role::Relay,
             &start.run.instance(),
             |i| -> Result<(), super::RoleError> {
-                super::core::refuse_running(i, &[Role::Core])?;
+                super::core::refuse_running(i, &Role::Relay.held_by())?;
                 let args = start.run.args();
                 if super::unit_start(i, start.supervisor, &args, start.daemon, start.quiet)? {
                     return Ok(());
