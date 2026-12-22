@@ -11,7 +11,7 @@ mod links;
 
 use std::sync::Arc;
 
-use heartwood_crypto::blocks::BlockId;
+use heartwood_crypto::blocks::{BlockHeader, BlockId, HEADER_VERSION_1, encode_header};
 use heartwood_forger::client::{Client, LinkKey};
 use heartwood_forger::errors::{LinkError, RelayError};
 use heartwood_forger::seams::{Deadline, RelayLink};
@@ -19,6 +19,7 @@ use heartwood_p2p::testing::Reply;
 use heartwood_p2p::tls::NodeId;
 use heartwood_p2p_wire::RouteId;
 use heartwood_p2p_wire::codecs::blocks::{self, ListedBlock};
+use heartwood_p2p_wire::codecs::peer::{StatusReply, get_status_encode_response};
 use heartwood_p2p_wire::hello::{self, Hello};
 use heartwood_p2p_wire::internal::finality_view::{
     self, FinalityView, FinalityViewRequest, ViewEntry,
@@ -480,6 +481,72 @@ async fn a_call_without_a_key_goes_on_an_accepted_link_and_not_on_one_whose_hell
         assert_eq!(relay.count(RouteId::GetSlotNumber), 1);
         client.dispose();
     }
+}
+
+/// The relay's status at a tip of height 5, and slot 9.
+fn status_and_slot(route: RouteId, payload: &[u8]) -> Option<Vec<u8>> {
+    let header = BlockHeader {
+        version: HEADER_VERSION_1,
+        timestamp: 40,
+        height: 5,
+        previous_block: [1; 32],
+        number_of_transactions: 0,
+        total_fee: 0,
+        reward: 0,
+        payload_length: 0,
+        payload_root: [0; 32],
+        witness_root: [0; 32],
+        economics_hash: [0; 32],
+        producer: [2; 32],
+        max_height_previously_forged: 0,
+        max_height_prevoted: 0,
+        validator_set_hash: [0; 32],
+    };
+    (route == RouteId::GetStatus)
+        .then(|| {
+            get_status_encode_response(&StatusReply {
+                header: encode_header(&header).expect("a header"),
+                attestations: Vec::new(),
+            })
+        })
+        .or_else(|| slot_nine(route, payload))
+}
+
+#[tokio::test]
+async fn a_call_without_a_key_goes_on_a_link_that_answered_and_not_on_one_the_relay_refuses() {
+    // One relay, two keys: the relay accepts the hellos of both, but refuses every request on the
+    // links of one key (403), as a relay that does not serve that validator. A call that names no
+    // key must go out on the link that answered, whichever key comes first.
+    for (seed, refused) in [(112, 1), (113, 2)] {
+        let relay =
+            Relay::start_refusing_for(seed, answers(status_and_slot), key_ids(&[refused])).await;
+        let keys = vec![link_key(1), link_key(2)];
+        let client = Client::new(options(vec![relay.host()]), keys).unwrap();
+        assert_eq!(client.select_host().await.unwrap(), relay.host());
+        let served = || relay.count(RouteId::GetStatus) - refused_count(&relay, RouteId::GetStatus);
+        until("the served link's status", || served() >= 1).await;
+        until("the refused link's status", || {
+            refused_count(&relay, RouteId::GetStatus) >= 1
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        for _ in 0..5 {
+            let deadline = Deadline::after(Duration::from_secs(5));
+            assert_eq!(
+                client.get_slot_number(None, deadline).await,
+                Ok(9),
+                "key {refused} refused"
+            );
+        }
+        assert_eq!(refused_count(&relay, RouteId::GetSlotNumber), 0);
+        client.dispose();
+    }
+}
+
+fn refused_count(relay: &Relay, route: RouteId) -> usize {
+    (relay.held_requests().iter())
+        .filter(|(r, _)| *r == route)
+        .count()
 }
 
 #[tokio::test]

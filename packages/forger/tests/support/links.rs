@@ -83,6 +83,8 @@ enum Hold {
     HelloOf(watch::Receiver<bool>, Vec<NodeId>),
     /// Everything after the handshake: the WebSocket does not open.
     Open(watch::Receiver<bool>),
+    /// Nothing, but every request on the links of these client keys is refused (403).
+    RefuseOf(Vec<NodeId>),
 }
 
 /// One link counted in [`Relay::live`] until its connection ends.
@@ -157,6 +159,14 @@ impl Relay {
         relay
     }
 
+    /// [`Relay::start`], a relay that accepts the hello of every key but refuses every request on
+    /// the links of the client keys `refused` (403), as a relay that does not serve their
+    /// validators. Their requests are [`Relay::held_requests`].
+    pub async fn start_refusing_for(seed: u8, answer: Answer, refused: Vec<NodeId>) -> Relay {
+        let hold = Hold::RefuseOf(refused);
+        Relay::launch(seed, None, answer, FACTS.chain.chain_id, hold).await
+    }
+
     /// [`Relay::start`], a relay that completes the handshake but does not let the WebSocket open
     /// until [`Relay::release`]: a relay whose open takes longer than the forger waits. The bytes
     /// the client sends meanwhile are kept, and a client that closes is seen at once.
@@ -199,6 +209,7 @@ impl Relay {
             Hold::Hello(gate) => (Some(gate), None, None),
             Hold::Open(gate) => (None, Some(gate), None),
             Hold::HelloOf(gate, keys) => (Some(gate), None, Some(keys)),
+            Hold::RefuseOf(keys) => (None, None, Some(keys)),
         };
         ready();
         let identity = identity(seed);
@@ -233,11 +244,21 @@ impl Relay {
                 let open = MockPeer::answering_with_hello(behind, answer, hello);
                 (open.await, Some(held.await.expect("a mock peer")))
             }
+            (None, Some(_)) => {
+                let refuse: Answer = Arc::new(|_, _| Reply::Error {
+                    status: 403,
+                    payload: br#"{"statusCode":403,"error":"Forbidden","message":"Unknown key"}"#
+                        .to_vec(),
+                });
+                let refusing = MockPeer::answering_with_hello(behind, refuse, hello.clone());
+                let open = MockPeer::answering_with_hello(behind, answer, hello);
+                (open.await, Some(refusing.await.expect("a mock peer")))
+            }
             (Some(gate), None) => (
                 MockPeer::answering_with_held_hello(behind, answer, hello, gate).await,
                 None,
             ),
-            (None, _) => (
+            (None, None) => (
                 MockPeer::answering_with_hello(behind, answer, hello).await,
                 None,
             ),
