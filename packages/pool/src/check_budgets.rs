@@ -37,14 +37,28 @@ pub enum Source {
     Peer(IpAddr),
 }
 
-/// A count for each peer.
+/// The block a peer is counted in: an IPv4 address by itself (an IPv4-mapped IPv6 address as its
+/// IPv4 address), an IPv6 address by its /64, the smallest block one subscriber holds, since an
+/// address of a /64 costs its holder nothing. The rate limiter, the handshake limits and the
+/// scores of the p2p server count a source the same way.
+fn source_key(peer: IpAddr) -> IpAddr {
+    match peer.to_canonical() {
+        IpAddr::V6(v6) => {
+            let [a, b, c, d, ..] = v6.segments();
+            IpAddr::from([a, b, c, d, 0, 0, 0, 0])
+        }
+        v4 => v4,
+    }
+}
+
+/// A count for each source: the addresses of one IPv6 /64 share one.
 #[derive(Debug, Default)]
 pub(crate) struct PeerCounts(BTreeMap<IpAddr, usize>);
 
 impl PeerCounts {
     /// Whether `peer` has used `limit`, or cannot be counted any more.
     pub(crate) fn spent(&self, peer: &IpAddr, limit: usize) -> bool {
-        match self.0.get(peer) {
+        match self.0.get(&source_key(*peer)) {
             Some(count) => *count >= limit,
             None => self.0.len() >= PEERS_KEPT,
         }
@@ -52,6 +66,7 @@ impl PeerCounts {
 
     /// One more for `peer`.
     pub(crate) fn add(&mut self, peer: IpAddr) {
+        let peer = source_key(peer);
         if self.0.len() < PEERS_KEPT || self.0.contains_key(&peer) {
             let count = self.0.entry(peer).or_insert(0);
             *count = count.saturating_add(1);
@@ -159,6 +174,48 @@ mod tests {
         assert!(views.take(peer(2), 5), "another peer's share is its own");
         assert!(views.take(Source::Local, 5));
         assert!(views.take(peer(1), 6), "a new tip");
+    }
+
+    fn v6(block: u16, host: u16) -> IpAddr {
+        IpAddr::from([0x2001, 0xdb8, 0, block, 0, 0, 0, host])
+    }
+
+    #[test]
+    fn the_addresses_of_one_ipv6_64_share_a_count_and_other_blocks_do_not() {
+        let mut counts = PeerCounts::default();
+        counts.add(v6(1, 1));
+        counts.add(v6(1, 2));
+        assert!(counts.spent(&v6(1, 3), 2), "a third address of the /64");
+        assert!(counts.spent(&v6(1, 1), 2));
+        assert!(!counts.spent(&v6(2, 1), 1), "another /64");
+        assert_eq!(counts.0.len(), 1);
+    }
+
+    #[test]
+    fn ipv4_addresses_are_counted_one_by_one_and_a_mapped_address_as_its_ipv4() {
+        let mut counts = PeerCounts::default();
+        let a = IpAddr::from([192, 0, 2, 1]);
+        counts.add(a);
+        assert!(counts.spent(&a, 1));
+        assert!(!counts.spent(&IpAddr::from([192, 0, 2, 2]), 1));
+        let mapped = IpAddr::V6(std::net::Ipv4Addr::new(192, 0, 2, 1).to_ipv6_mapped());
+        assert!(counts.spent(&mapped, 1));
+    }
+
+    #[test]
+    fn the_budgets_of_the_tip_count_a_64_as_one_peer() {
+        let mut checks = OffNonceChecks::default();
+        for n in 0..OFF_NONCE_CHECK_BUDGET_PER_PEER as u16 {
+            assert!(checks.take(Source::Peer(v6(1, n)), 7));
+        }
+        assert!(!checks.take(Source::Peer(v6(1, 999)), 7));
+        assert!(checks.take(Source::Peer(v6(2, 1)), 7));
+        let mut views = UncheckedViews::default();
+        for n in 0..UNCHECKED_VIEW_BUDGET_PER_PEER as u16 {
+            assert!(views.take(Source::Peer(v6(1, n)), 5));
+        }
+        assert!(!views.take(Source::Peer(v6(1, 999)), 5));
+        assert!(views.take(Source::Peer(v6(2, 1)), 5));
     }
 
     #[test]

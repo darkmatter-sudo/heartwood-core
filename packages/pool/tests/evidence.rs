@@ -419,3 +419,39 @@ fn a_peers_batch_of_forged_evidence_costs_at_most_its_budget_of_verifications() 
             .all(|refused| !refused.refusal.attributable)
     );
 }
+
+/// The addresses of one IPv6 /64 are one source for the budget, as they are for the rate limiter
+/// and the scores: rotating addresses within a /64 buys no further verifications, and another /64
+/// has its own.
+#[test]
+fn the_addresses_of_one_ipv6_64_share_the_budget_of_failed_evidence_verifications() {
+    let (mut world, validators) = enforcing(2);
+    let dir = TempDir::new("evidence-peer-budget-v6");
+    let mut pool = pool(&dir);
+    let forger = (
+        validators[0].0,
+        AnySecretKey::MlDsa65(MlDsaSeed::generate().expect("a seed")),
+    );
+    let v6 = |block: u16, host: u16| {
+        Source::Peer(std::net::IpAddr::from([
+            0x2001, 0xdb8, 0, block, 0, 0, 0, host,
+        ]))
+    };
+    let budget = EVIDENCE_CHECK_BUDGET as u16;
+    // One address of the /64 per failure: the budget is spent by the block as a whole.
+    for n in 0..budget {
+        let bad = double_sign(&world, &forger, 8, 2, 2 + n as u8);
+        let refused = post_from(&mut pool, &mut world, v6(1, n), &bad);
+        assert_eq!(reason(&refused), Some("evidence_signature"), "{n}");
+    }
+    let verified = pool.evidence_verifications();
+    let bad = double_sign(&world, &forger, 8, 2, 100);
+    let refused = post_from(&mut pool, &mut world, v6(1, 999), &bad).expect_err("over the budget");
+    assert_eq!(refused.refusal.code, PoolCode::Retry);
+    assert_eq!(refused.refusal.reason, "view_unavailable");
+    assert_eq!(pool.evidence_verifications(), verified);
+    // Another /64 has a budget of its own.
+    let refused = post_from(&mut pool, &mut world, v6(2, 1), &bad);
+    assert_eq!(reason(&refused), Some("evidence_signature"));
+    assert_eq!(pool.evidence_verifications(), verified + 1);
+}
