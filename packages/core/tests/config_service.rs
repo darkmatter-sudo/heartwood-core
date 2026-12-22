@@ -803,6 +803,11 @@ fn guide_network_generation_and_doctor_role_selection() {
     for role in ["relay", "forger", "indexer"] {
         fs::write(run.join(format!("{role}.lock")), []).unwrap();
     }
+    // The relay's lock file is also an indexer's: a relay is here by a state file of its own.
+    let state = json!({"name":"verify-devnet-relay","status":"stopped","supervisorPid":1,"pid":null,
+        "argv":["heartwood","relay","run"],"startedAt":1,"restarts":0,"unstable":0,
+        "lastExit":"exit status: 0","version":"0.1.0"});
+    fs::write(run.join("relay.state.json"), state.to_string()).unwrap();
 
     let both = |role: &str| {
         let cli = node.run(&[
