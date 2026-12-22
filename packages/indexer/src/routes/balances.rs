@@ -189,14 +189,18 @@ fn nonce_metadata(
 ) -> Result<Value, ApiError> {
     // The newest of the transactions the account sent and the transactions that raised its
     // nonce without being sent by it (a swap of its offer, a claim of its name), by block order.
+    // Each half gives only its newest row, one seek on its index by account, and the newer of the
+    // two wins: the cost does not grow with the account's history.
     let sent: Option<Vec<u8>> = connection
         .query_row(
             "SELECT nonce FROM (
-                 SELECT height, position, nonce FROM transactions
-                 WHERE sender = ?1 AND height <= ?2
+                 SELECT * FROM (SELECT height, position, nonce FROM transactions
+                     WHERE sender = ?1 AND height <= ?2
+                     ORDER BY height DESC, position DESC LIMIT 1)
                  UNION ALL
-                 SELECT height, position, nonce FROM account_nonces
-                 WHERE account = ?1 AND height <= ?2)
+                 SELECT * FROM (SELECT height, position, nonce FROM account_nonces
+                     WHERE account = ?1 AND height <= ?2
+                     ORDER BY height DESC, position DESC LIMIT 1))
              ORDER BY height DESC, position DESC LIMIT 1",
             params![address.as_bytes().as_slice(), i64::from(height)],
             |row| row.get(0),
@@ -471,6 +475,170 @@ mod tests {
             many <= few + 50,
             "{many} instructions over 5000 rows, {few} over 10"
         );
+    }
+
+    /// The query of the nonce before it read only the newest row of each half: both halves whole,
+    /// sorted together.
+    const NONCE_OF_BOTH_HALVES: &str = "SELECT nonce FROM (
+             SELECT height, position, nonce FROM transactions
+             WHERE sender = ?1 AND height <= ?2
+             UNION ALL
+             SELECT height, position, nonce FROM account_nonces
+             WHERE account = ?1 AND height <= ?2)
+         ORDER BY height DESC, position DESC LIMIT 1";
+
+    /// A transaction at `height` and `position` sent by `sender` with `nonce`.
+    fn sent(connection: &Connection, height: u32, position: u32, sender: u8, nonce: u64) {
+        connection
+            .execute(
+                "INSERT INTO transactions (height, position, id, type_group, type_id, type_name,
+                 sender, nonce, fee, memo, size, bytes)
+                 VALUES (?1, ?2, ?3, 1, 0, 'transfer', ?4, ?5, X'00', '', 0, X'')",
+                params![
+                    i64::from(height),
+                    i64::from(position),
+                    [&height.to_be_bytes()[..], &position.to_be_bytes()[..]].concat(),
+                    [sender; 32].as_slice(),
+                    nonce.to_be_bytes().as_slice()
+                ],
+            )
+            .expect("a transaction");
+    }
+
+    /// A nonce a transaction at `height` and `position` raised for `account`, which did not send it.
+    fn raised(connection: &Connection, height: u32, position: u32, account: u8, nonce: u64) {
+        connection
+            .execute(
+                "INSERT INTO account_nonces (height, position, account, nonce)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    i64::from(height),
+                    i64::from(position),
+                    [account; 32].as_slice(),
+                    nonce.to_be_bytes().as_slice()
+                ],
+            )
+            .expect("a raised nonce");
+    }
+
+    /// A database where account 7 sent one transaction at each height from 1 to `heights` and had
+    /// its nonce raised by another account's transaction at every third height.
+    fn nonces(heights: u32) -> Connection {
+        let connection = Connection::open_in_memory().expect("a database");
+        connection
+            .execute_batch(crate::schema::SCHEMA)
+            .expect("the schema");
+        let mut nonce = 0;
+        for height in 1..=heights {
+            nonce += 1;
+            sent(&connection, height, 0, 7, nonce);
+            if height % 3 == 0 {
+                sent(&connection, height, 1, 9, u64::from(height));
+                nonce += 1;
+                raised(&connection, height, 1, 7, nonce);
+            }
+        }
+        connection
+    }
+
+    /// The virtual machine instructions `nonce_metadata` runs, and its answer.
+    fn nonce_steps(connection: &mut Connection, height: u32) -> (u64, Value) {
+        let count = Arc::new(AtomicU64::new(0));
+        let seen = Arc::clone(&count);
+        connection
+            .progress_handler(
+                1,
+                Some(move || {
+                    seen.fetch_add(1, Ordering::Relaxed);
+                    false
+                }),
+            )
+            .expect("a handler");
+        let answer =
+            nonce_metadata(connection, &Address::from_bytes([7; 32]), height).expect("a read");
+        connection
+            .progress_handler(1, None::<fn() -> bool>)
+            .expect("a handler");
+        (count.load(Ordering::Relaxed), answer)
+    }
+
+    #[test]
+    fn the_cost_of_the_nonce_does_not_grow_with_the_history_of_the_account() {
+        let mut short = nonces(9);
+        let mut long = nonces(6_000);
+        let (few, answer) = nonce_steps(&mut short, 9);
+        let (many, other) = nonce_steps(&mut long, 6_000);
+        assert_eq!(answer["nonce"], "12");
+        assert_eq!(other["nonce"], "8000");
+        assert!(
+            many <= few + 50,
+            "{many} instructions over 8000 rows, {few} over 12"
+        );
+    }
+
+    /// The next number of a xorshift generator: drawn data that every run draws the same.
+    fn draw(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    #[test]
+    fn the_nonce_is_the_newest_row_of_both_halves_over_drawn_data() {
+        let connection = Connection::open_in_memory().expect("a database");
+        connection
+            .execute_batch(crate::schema::SCHEMA)
+            .expect("the schema");
+        let mut state = 0x9e37_79b9_7f4a_7c15;
+        // Up to four transactions a height from six senders; each may raise the nonce of some of
+        // the other accounts, as a swap raises its maker's.
+        for height in 1..=120 {
+            for position in 0..draw(&mut state) % 5 {
+                let position = u32::try_from(position).expect("a position");
+                let sender = u8::try_from(draw(&mut state) % 6).expect("an account");
+                sent(&connection, height, position, sender, draw(&mut state));
+                for account in 0..6 {
+                    if account != sender && draw(&mut state) % 4 == 0 {
+                        raised(&connection, height, position, account, draw(&mut state));
+                    }
+                }
+            }
+        }
+        for table in ["transactions", "account_nonces"] {
+            let rows: i64 = connection
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .expect("a count");
+            assert!(rows > 50, "{rows} rows in {table}");
+        }
+        let mut compared = 0;
+        for account in 0..7_u8 {
+            for height in 0..=121 {
+                let expected: Option<Vec<u8>> = connection
+                    .query_row(
+                        NONCE_OF_BOTH_HALVES,
+                        params![[account; 32].as_slice(), i64::from(height)],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .expect("a read");
+                let expected = expected.map_or(0, |bytes| {
+                    u64::from_be_bytes(bytes.try_into().expect("8 bytes"))
+                });
+                let answer =
+                    nonce_metadata(&connection, &Address::from_bytes([account; 32]), height)
+                        .expect("a read");
+                assert_eq!(
+                    answer["nonce"],
+                    expected.to_string(),
+                    "account {account} at {height}"
+                );
+                compared += 1;
+            }
+        }
+        assert_eq!(compared, 7 * 122);
     }
 
     #[test]
