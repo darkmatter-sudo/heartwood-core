@@ -9,7 +9,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use crate::errors::ProcessError;
-use crate::seams::StatusRow;
+use crate::seams::{OLDER, StatusRow};
 use crate::supervisor::{VERSION, at};
 
 /// The unit of the times in `/proc/<pid>/stat`: the kernel's `USER_HZ`, 100 on every
@@ -52,8 +52,18 @@ pub(crate) fn running_version(pid: u32, age: Duration, sampled_ms: i64) -> Optio
         .checked_mul(1000)?
         .checked_add(binary.ctime_nsec() / 1_000_000)?;
     let started_ms = sampled_ms.checked_sub(age.as_millis().try_into().ok()?)?;
-    (argv0.strip_suffix(b"\0")? == path && started_ms.checked_sub(changed_ms)? > 20)
-        .then_some(VERSION)
+    let since = started_ms.checked_sub(changed_ms)?;
+    (argv0.strip_suffix(b"\0")? == path).then(|| by_start(since))?
+}
+
+/// The version of a process that started `since` ms after its executable's file changed: this
+/// build when after, an earlier one when before, and none within the clocks' rounding.
+pub(crate) fn by_start(since: i64) -> Option<&'static str> {
+    match since {
+        21.. => Some(VERSION),
+        ..=-21 => Some(OLDER),
+        _ => None,
+    }
 }
 
 /// The resource use of `pid` from `/proc`: user and system time over the process's age, `VmRSS`,
@@ -201,6 +211,16 @@ fn pretty_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_started_before_its_file_was_replaced_runs_an_older_build() {
+        assert_eq!(by_start(60_000), Some(VERSION));
+        assert_eq!(by_start(-60_000), Some(OLDER));
+        // Within the clocks' rounding it cannot be told.
+        for since in [-20, 0, 20] {
+            assert_eq!(by_start(since), None, "{since}");
+        }
+    }
 
     #[test]
     fn container_uptime_can_be_shorter_than_the_process_start_time() {

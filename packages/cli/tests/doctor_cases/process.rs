@@ -208,6 +208,13 @@ pub fn cases() -> Vec<Case> {
     stopped_clean
         .captures
         .insert(Role::Relay, Ok(CaptureWindow::default()));
+    // An errored relay whose capture holds only an error the doctor does not sort (a cut app.json).
+    let mut unsorted = view(SupervisedStatus::Errored, None);
+    let unsorted_capture = CaptureWindow {
+        other_lines: 1,
+        ..CaptureWindow::default()
+    };
+    unsorted.captures.insert(Role::Relay, Ok(unsorted_capture));
     let mut from_log = view(SupervisedStatus::Errored, None);
     from_log.logs.insert(
         Role::Relay,
@@ -387,6 +394,14 @@ pub fn cases() -> Vec<Case> {
             RELAY,
             Status::Pass,
             "none",
+        ),
+        case(
+            "start: errored with an error the doctor does not sort",
+            "relay.start-errors",
+            unsorted,
+            RELAY,
+            Status::Fail,
+            "other",
         ),
         case(
             "start: an error only in the log",

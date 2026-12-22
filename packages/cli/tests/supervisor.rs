@@ -550,6 +550,37 @@ fn capture_and_run_directories_are_narrowed_on_open() {
 }
 
 #[test]
+fn a_failed_rotation_is_not_retried_on_each_line_and_the_lines_still_go_to_the_open_file() {
+    let dir = scratch("rotation-fails");
+    let path = dir.join("t-devnet-relay-out.log");
+    fs::write(&path, "x".repeat(97)).unwrap();
+    for k in 1..KEEP {
+        fs::write(Capture::rotated(&path, k), format!("archive {k}\n")).unwrap();
+    }
+    // The oldest rotated name is a directory with a file in it: no file can be moved onto it,
+    // so every rotation fails at its first step.
+    let stuck = Capture::rotated(&path, KEEP);
+    fs::create_dir(&stuck).unwrap();
+    fs::write(stuck.join("kept"), "").unwrap();
+    let mut capture = Capture::open(&path, 100).unwrap();
+    let line = |i: usize| format!("l{i:02}\n");
+    let written: Vec<bool> = (0..10)
+        .map(|i| capture.write(line(i).as_bytes()).is_ok())
+        .collect();
+    // The failure is told once, at the rotation, and not tried again on the next line; the line
+    // and the ones after it go on into the file the capture has open.
+    let mut once = vec![true; 10];
+    once[0] = false;
+    assert_eq!(written, once);
+    let lines: String = (0..10).map(line).collect();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "x".repeat(97) + &lines);
+    for k in 1..KEEP {
+        let text = fs::read_to_string(Capture::rotated(&path, k)).unwrap();
+        assert_eq!(text, format!("archive {k}\n"), "{k}");
+    }
+}
+
+#[test]
 fn captures_rotate_at_their_limit_and_keep_seven_files() {
     let dir = scratch("rotation");
     let path = dir.join("t-devnet-relay-out.log");

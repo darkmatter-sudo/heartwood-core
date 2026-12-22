@@ -18,9 +18,10 @@ use crate::doctor::report::Basis::{Log, Socket};
 use crate::doctor::report::Status::{Fail, Pass, Warn};
 use crate::doctor::report::{Fact, Finding, keys};
 use crate::doctor::seams::Subject;
-use crate::doctor::sources::logs::{LineKind as K, LogEvent};
+use crate::doctor::sources::logs::{LineKind as K, LogEvent, LogWindow};
+use crate::doctor::sources::patterns::written;
 use crate::doctor::sources::procfs::TcpState;
-use crate::doctor::view::View;
+use crate::doctor::view::{Source, View};
 use crate::seams::Role;
 
 /// The slot length assumed when the chain definition cannot be read.
@@ -107,7 +108,8 @@ pub fn attestation(input: &CheckInput<'_>) -> Vec<Finding> {
             (_, Some(relay_log)) => relay_log.events.as_slice(),
             (_, None) => &[][..],
         };
-        let refusing = |e: &&LogEvent| matches!(e.kind, K::NotAttesting { .. });
+        let refusing =
+            |e: &&LogEvent| matches!(e.kind, K::NotAttesting { .. } | K::AttestationNotSigned);
         let refused: Vec<&LogEvent> = events(Role::Forger).iter().filter(refusing).collect();
         if let Some(last) = refused.last() {
             let values = counted(refused.len(), last.at_ms);
@@ -129,6 +131,9 @@ pub fn attestation(input: &CheckInput<'_>) -> Vec<Finding> {
             _ => None,
         });
         let relay = out.about(Subject::Relay);
+        if relay_log.is_some_and(unreached) {
+            findings.push(relay.to(Warn, Log, "unreached", Vec::new()));
+        }
         if let Some((a, b)) = turns {
             let values = vec![("first", Fact::Address(a)), ("second", Fact::Address(b))];
             findings.push(match both_connected(view, a, b) {
@@ -140,10 +145,19 @@ pub fn attestation(input: &CheckInput<'_>) -> Vec<Finding> {
             findings.push(relay.to(Warn, Log, "replaced", values));
         }
         if findings.is_empty() {
+            written(&["NotAttesting", "AttestationNotSigned"], Source::ForgerLog)?;
             findings.push(out.to(Pass, Socket, "attested", Vec::new()));
         }
         Ok(findings)
     })
+}
+
+/// Whether the relay's newest line about its status is its warning that no peer has asked for
+/// it: no other node holds the relay as a peer, so its attestations reach no other node.
+pub(super) fn unreached(log: &LogWindow) -> bool {
+    let status = |e: &&LogEvent| matches!(e.kind, K::StatusUnasked | K::StatusAskedAgain);
+    let newest = log.events.iter().rev().find(status);
+    newest.is_some_and(|e| e.kind == K::StatusUnasked)
 }
 
 /// Whether the socket table shows established connections from both loopback addresses `a` and
