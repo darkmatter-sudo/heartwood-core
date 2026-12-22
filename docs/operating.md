@@ -1854,6 +1854,11 @@ with 1 when no instance runs.
   20th death in a row the supervisor gives up as above: the status shows `errored`, and the log says
   "not restarted". A node that runs for a while and then fails is started again at once. Watch the
   `Restarts` column.
+- If the node cannot be started again at all (its program is missing for a moment, as during an
+  update), that counts as a death within a second, with the pause even in the first seconds; the first
+  start's failure is told to the `start` command instead. Each start reads the version of the program
+  it runs, so after an update without a restart `status` shows the new version once the node has been
+  started again.
 - `stop` asks the node to shut down cleanly (SIGINT to the node). If it has not gone after 30 seconds it
   is killed.
 - A hangup signal is ignored, so closing your terminal does not stop a started node.
