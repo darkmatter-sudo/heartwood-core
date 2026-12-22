@@ -674,8 +674,15 @@ fn whole_lines(tail: &Tail) -> (String, u64) {
     )
 }
 
-/// The newest rotated file among `names`, by date then by number.
-fn newest_rotated(stem: &str, names: &[OsString]) -> Option<String> {
+/// The newest rotated file among `names`: of the newest date, the one written last by `modified`
+/// (its time in Unix milliseconds), and by number only between equal times. The logger takes the
+/// first number its pruning freed, so from the twelfth rotation of a day the newest archive can
+/// have the lowest number of its date.
+fn newest_rotated(
+    stem: &str,
+    names: &[OsString],
+    modified: &dyn Fn(&str) -> Option<i64>,
+) -> Option<String> {
     let key = |name: &str| -> Option<(String, u32)> {
         let middle = name
             .strip_prefix(stem)?
@@ -685,11 +692,15 @@ fn newest_rotated(stem: &str, names: &[OsString]) -> Option<String> {
         let dated = date.len() == 10 && date.bytes().all(|b| b.is_ascii_digit() || b == b'-');
         dated.then(|| Some((date.to_owned(), number.parse().ok()?)))?
     };
-    let rotated = (names.iter())
+    let rotated: Vec<(&str, (String, u32))> = (names.iter())
         .filter_map(|name| name.to_str())
-        .filter_map(|name| Some((name, key(name)?)));
-    let newest = rotated.max_by(|a, b| a.1.cmp(&b.1));
-    newest.map(|(name, _)| name.to_owned())
+        .filter_map(|name| Some((name, key(name)?)))
+        .collect();
+    let date = rotated.iter().map(|(_, (date, _))| date).max()?;
+    let newest = (rotated.iter())
+        .filter(|(_, (dated, _))| dated == date)
+        .max_by_key(|(name, (_, number))| (modified(name), *number));
+    newest.map(|(name, _)| (*name).to_owned())
 }
 
 /// The last [`MAX_TAIL`] bytes of what `bytes` inflate to, and how many came before them.
@@ -723,7 +734,11 @@ fn read_rotated(context: &LogContext<'_>, scan: &mut Scan) -> Option<()> {
     let source = source_of(context.role);
     let dir = readable(context, &context.files.dir, source).ok()?;
     let names = context.fs.list(&dir).ok()?;
-    let name = newest_rotated(&context.files.stem, &names)?;
+    let modified = |name: &str| {
+        let facts = context.fs.facts(&context.files.dir.join(name));
+        facts.ok().map(|facts| facts.own.modified_ms)
+    };
+    let name = newest_rotated(&context.files.stem, &names, &modified)?;
     let file = readable(context, &context.files.dir.join(name), source).ok()?;
     let size = context
         .fs
