@@ -15,6 +15,8 @@ relay	info	DownloadFailed	Giving up on trying to download blocks 1,201-1,300: an
 relay	info	FallingBackToSeeds	Couldn't find enough peers. Falling back to seed peers
 relay	info	NotEnoughPeersForHealth	Not enough peers available to check network health
 relay	info	NoVerifiedPeersForHealth	No verified peers available to check network health
+relay	warning	StatusUnasked	No peer has asked this relay for its status for 25 minutes, so the attestations of its 2 linked validators reach no other node: other relays count them offline and refuse their revokes as validator_offline. Make the relay's P2P port reachable so that other nodes hold it as a peer, or link the forgers to a reachable relay as well (docs/operating.md, section 15)
+relay	info	StatusAskedAgain	A peer asked this relay for its status again: attestations leave it again
 relay	info	MedianNetworkHeight	Median Network Height: 1,300
 relay	info	NetworkMissingBlocks	Network keeps missing blocks
 relay	info	NetworkMissingBlocks	Tried to sync 3 times to different nodes, looks like the network is missing blocks

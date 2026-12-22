@@ -221,7 +221,7 @@ pub static ENTRIES: [CheckEntry; 47] = [
     CheckEntry { id: "net.forger-no-listener", area: Area::Net, subjects: &[FORGER], sources: &[S::Sockets], statuses: &[P, F, U, K], profiles: DEFAULT, run: checks::net::forger_no_listener },
     CheckEntry { id: "net.remote-access", area: Area::Net, subjects: &[RELAY], sources: &[S::Config, S::Sockets], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::net::remote_access },
     CheckEntry { id: "net.firewall", area: Area::Net, subjects: &[HOST], sources: &[S::Probes, S::Files], statuses: &[P, W, U], profiles: DEFAULT, run: checks::net::firewall },
-    CheckEntry { id: "net.reachable", area: Area::Net, subjects: &[RELAY], sources: &[S::Config], statuses: &[U, K], profiles: DEFAULT, run: checks::net::reachable },
+    CheckEntry { id: "net.reachable", area: Area::Net, subjects: &[RELAY], sources: &[S::Config, S::RelayLog], statuses: &[W, U, K], profiles: DEFAULT, run: checks::net::reachable },
     // The clock.
     CheckEntry { id: "clock.sync", area: Area::Clock, subjects: &[HOST], sources: &[S::Probes, S::Files], statuses: &[P, W, F, U], profiles: DEFAULT, run: checks::clock::sync },
     CheckEntry { id: "clock.vs-chain", area: Area::Clock, subjects: &[RELAY], sources: &[S::RelayLog, S::Store], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::clock::vs_chain },

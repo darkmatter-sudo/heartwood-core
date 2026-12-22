@@ -47,6 +47,10 @@ What the doctor reads of this node, and what it says it cannot:
   forger forge is a debug line: `quorum.forging-allowed` answers `unknown` on a log kept at info.
 - `forger.one-key-one-forger` always answers `unknown`: the node writes no line when a key signs
   on another node.
+- `net.reachable` cannot see this host from outside and answers `unknown`, except when the
+  relay's newest line about its status is its warning that no peer has asked for it: then it, and
+  `quorum.attestation`, warn that no other node holds the relay as a peer (see
+  [operating.md](operating.md), section 15, "A relay that no other node holds as a peer").
 - The doctor reads the sync state, the tip and the peers from `/network/status`. The peers are
   there only when the operator has switched peer disclosure on (`options.disclosePeers`); without
   it `peers.count`, `peers.height` and `version.peers` answer `unknown` and say so. The API gives

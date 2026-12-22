@@ -813,6 +813,36 @@ fn reachable() -> Vec<Case> {
         )
     };
     cases.push(onboarding);
+    // The relay's own warning that no peer asks for its status: no other node holds it as a peer.
+    for (name, warned, cleared, status, key) in [
+        (
+            "reachability: the relay warns",
+            true,
+            false,
+            Status::Warn,
+            "unreached",
+        ),
+        (
+            "reachability: a peer asked again",
+            true,
+            true,
+            Status::Unknown,
+            "unverifiable",
+        ),
+        (
+            "reachability: neither line",
+            false,
+            false,
+            Status::Unknown,
+            "unverifiable",
+        ),
+    ] {
+        let mut view = relay_view(relay(P2P, None, Vec::new()), Vec::new());
+        let lines = super::reach(EPOCH_MS, warned, cleared);
+        let window = super::slots::log(Role::Relay, lines);
+        view.logs.insert(Role::Relay, Ok(window));
+        cases.push(case(name, id, view, vec![ex(RELAY, status, key)]));
+    }
     let mut view = base();
     view.relay_config = Err(denied(Source::Config));
     cases.push(case(

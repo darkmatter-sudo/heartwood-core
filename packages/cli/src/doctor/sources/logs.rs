@@ -190,6 +190,11 @@ pub enum LineKind {
         /// The block's height.
         height: u32,
     },
+    /// "No peer has asked this relay for its status for N minutes, ...": no other node holds the
+    /// relay as a peer, so the attestations of its linked validators reach no other node.
+    StatusUnasked,
+    /// "A peer asked this relay for its status again: ...": the warning above no longer holds.
+    StatusAskedAgain,
     /// A `remoteAccess` entry that matches no address.
     RemoteAccessNoMatch,
     /// "remoteAccess is empty: no forger can reach this relay's internal routes".

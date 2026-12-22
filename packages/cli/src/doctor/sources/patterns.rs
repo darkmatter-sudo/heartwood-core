@@ -87,6 +87,8 @@ pub const TEMPLATES: &[Template] = &[
     t("DoubleForgingDetected", Relay, Warning, &["Detected double forging by ", ""], Some("⛓️"), "packages/blockchain/src/processor/unchained.rs"),
     t("AttestationSessionReplaced", Relay, Warning, &["A new attestation session from ", " replaces the session from ", ""], None, "packages/p2p/src/attestation_links.rs"),
     t("AttestationKeysRepeated", Relay, Warning, &["The attestation session from ", " declares ", " keys again; each copy counts as a validator on this node"], None, "packages/p2p/src/attestation_links.rs"),
+    t("StatusUnasked", Relay, Warning, &["No peer has asked this relay for its status for ", " minutes, so the attestations of its ", " linked validators reach no other node: other relays count them offline and refuse their revokes as validator_offline. Make the relay's P2P port reachable so that other nodes hold it as a peer, or link the forgers to a reachable relay as well (docs/operating.md, section 15)"], None, "packages/p2p/src/status_server.rs"),
+    t("StatusAskedAgain", Relay, Info, &["A peer asked this relay for its status again: attestations leave it again"], None, "packages/p2p/src/status_server.rs"),
     t("BlockReceived", Relay, Info, &["Received new block forged by validator ", " (#", ") at height ", " with ", " reward on ", ""], Some("📦"), "packages/p2p/src/server/controllers/blocks.rs"),
     t("RemoteAccessNoMatch", Relay, Warning, &["The remoteAccess entry ", " matches no address: it admits no forger"], None, "packages/p2p/src/server/controllers/mod.rs"),
     t("RemoteAccessEmpty", Relay, Warning, &["remoteAccess admits no address: no forger can reach this relay's internal routes"], None, "packages/p2p/src/server/controllers/mod.rs"),
@@ -342,6 +344,7 @@ fn plain(kind: &str) -> Option<(LineKind, bool)> {
         "StateMightBeCorrupted" => bare(K::StateMightBeCorrupted),
         "RemoteAccessEmpty" => bare(K::RemoteAccessEmpty),
         "ApiDisabled" => bare(K::ApiDisabled),
+        "StatusAskedAgain" => bare(K::StatusAskedAgain),
         "ForgerManagerStarted" => bare(K::ForgerManagerStarted),
         "DueToForgeNext" => bare(K::DueToForgeNext),
         "QuorumRefused" => bare(K::QuorumRefused),
@@ -429,6 +432,7 @@ fn build(kind: &str, c: &[&str]) -> Option<LineKind> {
         }
         "ForkDetected" => K::ForkDetected { height: n(1)? },
         "BranchSwitched" if n(0).is_some() => K::BranchSwitched,
+        "StatusUnasked" if n(0).is_some() && n(1).is_some() => K::StatusUnasked,
         "RoundOffClock" if n(1).is_some() => K::RoundOffClock,
         "PeersRefreshedAfterFork" => K::PeersRefreshedAfterFork {
             peers: count(c.first()?)?,

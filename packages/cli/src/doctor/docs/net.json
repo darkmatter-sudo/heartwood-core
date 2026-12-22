@@ -132,13 +132,16 @@
         "relay"
       ],
       "sources": [
-        "the configuration"
+        "the configuration",
+        "the relay's log"
       ],
       "rules": {
-        "unknown": "Nothing on this host can prove the relay is reachable from outside, so the finding is always unknown, with advice for testing it.",
+        "warn": "The relay's newest line about its status is its warning that no peer has asked it for its status: no other node holds it as a peer.",
+        "unknown": "Nothing on this host can prove the relay is reachable from outside, so the finding is otherwise unknown, with advice for testing it.",
         "skipped": "The relay does not run on this host."
       },
       "advice": {
+        "unreached": "The relay logged that no peer has asked it for its status, so no other node holds it as a peer: the attestations of its linked validators reach no other node, other relays count them offline and refuse their revokes as validator_offline. Make P2P port {port} reachable from outside, or link the forgers to a reachable relay as well (operating.md section 15, \"A relay that no other node holds as a peer\"). See https://docs.iceroot.com/validators/doctor/#net-reachable.",
         "unverifiable": "The doctor cannot see this host from outside. Test the P2P port from a machine that holds no connection to this relay (not your forger's host, not one of your other relays or sentries), for example nc -vz <public address> {port}. A new connection from an address closes that address's other connections to the relay, and a probe that never completes the handshake gets its address banned for about 10 seconds, so a test from the forger's address would cut the forger off."
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#net-reachable"

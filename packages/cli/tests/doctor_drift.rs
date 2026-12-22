@@ -78,6 +78,10 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../../../packages/p2p/src/monitor.rs"),
     ),
     (
+        "packages/p2p/src/status_server.rs",
+        include_str!("../../../packages/p2p/src/status_server.rs"),
+    ),
+    (
         "packages/p2p/src/server/controllers/blocks.rs",
         include_str!("../../../packages/p2p/src/server/controllers/blocks.rs"),
     ),
@@ -1311,10 +1315,9 @@ fn every_kind_a_check_passes_on_the_absence_of_is_a_template_and_one_of_each_che
     for source in CHECKS {
         // The kind names near each call: the list it is given, or the list bound just before it.
         for (at, _) in source.match_indices("written(") {
-            let mut from = at.saturating_sub(320);
-            while !source.is_char_boundary(from) {
-                from += 1;
-            }
+            // From the start of the twelfth line above it, so that no literal is cut.
+            let lines = source[..at].match_indices('\n').rev().nth(11);
+            let from = lines.map_or(0, |(line, _)| line + 1);
             let near = &source[from..source[at..].find(';').map_or(source.len(), |end| at + end)];
             let camel = |name: &String| {
                 name.starts_with(|c: char| c.is_ascii_uppercase())

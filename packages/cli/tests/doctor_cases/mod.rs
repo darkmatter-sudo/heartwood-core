@@ -36,6 +36,26 @@ pub fn classified(role: Role, level: Level, lines: &[&str]) -> Vec<LineKind> {
     kinds.collect()
 }
 
+/// The relay's warning that no peer has asked for its status, as the node writes it.
+pub const UNASKED: &str = "No peer has asked this relay for its status for 25 minutes, so the attestations of its 2 linked validators reach no other node: other relays count them offline and refuse their revokes as validator_offline. Make the relay's P2P port reachable so that other nodes hold it as a peer, or link the forgers to a reachable relay as well (docs/operating.md, section 15)";
+/// The relay's line when a peer asks again, as the node writes it.
+pub const ASKED: &str = "A peer asked this relay for its status again: attestations leave it again";
+
+/// The relay's status lines from `from` on, a second apart: the warning, then (when `cleared`)
+/// the line that a peer asked again; neither when not `warned`.
+pub fn reach(from: i64, warned: bool, cleared: bool) -> Vec<(i64, LineKind)> {
+    let mut kinds = Vec::new();
+    if warned {
+        kinds.extend(classified(Role::Relay, Level::Warning, &[UNASKED]));
+    }
+    if cleared {
+        kinds.extend(classified(Role::Relay, Level::Info, &[ASKED]));
+    }
+    (kinds.into_iter().zip(0..))
+        .map(|(kind, n)| (from + n * 1_000, kind))
+        .collect()
+}
+
 /// One finding a case requires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Expect {

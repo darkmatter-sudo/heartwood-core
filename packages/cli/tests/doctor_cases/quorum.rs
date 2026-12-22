@@ -45,6 +45,14 @@ fn ip(text: &str) -> IpAddr {
     text.parse().unwrap()
 }
 
+/// A forger linked on loopback whose relay's log holds its status lines ([`super::reach`]).
+fn reached(warned: bool, cleared: bool) -> FakeView {
+    let mut view = linked(with_log(Vec::new()), &["127.0.0.1:6002"]);
+    let lines = super::reach(at(100), warned, cleared);
+    view.logs.insert(Role::Relay, Ok(log(Role::Relay, lines)));
+    view
+}
+
 /// "A new attestation session from A replaces the session from B", for each pair.
 fn sessions(pairs: &[(&str, &str)], starts: usize) -> FakeView {
     let started = (0..starts).map(|n| (at(300) + n as i64, LineKind::ForgerStarted));
@@ -207,6 +215,24 @@ pub fn cases() -> Vec<Case> {
                 linked(with_log(events), &["127.0.0.1:6002"])
             },
             &[(F, Status::Warn, "not-attesting")],
+        ),
+        case(
+            "attestation: the relay warns that no peer asks for its status",
+            check,
+            reached(true, false),
+            &[(R, Status::Warn, "unreached")],
+        ),
+        case(
+            "attestation: a peer asked again after the warning",
+            check,
+            reached(true, true),
+            &[(F, Status::Pass, "attested")],
+        ),
+        case(
+            "attestation: neither status line",
+            check,
+            reached(false, false),
+            &[(F, Status::Pass, "attested")],
         ),
         case(
             "attestation: one replacement per start",
