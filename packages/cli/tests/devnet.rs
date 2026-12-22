@@ -2772,6 +2772,45 @@ fn a_forced_init_whose_address_is_taken_leaves_the_old_devnet_whole() {
 }
 
 #[test]
+fn a_forced_init_that_fails_to_build_leaves_the_old_devnet_whole() {
+    let (bench, old) = real_devnet("force-build-fails");
+    let before = listing(&bench.root);
+    let init = |options: InitOptions| {
+        let forced = InitOptions {
+            force: true,
+            ..options
+        };
+        bench.with_generator(&NetworkGenerator, |tools| {
+            devnet::init(&bench.root, &forced, &NetworkGenerator, tools)
+        })
+    };
+    // An entry the chain's loader refuses, and an epoch that is no time: both are judged once the
+    // old devnet's files are out of the way.
+    let unknown = InitOptions {
+        milestone_entries: vec!["54:noSuchKey=1".parse().expect("a setting")],
+        ..options(5)
+    };
+    let no_time = InitOptions {
+        epoch: Some("not a time".to_owned()),
+        ..options(5)
+    };
+    for refused in [unknown, no_time] {
+        assert!(init(refused).is_err());
+        assert_eq!(listing(&bench.root), before);
+        assert_eq!(Manifest::read(&bench.root).unwrap(), old);
+    }
+    // The files of an init that did not finish are not guessed about.
+    let left = bench.root.join(".init-aside");
+    fs::create_dir(&left).unwrap();
+    let refused = init(options(5)).unwrap_err();
+    assert!(refused.to_string().contains(".init-aside"), "{refused}");
+    fs::remove_dir(&left).unwrap();
+    assert_eq!(listing(&bench.root), before);
+    assert_eq!(init(options(5)).unwrap().nodes.len(), 5);
+    assert!(fs::symlink_metadata(&left).is_err());
+}
+
+#[test]
 fn a_restart_with_kill_kills() {
     let bench = Bench::new("restart-kill");
     bench.init(&options(2)).unwrap();

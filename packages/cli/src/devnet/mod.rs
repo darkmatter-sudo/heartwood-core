@@ -39,6 +39,7 @@
 //!   listener to an address that is not loopback are refused.
 
 use std::fmt;
+use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -515,10 +516,16 @@ pub struct DevnetStatus {
     pub online_validators: u32,
 }
 
+/// The directory, under the devnet's, that holds the old devnet's files while `init --force`
+/// makes the new one.
+const ASIDE: &str = ".init-aside";
+
 /// Create the devnet of `options` in `root`: its chain from `generator`, its epoch `epoch_delay`
-/// seconds after the clock's time. With `force`, the devnet the directory holds is replaced, its
-/// processes stopped first and its files removed once the listeners' addresses are found free. A
-/// failed `init` leaves no files of the new devnet behind.
+/// seconds after the clock's time. With `force`, the devnet the directory holds is replaced: its
+/// processes stop first, and once the listeners' addresses are found free its files are set
+/// aside, under `.init-aside`, while the new devnet is made; they are put back when that fails
+/// and removed when it succeeds. A failed `init` leaves no files of the new devnet behind. A
+/// directory that holds `.init-aside` (an `init` that did not finish) is refused.
 pub fn init(
     root: &Path,
     options: &InitOptions,
@@ -526,6 +533,11 @@ pub fn init(
     tools: &Tools<'_>,
 ) -> Result<Manifest> {
     let root = std::path::absolute(root).map_err(io(root))?;
+    let aside = root.join(ASIDE);
+    if fs::symlink_metadata(&aside).is_ok() {
+        let text = format!("{} is left by an init that did not finish", aside.display());
+        return Err(guard(format!("{text}: put its files back or remove it")));
+    }
     if options.core && !options.failover.is_empty() {
         return Err(guard("a core devnet has no failover forger".to_owned()));
     }
@@ -571,12 +583,44 @@ pub fn init(
     let spare = |n: &ManifestNode| forger(n).map(|a| SocketAddr::new(a, 0));
     let bind = |n: &ManifestNode| [Some(n.p2p()), Some(n.api()), spare(n)];
     test_bind(nodes.iter().flat_map(bind).flatten())?;
-    old.iter().try_for_each(|path| manifest::remove(path))?;
+    set_aside(&aside, &old)?;
     let built = build(&root, options, &mut nodes, generator, tools.clock);
     if built.is_err() {
         manifest::remove_all(&root);
+        put_back(&root, &aside)?;
     }
+    manifest::remove(&aside)?;
     built
+}
+
+/// Move the entries `old` into the new directory `aside`; one that fails puts the others back.
+fn set_aside(aside: &Path, old: &[PathBuf]) -> Result<()> {
+    if old.is_empty() {
+        return Ok(());
+    }
+    fs::create_dir(aside).map_err(io(aside))?;
+    for path in old {
+        let to = aside.join(path.file_name().unwrap_or_default());
+        if let Err(error) = fs::rename(path, &to) {
+            put_back(aside.parent().unwrap_or(aside), aside)?;
+            manifest::remove(aside)?;
+            return Err(io(path)(error));
+        }
+    }
+    Ok(())
+}
+
+/// Move every entry of `aside`, when it exists, back into `root`.
+fn put_back(root: &Path, aside: &Path) -> Result<()> {
+    let Ok(entries) = fs::read_dir(aside) else {
+        return Ok(());
+    };
+    for entry in entries {
+        let path = entry.map_err(io(aside))?.path();
+        let to = root.join(path.file_name().unwrap_or_default());
+        fs::rename(&path, &to).map_err(io(&path))?;
+    }
+    Ok(())
 }
 
 /// Generate the chain, write the nodes' files, then the manifest.
