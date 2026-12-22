@@ -160,6 +160,8 @@ struct Peers {
     first_server: Mutex<Vec<(BlockId, IpAddr)>>,
     /// While set, a download waits and gives nothing.
     hold_downloads: AtomicBool,
+    /// While set, the next page asked sets `hold_downloads` (and clears this).
+    hold_after_page: AtomicBool,
     /// While set, a broadcast never ends by itself (a peer that does not answer).
     hang_broadcasts: AtomicBool,
     /// The broadcasts begun, ended or not.
@@ -287,6 +289,9 @@ impl Network for Scripted {
 
     async fn fetch_page(&self, peer: IpAddr, after: u32, limit: u32) -> Page {
         self.0.pages.lock().unwrap().push((peer, after, limit));
+        if self.0.hold_after_page.swap(false, Ordering::SeqCst) {
+            self.0.hold_downloads.store(true, Ordering::SeqCst);
+        }
         let waits = &self.0.page_waits;
         if waits
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
@@ -1683,6 +1688,134 @@ fn a_branch_the_node_could_not_judge_is_fetched_again_after_a_short_wait() {
             begun.elapsed()
         );
         assert_eq!(*peers.pages.lock().unwrap(), vec![(ip(1), 4, 400); 3]);
+        assert!(peers.bad_objects.lock().unwrap().is_empty());
+        assert!(peers.bad_branches.lock().unwrap().is_empty());
+        handle.stop();
+        task.await.unwrap().unwrap();
+    });
+    node.stop().unwrap();
+}
+
+/// The real processor, except that it answers that it could not judge the block `bytes` (its
+/// signature verifier unavailable) the times (counting from 1) listed in `at`.
+struct NotJudgedOn {
+    bytes: Vec<u8>,
+    at: Vec<usize>,
+    seen: AtomicUsize,
+}
+
+impl BlockProcess for NotJudgedOn {
+    fn process(
+        &self,
+        state: &mut State,
+        ctx: &ProcessContext<'_>,
+        block: &IncomingBlock,
+    ) -> Result<Processed, ProcessError> {
+        if block.bytes == self.bytes
+            && (self.at).contains(&(self.seen.fetch_add(1, Ordering::SeqCst) + 1))
+        {
+            return Err(ProcessError::NotJudged(
+                "the block signature: the verifier is unavailable",
+            ));
+        }
+        BlockProcessor.process(state, ctx, block)
+    }
+}
+
+/// A node that holds `ours` and judges with `processor`.
+fn holding_with<P: BlockProcess + Send + 'static>(
+    fixture: &Fixture,
+    ours: &[Vec<u8>],
+    processor: P,
+) -> Node {
+    let node = fixture.spawn(QueueLimits::default(), processor);
+    for bytes in ours {
+        (node.handle())
+            .handle_incoming_block(
+                IncomingBlock {
+                    bytes: bytes.clone(),
+                },
+                false,
+            )
+            .unwrap();
+    }
+    node
+}
+
+/// A branch the node judged valid on its copy but could not judge on its live state (the switch
+/// was refused there and the old chain restored) is no failed candidate: the copy judged the same
+/// blocks a moment before, so the trouble is the node's own. The follower fetches it again after a
+/// short wait, not ten minutes later, and takes it. No peer is blamed.
+#[test]
+fn a_branch_the_node_could_not_judge_on_its_live_state_is_fetched_again_after_a_short_wait() {
+    let fixture = Fixture::new("branch-not-judged-live");
+    let (ours, theirs) = two_branches(&fixture);
+    fixture.clock_after(theirs.last().unwrap());
+    // The branch's first block is judged on the copy first, then on the live state.
+    let processor = NotJudgedOn {
+        bytes: theirs[3].clone(),
+        at: vec![2],
+        seen: AtomicUsize::new(0),
+    };
+    let node = holding_with(&fixture, &ours, processor);
+    let peers = Peers::new(100, ours.clone());
+    *peers.claims.lock().unwrap() = vec![claim_of(&theirs, 4, 1)];
+    *peers.branch.lock().unwrap() = theirs.clone();
+    let theirs_tip = peer_block(theirs.last().unwrap(), ip(1)).id;
+    runtime().block_on(async {
+        until("our chain", || node.handle().status().unwrap().height == 8).await;
+        let (task, handle, _hands) = follow(&fixture, &node, &peers, Vec::new());
+        until("the first page", || !peers.pages.lock().unwrap().is_empty()).await;
+        let begun = tokio::time::Instant::now();
+        until("their tip", || {
+            node.handle().status().unwrap().id == theirs_tip
+        })
+        .await;
+        assert!(
+            begun.elapsed() >= Duration::from_millis(900),
+            "{:?}",
+            begun.elapsed()
+        );
+        assert_eq!(*peers.pages.lock().unwrap(), vec![(ip(1), 4, 400); 2]);
+        assert!(peers.bad_objects.lock().unwrap().is_empty());
+        assert!(peers.bad_branches.lock().unwrap().is_empty());
+        handle.stop();
+        task.await.unwrap().unwrap();
+    });
+    node.stop().unwrap();
+}
+
+/// A branch the node could not judge is fetched again even when the follower's next look comes
+/// only after the wait is over and the peers' claims have not changed since the look that chose
+/// it (here the download after the branch is held a second and a half).
+#[test]
+fn a_branch_the_node_could_not_judge_is_fetched_again_when_the_next_look_comes_after_the_wait() {
+    let fixture = Fixture::new("branch-not-judged-late-look");
+    let (ours, theirs) = two_branches(&fixture);
+    fixture.clock_after(theirs.last().unwrap());
+    let processor = NotJudgedOn {
+        bytes: theirs[3].clone(),
+        at: vec![1],
+        seen: AtomicUsize::new(0),
+    };
+    let node = holding_with(&fixture, &ours, processor);
+    let peers = Peers::new(100, ours.clone());
+    *peers.claims.lock().unwrap() = vec![claim_of(&theirs, 4, 1)];
+    *peers.branch.lock().unwrap() = theirs.clone();
+    peers.hold_after_page.store(true, Ordering::SeqCst);
+    let theirs_tip = peer_block(theirs.last().unwrap(), ip(1)).id;
+    runtime().block_on(async {
+        until("our chain", || node.handle().status().unwrap().height == 8).await;
+        let (task, handle, _hands) = follow(&fixture, &node, &peers, Vec::new());
+        until("the first page", || !peers.pages.lock().unwrap().is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        assert_eq!(peers.pages.lock().unwrap().len(), 1);
+        peers.hold_downloads.store(false, Ordering::SeqCst);
+        until("their tip", || {
+            node.handle().status().unwrap().id == theirs_tip
+        })
+        .await;
+        assert_eq!(*peers.pages.lock().unwrap(), vec![(ip(1), 4, 400); 2]);
         assert!(peers.bad_objects.lock().unwrap().is_empty());
         assert!(peers.bad_branches.lock().unwrap().is_empty());
         handle.stop();

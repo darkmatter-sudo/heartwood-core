@@ -464,8 +464,9 @@ impl<N: Network, H: Handoff> Follower<N, H> {
     }
 
     /// Choose the tip `id` again only `wait` from now, from any peer or only from `peer` when one
-    /// is named; `waits` in a row.
+    /// is named; `waits` in a row. The next look is made even if the claims have not changed.
     fn shun(&mut self, (id, peer): (BlockId, Option<IpAddr>), wait: Duration, waits: u32) {
+        self.last_look = None;
         self.abandoned
             .retain(|(of, from, ..)| (*of, *from) != (id, peer));
         self.abandoned.push_back((id, peer, after(wait), waits));
@@ -478,10 +479,11 @@ impl<N: Network, H: Handoff> Follower<N, H> {
     /// offer each page to the node, which replays it on an isolated copy of its state and switches
     /// only to a validated prefix that wins; until the branch reaches the claimed height, wins or
     /// is not taken. A candidate that could not be fetched, did not link, was refused or did not
-    /// win by its claimed height is abandoned; one with a block the node could not judge yet is
-    /// postponed and fetched again later. A refused page is reported to the network side as a
-    /// bad object of its peer (a body or a signature that does not match its block) or as a bad
-    /// branch (a rule the branch breaks); a block the node could not judge yet blames no one. A
+    /// win by its claimed height is abandoned; one with a block the node could not judge yet, or
+    /// whose switch the live state refused after the copy took it, is postponed and fetched again
+    /// later. A refused page is reported to the network side as a bad object of its peer (a body
+    /// or a signature that does not match its block) or as a bad branch (a rule the branch
+    /// breaks); a block the node could not judge yet blames no one. A
     /// candidate whose peer served no page, or refused for a bad object, is not abandoned: its
     /// supplier is no source of it any more,
     /// and another peer's copy of the same tip is fetched at the next look.
@@ -588,6 +590,12 @@ impl<N: Network, H: Handoff> Follower<N, H> {
                         claim.peer, claim.height
                     );
                     not_yet = Some(slot_start);
+                    break false;
+                }
+                // The copy judged the same blocks valid a moment before: what refused them on the
+                // live state is the node's own trouble, not the branch's.
+                Ok(SwitchOutcome::Restored { .. }) => {
+                    not_yet = Some(None);
                     break false;
                 }
                 Ok(_) => break false,
