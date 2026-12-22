@@ -1054,7 +1054,8 @@ impl<L: RelayLink + 'static> Inner<L> {
         mut round: CurrentRound,
     ) -> Result<CurrentRound, Failure> {
         for _ in 0..self.link.relays() {
-            let own = self.ours(self.scheduled(&round, 0)?).is_some();
+            // A round that contradicts itself is no own slot here: its relay is read all the same.
+            let own = (self.scheduled(&round, 0)).is_ok_and(|who| self.ours(who).is_some());
             let Some(relay) = self.network_check_due(&round, own) else {
                 break;
             };
