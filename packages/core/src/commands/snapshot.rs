@@ -83,7 +83,8 @@ fn roll_back(flags: &RollbackFlags, offer: Option<&mut dyn Confirm>) -> Result<b
     let env = |name: &str| std::env::var(name).ok();
     let role = heartwood_cli::Role::Relay;
     let instance = resolve(role, &flags.instance, &env, &home, &cwd).map_err(text)?;
-    super::core::refuse_running(&instance, &[heartwood_cli::Role::Core]).map_err(text)?;
+    // A core or an indexer of the instance holds the relay's lock while it runs: it is named.
+    super::core::refuse_running(&instance, &role.held_by()).map_err(text)?;
     let settings = Settings::in_data_dir(&instance.paths.data);
     if !settings.path.is_file() {
         return Err(format!("there is no store in {}", settings.path.display()));

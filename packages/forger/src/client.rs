@@ -22,7 +22,9 @@
 //!   `getCurrentRound` or `getNetworkState` fails or times out, and when the loop asks
 //!   ([`RelayLink::pass_over`]); the other calls reuse the relay last selected.
 //! - `getCurrentRound`, `getSlotNumber` and `syncBlockchain` select a relay first; the other
-//!   calls reuse the relay last selected, on the first of the keys whose session there is ready.
+//!   calls reuse the relay last selected, on the first of the keys whose session there is ready
+//!   and whose hello was accepted; a link whose calls were answered comes before one that has
+//!   answered none, since a relay may accept the hello of a key it does not serve.
 //! - A session has a 20 MiB receive limit, reconnects without limit with the reference's back-off
 //!   and has its sockets bound to the `localAddress` option when set. Its errors are logged; a
 //!   replaced session is silenced first.
@@ -171,6 +173,8 @@ pub struct Client {
     demoted: Mutex<Vec<Vec<Option<Instant>>>>,
     /// What each relay's operator was last told of it, and when.
     warned: Vec<Told>,
+    /// The same for each key's refused hellos, `[relay * keys + key]`.
+    refusals: Vec<Told>,
     /// What the next hello to each relay states.
     facts: Arc<Facts>,
     disposed: AtomicBool,
@@ -189,6 +193,9 @@ struct Link {
     settled: Arc<AtomicBool>,
     /// Whether the relay answered the hello and it was accepted.
     accepted: Arc<AtomicBool>,
+    /// Whether a call on the link was answered: an accepted hello does not say that the relay
+    /// serves the key, whose first request it may refuse.
+    answered: Arc<AtomicBool>,
 }
 
 impl Client {
@@ -248,6 +255,9 @@ impl Client {
             key_selected,
             demoted: Mutex::new(vec![vec![None; relays_len]; keys_len.saturating_add(1)]),
             warned: (0..relays_len).map(|_| Arc::default()).collect(),
+            refusals: (0..relays_len.saturating_mul(keys_len))
+                .map(|_| Arc::default())
+                .collect(),
             facts,
             disposed: AtomicBool::new(false),
         };
@@ -526,6 +536,13 @@ impl Client {
         let ended = Arc::clone(&settled);
         let accepted = Arc::new(AtomicBool::new(false));
         let judged = Arc::clone(&accepted);
+        let answered = Arc::new(AtomicBool::new(false));
+        let served = Arc::clone(&answered);
+        let told = Arc::clone(
+            self.refusals
+                .get(relay.saturating_mul(self.keys.len()).saturating_add(key))?,
+        );
+        let validator = (self.keys.get(key)?.validator).to_text(self.options.facts.chain.hrp);
         let (facts, asking, headers) = (
             Arc::clone(&self.facts),
             session.clone(),
@@ -548,6 +565,7 @@ impl Client {
                         while asking.is_ready() {
                             if let Some(height) = tip_of(&asking, &headers).await {
                                 facts.learned(relay, height);
+                                served.store(true, Ordering::Release);
                                 break;
                             }
                             tries = tries.saturating_add(1);
@@ -584,6 +602,13 @@ impl Client {
                 Err(failure @ SessionError::Protocol(ProtocolError::Hello(_))) => {
                     warning!("The relay at {address} was not linked: {failure} :bangbang:");
                 }
+                // Any other refusal is the relay's reason, which only this line names.
+                Err(SessionError::HelloRefusedByPeer(refusal)) if due(&told, refusal.code()) => {
+                    let code = refusal.code();
+                    warning!(
+                        "The relay at {address} refused the link of validator {validator}: {code} :bangbang:"
+                    );
+                }
                 Err(_) => {}
             }
         });
@@ -593,6 +618,7 @@ impl Client {
             opened: Instant::now(),
             settled,
             accepted,
+            answered,
         })
     }
 
@@ -633,12 +659,15 @@ impl Client {
                 ));
             }
             // As the choice of the relay: a link whose hello is not yet answered and accepted
-            // refuses every request.
-            links
-                .find(|link| link.session.is_ready() && link.accepted.load(Ordering::Acquire))
-                .map(|l| l.session.clone())
+            // refuses every request. One whose calls were answered comes first.
+            let ready: Vec<&Link> = (links)
+                .filter(|link| link.session.is_ready() && link.accepted.load(Ordering::Acquire))
+                .collect();
+            (ready.iter().find(|l| l.answered.load(Ordering::Acquire)))
+                .or(ready.first())
+                .map(|l| (l.session.clone(), Arc::clone(&l.answered)))
         };
-        let Some(session) = session else {
+        let Some((session, answered)) = session else {
             return Err(failed("Failed to send message - server disconnected"));
         };
         let timeout = deadline.remaining();
@@ -647,7 +676,10 @@ impl Client {
         }
         let request = session.request(route, payload, timeout, receive);
         match tokio::time::timeout_at(deadline.0, request).await {
-            Ok(Ok(answer)) => Ok(answer),
+            Ok(Ok(answer)) => {
+                answered.store(true, Ordering::Release);
+                Ok(answer)
+            }
             Ok(Err(failure)) => Err(failed(&message(&failure))),
             Err(_) => Err(failed("Request timed out")),
         }
@@ -981,6 +1013,10 @@ impl RelayLink for Client {
 
     fn pass_over(&self) {
         self.demote(None);
+    }
+
+    fn relays(&self) -> usize {
+        self.options.relays.len()
     }
 
     fn relay_name(&self) -> Option<String> {

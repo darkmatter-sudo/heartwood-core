@@ -179,7 +179,7 @@ pub fn cases() -> Vec<Case> {
             "attestation: linked to another host's relay",
             check,
             remote,
-            &[(F, Status::Warn, "remote-relay")],
+            &[(F, Status::Pass, "attested")],
         ),
         case(
             "attestation: no link",
@@ -191,7 +191,17 @@ pub fn cases() -> Vec<Case> {
             "attestation: linked to another host's relay, no relay on this host",
             check,
             forger_only(remote_view()),
-            &[(F, Status::Warn, "remote-relay")],
+            &[(F, Status::Pass, "attested")],
+        ),
+        case(
+            "attestation: the socket table hidden from this user, refusals in the log",
+            check,
+            {
+                let mut hidden = with_log(vec![(at(40), not_attesting.clone())]);
+                hidden.sockets = Err(unknown(Source::Sockets, Reason::Denied));
+                hidden
+            },
+            &[(F, Status::Warn, "not-attesting")],
         ),
         case(
             "attestation: no link, no relay on this host",
@@ -308,10 +318,8 @@ fn attestation_keeps_its_link_findings_when_a_log_cannot_be_read() {
             .map(|f| (f.status, f.advice.key.to_string()))
             .collect()
     };
-    let warn = vec![(Status::Warn, "remote-relay".to_string())];
     let fail = vec![(Status::Fail, "no-link".to_string())];
     // No relay on this host: its log is not needed.
-    assert_eq!(statuses(&forger_only(remote_view())), warn);
     assert_eq!(statuses(&forger_only(linked(view(), &[]))), fail);
     // A relay here whose log cannot be read, or a forger log that cannot be read, leaves the
     // findings from the socket table.
@@ -320,9 +328,6 @@ fn attestation_keeps_its_link_findings_when_a_log_cannot_be_read() {
         (Role::Forger, Source::ForgerLog),
     ] {
         let denied = || Err(unknown(source, Reason::Denied));
-        let mut remote = remote_view();
-        remote.logs.insert(role, denied());
-        assert_eq!(statuses(&remote), warn, "{role:?}");
         let mut none = linked(view(), &[]);
         none.logs.insert(role, denied());
         assert_eq!(statuses(&none), fail, "{role:?}");

@@ -82,7 +82,9 @@ the relay's release when it asks for the round that will produce block H.
   To check just the indexer, run `heartwood doctor --role indexer --check version.installed`.
   The doctor uses the local process record for the indexer. If the result is `unknown`, check
   `software_version` and, when present, `release` on `/indexer/status`. A warning after an
-  upgrade can mean the process still runs the old binary. Follow the
+  upgrade can mean the process still runs the old binary; it can also mean only that the binary's
+  owner or mode changed after the start (a `chmod`, a `chown` or a new hard link moves the file's
+  change time, which is what the doctor compares). Follow the
   [upgrade order](operating.md#19-upgrades-and-the-version-floor).
 - A build without the scheduled entry cannot tell you its deadline. Check the announcement and
   `heartwood version --verbose` even when the version check passes. A release tag such as

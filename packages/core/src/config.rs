@@ -275,6 +275,14 @@ impl RelayConfig {
                 ))
             })?;
             check_keys(package, &plugin.options, &mut warnings).map_err(config)?;
+            // The core role's forger links to the core's own relay on loopback.
+            let linked =
+                (role == Role::Core && package == Package::Forger).then_some(&plugin.options);
+            for key in ["relays", "localAddress"] {
+                if linked.and_then(|options| options.get(key)).is_some() {
+                    warnings.push(format!("the {} option {key} is not read by the core role: its forger links to the core's own relay", package.name()));
+                }
+            }
             entries.insert(
                 package,
                 deep_merge(&cli_options(run, package), &plugin.options),
@@ -427,7 +435,7 @@ impl Base {
             let read = heartwood_cli::instance::read_config(&candidates);
             let (named_token, named_network) = read.map_err(|error| error.to_string())?;
             token = token.or(named_token);
-            let config = candidates.last().cloned().unwrap_or_default();
+            let config = heartwood_cli::instance::config_read(&candidates);
             let missing = heartwood_cli::errors::InstanceError::MissingNetwork { config };
             network = Some(network.or(named_network).ok_or(missing.to_string())?);
         }
@@ -1350,6 +1358,50 @@ mod tests {
         let core = tree.load_as(Role::Core).warnings;
         assert!(core.iter().any(|w| w == typo), "{core:?}");
         assert!(!core.iter().any(|w| w.contains("delay")), "{core:?}");
+    }
+
+    /// The core role's forger links to the core's own relay, so the forger options that name
+    /// other relays are not read there, and that is said; a forger of its own reads them.
+    #[test]
+    fn the_core_role_warns_of_the_forger_options_that_name_relays() {
+        let tree = crate::app::testing::Tree::new("core-forger-relays");
+        let package = |name: &str, options: Value| json!({"package": format!("heartwood-{name}"), "options": options});
+        let options =
+            json!({"relays": ["127.0.0.1:4000"], "localAddress": "127.0.0.1", "delay": 0});
+        let relay: Vec<Value> = [
+            "logger",
+            "state",
+            "database",
+            "transactions",
+            "pool",
+            "p2p",
+            "blockchain",
+        ]
+        .into_iter()
+        .map(|name| package(name, json!({})))
+        .collect();
+        let core: Vec<Value> = relay
+            .iter()
+            .cloned()
+            .chain([package("forger", options.clone())])
+            .collect();
+        let own = [package("logger", json!({})), package("forger", options)];
+        let app = json!({
+            "relay": {"plugins": relay},
+            "core": {"plugins": core},
+            "forger": {"plugins": own},
+        });
+        fs::write(tree.config().join("app.json"), app.to_string()).unwrap();
+        let core = tree.load_as(Role::Core).warnings;
+        for key in ["relays", "localAddress"] {
+            let line = format!(
+                "the heartwood-forger option {key} is not read by the core role: its forger links to the core's own relay"
+            );
+            assert!(core.contains(&line), "{line}: {core:?}");
+        }
+        assert!(!core.iter().any(|w| w.contains("delay")), "{core:?}");
+        let own = forger_config(&tree).unwrap().base.warnings;
+        assert!(!own.iter().any(|w| w.contains("core role")), "{own:?}");
     }
 
     #[test]

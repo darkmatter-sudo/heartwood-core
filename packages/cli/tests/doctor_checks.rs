@@ -1216,3 +1216,77 @@ fn validator_lookup_checks_the_local_chain_and_the_name_record() {
             .any(|(_, path)| path == "/api/name")
     );
 }
+
+/// A role that keeps restarting writes its start error just before each start and is started
+/// again at once, so its error capture is always older than its last start: it is read from up to
+/// the restart window before that start. A role that does not restart is read from its start.
+#[test]
+fn the_error_capture_of_a_restarting_role_is_read_from_before_its_last_start() {
+    use heartwood_cli::SupervisedStatus;
+    use heartwood_cli::doctor::checks::process::capture_since;
+    use heartwood_cli::doctor::seams::SupervisorFacts;
+    let started = doctor_support::NOW_MS - 2_000;
+    let with = |restarts, uptime_s| {
+        let mut facts = doctor_cases::process::facts(SupervisedStatus::Online, restarts, uptime_s);
+        facts.supervisor = Some(SupervisorFacts {
+            started_at_ms: Some(started),
+            restarts,
+            unstable: 0,
+            version: env!("CARGO_PKG_VERSION").into(),
+        });
+        facts
+    };
+    assert_eq!(capture_since(&with(13, 2)), Some(started - 600_000));
+    assert_eq!(capture_since(&with(1, 2)), Some(started));
+    assert_eq!(capture_since(&with(13, 3_600)), Some(started));
+    let mut none = with(13, 2);
+    none.supervisor = None;
+    assert_eq!(capture_since(&none), None);
+}
+
+/// The advice says only what the doctor can know: a binary whose change time is after the start
+/// was changed, or its owner or mode, and a relay on another host attests its forger as one on
+/// this host does.
+#[test]
+fn the_installed_and_relay_advice_says_only_what_the_doctor_can_know() {
+    let docs = heartwood_cli::doctor::docs::docs().unwrap();
+    let doc = |id: &str| docs.checks.iter().find(|doc| doc.id == id).unwrap();
+    let started = &doc("version.installed").advice["started-before"];
+    assert!(started.contains("owner or mode"), "{started}");
+    for id in ["forger.hosts", "quorum.attestation"] {
+        let doc = doc(id);
+        for text in doc.advice.values().chain(doc.rules.values()) {
+            let text = text.to_lowercase();
+            assert!(
+                !text.contains("check that the relay attests"),
+                "{id}: {text}"
+            );
+            assert!(
+                !text.contains("check that this relay attests"),
+                "{id}: {text}"
+            );
+            assert!(!text.contains("so it attests the forger"), "{id}: {text}");
+        }
+    }
+}
+
+/// A forger attests through the first ready relay of its list only, so the advice for a relay
+/// that no other node holds as a peer, the relay's own warning among it, says to list a reachable
+/// relay first, which also moves the forger's block calls to it, and not to add one.
+#[test]
+fn the_advice_for_an_unreached_relay_says_to_list_a_reachable_relay_first() {
+    let advice = "list a reachable relay first in the forgers' relays, which also moves their block calls to it";
+    let docs = heartwood_cli::doctor::docs::docs().unwrap();
+    let mut texts: Vec<(&str, &str)> = ["net.reachable", "quorum.attestation"]
+        .into_iter()
+        .map(|id| {
+            let doc = docs.checks.iter().find(|doc| doc.id == id).unwrap();
+            (id, doc.advice["unreached"].as_str())
+        })
+        .collect();
+    texts.push(("the relay's warning", doctor_cases::UNASKED));
+    for (id, text) in texts {
+        assert!(!text.contains("as well"), "{id}: {text}");
+        assert!(text.contains(advice), "{id}: {text}");
+    }
+}
