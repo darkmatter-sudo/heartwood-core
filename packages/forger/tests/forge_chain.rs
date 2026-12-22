@@ -3689,6 +3689,76 @@ async fn a_validator_said_to_have_never_signed_that_the_relay_shows_a_block_for_
     assert!(!path.exists(), "no record is written");
 }
 
+/// A devnet by slot starts its forgers with the statement that every validator never signed at
+/// every start: a validator that has a record forges under it as it would without it, and one
+/// that has a block on the chain and whose record was deleted by hand is refused, at that start
+/// and at the next.
+#[tokio::test]
+async fn under_the_statement_a_record_is_used_and_a_record_deleted_by_hand_is_refused() {
+    let mut forger = ValidatorRig::new("never-signed-deleted", 3, true);
+    let path = |validator: &Address| {
+        heartwood_forger::signing_record_by_validator::record_path(&forger.data.dir, validator)
+    };
+    for _ in 0..3 {
+        assert!(matches!(forger.step(true).await, AttemptEnd::Forged { .. }));
+    }
+    let kept = forger.next_validator();
+    let latest = forger.rig.relay.latest.lock().unwrap().clone();
+    let deleted: Vec<Address> = latest.keys().copied().filter(|v| *v != kept).collect();
+    assert!(!deleted.is_empty());
+    for validator in &deleted {
+        std::fs::remove_file(path(validator)).expect("the file");
+    }
+    let (service, seen) =
+        witnessed_service_flags(&forger.rig, &forger.data, forger.seats, never_signed_all());
+    forger.service = service;
+    // The validators with a record (the first one is `kept`) forge until a deleted one is next.
+    let mut used = Vec::new();
+    while !deleted.contains(&forger.next_validator()) && used.len() < 20 {
+        let next = forger.next_validator();
+        let AttemptEnd::Forged { height, .. } = forger.step(true).await else {
+            panic!("a validator with a record forges");
+        };
+        // Its record was on disk at the signature, and the signature wrote the new block to it.
+        let found = seen[&next].lock().unwrap().last().cloned().flatten();
+        assert!(found.is_some(), "the record is used");
+        let record = SigningRecordByValidator::from_text(&std::fs::read(path(&next)).unwrap())
+            .expect("a valid record");
+        assert_eq!(record.last.height, height);
+        used.push(next);
+    }
+    assert_eq!(used.first(), Some(&kept));
+    let refused = forger.next_validator();
+    assert!(
+        deleted.contains(&refused),
+        "a deleted record's validator is scheduled"
+    );
+    let height = *forger
+        .rig
+        .relay
+        .latest
+        .lock()
+        .unwrap()
+        .get(&refused)
+        .unwrap();
+    for _ in 0..2 {
+        let posted = forger.rig.relay.posted().len();
+        assert_eq!(
+            forger.step(true).await,
+            AttemptEnd::Unsigned(SignFailure::FirstStart(FirstStartRefusal::NotNeverSigned {
+                height
+            }))
+        );
+        assert_eq!(forger.rig.relay.posted().len(), posted, "no block posted");
+        assert!(!path(&refused).exists(), "no record is written");
+        // The next start of the devnet gives the statement again.
+        let (service, _) =
+            witnessed_service_flags(&forger.rig, &forger.data, forger.seats, never_signed_all());
+        forger.service = service;
+    }
+    assert!(seen[&refused].lock().unwrap().is_empty(), "no signature");
+}
+
 /// The statement covers the validators it names and no others.
 #[tokio::test]
 async fn the_statement_of_a_validator_that_never_signed_covers_the_validators_it_names() {

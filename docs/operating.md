@@ -946,12 +946,12 @@ needs `--rounds-by-slot`, because the milestones loader allows the key at height
 and it is refused without it; the chain has another `milestones.json` and genesis manifest than the chain by slot, its
 genesis hash does not change, and the devnet manifest records the choice as `fieldsFrom` so that a re-stamp or
 `reset --regenerate` keeps it),
-`start` of a devnet by slot (`init --rounds-by-slot`) that has never run starts each forger with
-`--never-signed`, the flag of section 7 for a validator that has no block and no record: only when
-the chain stands at its genesis block on every relay the forger uses, the forger's data directory holds no record
-file of any layout, and the relays' APIs were waited for (not with `--no-wait`); each `core` process of such a devnet
-gets it when its data directory holds no record file and the devnet never ran (no node has a chain store and none of
-its processes runs; the process is its own relay, so no API is asked),
+`start` and `restart-node` of a devnet by slot (`init --rounds-by-slot`) start each forger and each `core` process
+with `--never-signed`, the flag of section 7 for a validator that has no block and no record, at every start, unless
+the forger's record directory (`data/forger`) holds anything but the directory of the records by validator with files
+in it (a record of an earlier layout, another entry, or a directory or link among the records); the forger ignores the
+flag for a validator that has a record and refuses it for one that has a block on the chain, so a devnet stopped before
+each of its validators forged once goes on, and a validator whose record was deleted by hand stays refused,
 `init --seat-split 17,10,9,9,8` how many of the chain's 53 seats each validator node hosts (one number per
 `--validators` node, each from 1 up, adding up to 53; the validators go to the nodes in the genesis block's order, so
 node 1 hosts the first 17; the default is the even split, 11, 11, 11, 10 and 10 over five nodes; the chain is the same
