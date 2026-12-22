@@ -9,7 +9,7 @@ use common::{Scratch, account_write, b32, block, chain_row, fill};
 use heartwood_database::connection::{SCHEMA, step_statements};
 use heartwood_database::{
     AssetExitRow, AssetFilter, AssetIndexRow, ChainMeta, ChainRead, ChainWrite, Database,
-    DatabaseError, RecordWrite, SCHEMA_VERSION, StateRead, StateWrite,
+    DatabaseError, Reader, RecordWrite, SCHEMA_VERSION, StateRead, StateWrite,
 };
 
 fn put(asset: u8, record: u8) -> RecordWrite<[u8; 32]> {
@@ -322,6 +322,35 @@ fn version_three_file(scratch: &Scratch) {
         [],
     )
     .unwrap();
+}
+
+/// A read-only open of a version-3 file before the node's first start (what `checkpoint verify`
+/// does) is refused, and the text tells the operator that the node steps the file at its next
+/// start, never to delete it. After the node's own open the same read works.
+#[test]
+fn a_reader_refuses_a_file_of_version_three_without_telling_to_delete_it() {
+    let old = Scratch::new("step-read-first");
+    version_three_file(&old);
+    let refused = Reader::open(&old.settings()).err().expect("refused");
+    assert_eq!(
+        refused,
+        DatabaseError::SchemaVersion {
+            found: "3".to_owned(),
+            expected: SCHEMA_VERSION
+        }
+    );
+    let text = refused.to_string();
+    assert!(!text.contains("does not upgrade"), "{text}");
+    assert!(!text.contains("delete the"), "{text}");
+    assert_eq!(
+        text,
+        "the database has schema version 3; this node reads version 4: the node changes a store \
+         of schema version 3 to version 4 in place at its next start; do not delete it: keep a \
+         copy of the `database` directory of the node's data directory (`heartwood env paths` \
+         prints the data directory), start the node once, then run the command again"
+    );
+    drop(old.open());
+    Reader::open(&old.settings()).expect("the stepped file reads");
 }
 
 #[test]

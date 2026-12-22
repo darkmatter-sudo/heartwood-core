@@ -2463,6 +2463,11 @@ By symptom:
 - "the database has schema version ...; this node reads version ...: the store was written by an earlier
   release": the new release does not upgrade the store; delete `<data>/database` and nothing else, and start
   again to sync from the network (section 19, A store of an earlier release).
+- "the database has schema version 3; this node reads version 4: the node changes a store of schema version 3
+  to version 4 in place at its next start" (from a command such as `checkpoint verify` that reads the store
+  before the node's first start of this release): keep the store. Keep a copy of `<data>/database`, start the
+  relay or the core once, then run the command again (section 19, Back up before upgrading from schema
+  version 3).
 - "the database has schema version 3 but no table recovery_decisions" (or `finality_changes`): an earlier build of this release made the
   store; delete `<data>/database` and nothing else, and start again to sync from the network (section 19).
 - "cannot read .../.env": create the file in the configuration directory; it may be empty.
