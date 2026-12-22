@@ -9,7 +9,7 @@ use crate::doctor::report::Status::{self, Fail, Pass, Warn};
 use crate::doctor::report::{Advice, Fact, Finding, keys};
 use crate::doctor::seams::Subject::{self, Host, Relay};
 use crate::doctor::seams::{RoleState, subject_of};
-use crate::doctor::sources::logs::{LineKind, StartError};
+use crate::doctor::sources::logs::{CaptureWindow, LineKind, StartError};
 use crate::doctor::view::{Reason, Source, Unknown, View};
 use crate::seams::Role;
 
@@ -192,7 +192,15 @@ pub fn relay_start_errors(input: &CheckInput<'_>) -> Vec<Finding> {
         let view = input.view;
         let state = view.process(Role::Relay)?.state;
         let stopped = matches!(state, RoleState::Stopped | RoleState::Errored);
-        let error = if stopped { last_error(view)? } else { None };
+        // A stopped relay whose capture holds only lines the doctor does not sort has an error.
+        let unread = |c: &CaptureWindow| c.errors.is_empty() && c.other_lines > 0;
+        let other =
+            || (view.error_capture(Role::Relay).is_ok_and(unread)).then_some(StartError::Other);
+        let error = if stopped {
+            last_error(view)?.or_else(other)
+        } else {
+            None
+        };
         let Some(error) = error else {
             let none = (Process, (Pass, "none"), Vec::new());
             return Ok(vec![fin(input, Relay, none)]);

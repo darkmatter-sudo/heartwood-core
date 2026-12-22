@@ -61,7 +61,7 @@
       ],
       "rules": {
         "pass": "The relay runs, or it stopped without a start error.",
-        "fail": "The relay is stopped, and its error capture since its last start, or its log after its last start line, shows a start error, which is named.",
+        "fail": "The relay is stopped, and its error capture since its last start, or its log after its last start line, shows a start error, which is named; or, while it is stopped or errored, its error capture holds lines that the doctor does not read.",
         "unknown": "Neither the error capture nor the log could be read.",
         "skipped": "This host does not run a relay."
       },
