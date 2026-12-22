@@ -753,7 +753,10 @@ fn a_start_checks_the_records_still_to_come_for_installation() {
     assert_eq!(refused(&entry(FAR, (7, 2), (tip + 3, [7; 32]), &set)), None);
     // Below the local finalized height, with its own id: finality has passed the anchor, so the
     // record is void at its round. The start installs it and says so.
-    swap(&mut net, &entry(FAR, (7, 2), (local - 1, id(local - 1)), &set));
+    swap(
+        &mut net,
+        &entry(FAR, (7, 2), (local - 1, id(local - 1)), &set),
+    );
     let (started, lines) = start_logged(&net, &scratch);
     assert!(started.is_ok(), "{:?}", started.err());
     assert_eq!(lines, [overtaken_line(7, 2, local - 1, local)]);
@@ -1026,7 +1029,9 @@ fn a_restart_after_finality_passed_the_anchor_goes_on_and_the_record_is_void_at_
     assert!(finalized > tip, "finality passed the anchor");
     assert_eq!(state.round().number(), 7, "before the record's round");
     let (started, lines) = start_logged(&net, &scratch);
-    let restarted = started.unwrap_or_else(|error| panic!("the restart: {error}")).1;
+    let restarted = started
+        .unwrap_or_else(|error| panic!("the restart: {error}"))
+        .1;
     assert_eq!(restarted.state, state);
     assert_eq!(lines, [overtaken_line(8, 2, tip, finalized)]);
     // Round 8 comes: the record is void, the set and its sequence stay.
@@ -1124,7 +1129,9 @@ fn a_restart_after_a_change_took_effect_and_the_next_was_elected_above_the_ancho
     drop(restarted);
     // The record's round comes: the record is applied with its set id.
     let (state, taken) = extend(&net, &scratch, &mut chain, 13..=16);
-    let decided: Vec<_> = (taken.iter()).flat_map(|p| p.applied.recovery.iter()).collect();
+    let decided: Vec<_> = (taken.iter())
+        .flat_map(|p| p.applied.recovery.iter())
+        .collect();
     assert_eq!(decided.len(), 1);
     assert!(decided[0].applied, "the record is applied");
     assert_eq!(state.set_sequence(), 2);
