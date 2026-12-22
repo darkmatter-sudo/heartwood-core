@@ -169,14 +169,16 @@ pub(super) fn restarting(facts: &ProcessFacts) -> bool {
 }
 
 /// Whether `role` fails at its starts: it is stopped or errored, or it keeps restarting
-/// ([`restarting`]) and, when it runs, its log shows no line of a good start (the relay serving,
-/// the forger's manager started) after its newest start, by its supervisor's record and by its
-/// log's last start line.
-pub(super) fn failing(view: &dyn View, role: Role, facts: &ProcessFacts) -> bool {
-    let (start, good) = match role {
-        Role::Relay => (LineKind::RelayStarted, LineKind::RelayServing),
-        _ => (LineKind::ForgerStarted, LineKind::ForgerManagerStarted),
-    };
+/// ([`restarting`]) and, when it runs, its log shows no line of a good start (`lines`: the role's
+/// start line and the line of its good start) after its newest start, by its supervisor's record
+/// and by its log's last start line.
+pub(super) fn failing(
+    view: &dyn View,
+    role: Role,
+    facts: &ProcessFacts,
+    lines: (LineKind, LineKind),
+) -> bool {
+    let (start, good) = lines;
     let started_well = || {
         let Ok(log) = view.log(role) else {
             return false;
@@ -243,7 +245,8 @@ pub fn relay_start_errors(input: &CheckInput<'_>) -> Vec<Finding> {
         let view = input.view;
         let facts = view.process(Role::Relay)?;
         // A relay that keeps restarting fails each start as a stopped one does.
-        let stopped = failing(view, Role::Relay, facts);
+        let lines = (LineKind::RelayStarted, LineKind::RelayServing);
+        let stopped = failing(view, Role::Relay, facts, lines);
         // A stopped relay whose capture holds only lines the doctor does not sort has an error.
         let unread = |c: &CaptureWindow| c.errors.is_empty() && c.other_lines > 0;
         let other =

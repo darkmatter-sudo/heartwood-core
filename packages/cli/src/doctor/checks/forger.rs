@@ -246,7 +246,8 @@ pub fn start_errors(input: &CheckInput<'_>) -> Vec<Finding> {
         let view = input.view;
         // A forger that keeps restarting fails each start as a stopped one does.
         let facts = view.process(Role::Forger)?;
-        let down = super::process::failing(view, Role::Forger, facts);
+        let lines = (K::ForgerStarted, K::ForgerManagerStarted);
+        let down = super::process::failing(view, Role::Forger, facts, lines);
         // Only the built-in supervisor writes the error capture: a forger that runs passes without
         // one, and a forger run by a unit or in a terminal writes its errors to the journal.
         let capture = match view.error_capture(Role::Forger) {
