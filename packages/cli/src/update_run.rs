@@ -4,7 +4,8 @@
 //! - **Which roles.** `--restart` includes compatible stopped roles, as in `start all --forger`,
 //!   and the notes of that plan say each stopped role it leaves so ([`chosen_noted`]).
 //!   Role flags and interactive choices apply to running roles only; on the release already
-//!   installed, a role flag only to one that runs an earlier build ([`chosen_older`]).
+//!   installed, a role flag only to one that runs an earlier build, a named relay or core
+//!   covering its forger too, and each stopped role it covers is named ([`chosen_older`]).
 //!   A chosen relay or core takes with it the running forger of its node (its token on its
 //!   network), which stops before it and starts after its sync; a forger chosen without its relay or
 //!   core starts again only once that running relay or core is synced ([`plan`]).
@@ -100,28 +101,48 @@ pub fn runs_older(instance: &Instance) -> Option<bool> {
 }
 
 /// On the release already installed, what the role flags `roles` restart: [`chosen_by`] of the
-/// running roles they name that run an earlier build (`older`, [`runs_older`]), and a line for each
-/// named role left running so. A role that runs the installed release is never stopped.
+/// running roles they name, and the forgers of the relays and cores they name, that run an earlier
+/// build (`older`, [`runs_older`]); a line for each of these roles left running so, and for each
+/// of them that is stopped. A role that runs the installed release is never stopped.
 pub fn chosen_older(
     known: &[Known],
     roles: &[Role],
     older: impl Fn(&Instance) -> Option<bool>,
 ) -> (Vec<Known>, Vec<String>) {
-    let mut notes = Vec::new();
+    // A named relay or core covers the forger of its node.
+    let chain = |k: &&Known| serves_chain(k.instance.role) && roles.contains(&k.instance.role);
+    let covers = |i: &Instance| {
+        roles.contains(&i.role)
+            || (i.role == Role::Forger
+                && known
+                    .iter()
+                    .filter(chain)
+                    .any(|k| same_node(&k.instance, i)))
+    };
+    let mut read = Vec::new();
     let chosen = chosen_by(known, |i| {
-        let name = i.name();
-        match roles.contains(&i.role).then(|| older(i)) {
-            Some(Some(true)) => return true,
-            Some(Some(false)) => notes.push(format!(
+        let runs_older = covers(i).then(|| older(i));
+        read.push((i.name(), runs_older));
+        runs_older == Some(Some(true))
+    });
+    let left = known
+        .iter()
+        .filter(|k| covers(&k.instance) && !chosen.contains(k));
+    let notes = left.filter_map(|k| {
+        let name = k.instance.name();
+        let runs_older = read.iter().find(|(n, _)| *n == name).and_then(|(_, o)| *o);
+        match (k.running, runs_older) {
+            (false, _) => Some(format!("{name} is not running: update leaves it stopped")),
+            (true, Some(Some(false))) => Some(format!(
                 "not restarted: {name}: it already runs the installed release"
             )),
-            Some(None) => notes.push(format!(
+            (true, Some(None)) => Some(format!(
                 "not restarted: {name}: which release it runs cannot be read; restart it if it runs an earlier one"
             )),
-            None => {}
+            _ => None,
         }
-        false
     });
+    let notes = notes.collect();
     (chosen, notes)
 }
 

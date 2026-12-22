@@ -2320,7 +2320,11 @@ in its `status` row (the one its supervisor recorded, or `older` for a node star
 was replaced) against the installed one. A role that runs the installed release is left as it is,
 with `not restarted: <name>: it already runs the installed release`, so an update run from a timer
 with a role flag never stops a node that is up to date. A role whose row shows no version is left
-too, and said so.
+too, and said so. A named relay or core covers its own forger there too: a forger that runs an
+earlier build is restarted, after the relay's or core's sync when that one runs, even when the relay
+or core is left, and each role a flag covers that is stopped is named
+(`<name> is not running: update leaves it stopped`), such as a forger that an earlier run left
+stopped because its relay did not sync in time.
 Choosing a relay or core also restarts its own running forger. Unselected stopped forgers stay
 stopped. Without a restart flag, the terminal asks about each running instance separately.
 With `--yes` alone or with `--no-restart`, the updater restarts nothing.

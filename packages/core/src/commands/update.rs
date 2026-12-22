@@ -452,7 +452,7 @@ impl Run {
         let current = new == self.target;
         let (mut chosen, notes) = self.choice(current)?;
         // The roles left as they are, and why: said even when nothing is restarted.
-        notes.into_iter().for_each(&mut *say);
+        notes.iter().cloned().for_each(&mut *say);
         if current {
             // `--restart` on the current release starts only stopped roles; a role flag restarts
             // the running role it names while that role runs an earlier build ([`Run::choice`]).
@@ -496,9 +496,12 @@ impl Run {
         let shown = if list.is_empty() { "nothing" } else { &list };
         say(format!("restart: {shown}"));
         for k in unchanged {
-            if k.instance.role == Role::Forger && !k.running {
-                let name = k.instance.name();
-                say(format!("{name} is not running: update leaves it stopped"));
+            let line = format!(
+                "{} is not running: update leaves it stopped",
+                k.instance.name()
+            );
+            if k.instance.role == Role::Forger && !k.running && !notes.contains(&line) {
+                say(line);
             }
         }
         if !self.yes() {
@@ -522,7 +525,9 @@ impl Run {
             // the current release nothing is stopped yet, and the offer takes the locks of every
             // role of the token: it is made only when none of them runs.
             let runs = |p: &Instance| {
-                self.known.iter().any(|k| k.running && k.instance.token == p.token)
+                self.known
+                    .iter()
+                    .any(|k| k.running && k.instance.token == p.token)
             };
             if let [profile] = self.profiles.as_slice()
                 && !self.update.rollback
