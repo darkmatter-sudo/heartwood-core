@@ -1161,7 +1161,9 @@ CHECKS=(
     # start runs, a failed start tried again after a pause, an empty state file read as none, the error capture of a
     # restarting role, the attestation check past hidden sockets, a relay off loopback as a fact, the config.json named
     # by a missing network and the rotated log written last; it measures 18,939, nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18950"
+    # heartwood-cli goes from 18,950 to 19,000 for the combined tree: with the open change to start and update it
+    # measures 18,974, nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:19000"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
