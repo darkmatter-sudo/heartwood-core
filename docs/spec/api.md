@@ -105,7 +105,7 @@ Mesh's balance answer.
 | Request body | 4,194,304 bytes | HTTP 413, `payload_too_large` |
 | Transactions in one submission | 40 (the pool's per-request count) | `invalid_request`, refusal `submission_too_large` |
 | Requests per client address | The edge's rate limit (section 8) | HTTP 429, `rate_limited` |
-| Heavy requests per client, in flight | 1 among `/account/all-balances`, `/asset`, `/asset/list`, `/account/locks`, `/validator/voters` and `/finality/proof` | HTTP 503, `unavailable` |
+| Heavy requests per client, in flight | 1 among `/account/all-balances`, `/asset`, `/asset/list`, `/account/locks`, `/validator/voters`, `/finality/evidence` and `/finality/proof` | HTTP 503, `unavailable` |
 | Requests per client that read the node or the pool at once | An eighth of `options.edge.maxInFlight` (`config.md`), rounded down, at least 1: 8 of the default 64 | HTTP 503, `unavailable` |
 | Submissions per client outstanding at the relay's node | 8 of the 64 the node holds outstanding for the API | HTTP 503, `unavailable` |
 
@@ -117,7 +117,8 @@ heartwood-indexer). The client is the one of the rate limit (section 8): the con
 the address a trusted proxy reports for it, with an IPv6 address keyed by its /64 prefix. Nothing
 waits for a share: a request over one is answered `unavailable` at once, and may be sent again once
 the client's earlier request has been answered. A heavy request reads far more than a page of rows (a
-walk over many accounts, the scan of the locks of an asset or an account, the build of a proof). A
+walk over many accounts, the scan of the locks of an asset or an account, the walk over the stored
+evidence, the build of a proof). A
 client's second heavy request is refused while its first is in flight, after its body is read and
 before it takes a place among the requests that read the node, so a client sends these routes one
 after another, never side by side. Every request that is served, heavy or not and the cheap routes
