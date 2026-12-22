@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- On a chain counted by slot, a relay now counts the attestation of the previous round from a validator that waited for a seat in that round, as it already did for a seated one. Before, a newly seated validator was missing from the forging gate of other relays until its attestation of the new round arrived.
 - **The indexer must be rebuilt from genesis.** Its index schema goes from version 6 to version 8 (version 7 marks a version-6 index with sealed history, so a plain index skips it). The new indexer refuses an index of an earlier version and says how to rebuild it: stop the indexer, delete `<data>/indexer` and `<data>/database` and nothing else in the data directory, and start it again to index the chain from its relay.
 - The indexer's `/account/balance` nonce now counts a swap that executes an account's offer (the maker) and a name claim that takes its name (the holder), as the relay does. Before, the indexer kept the nonce of the account's last own transaction, so a client reading it built a transaction with a used nonce.
 - The indexer's `/account/keys` now shows the key a swap offer carried for a maker that had none, as `account_key_carried` at the swap. Before, such an account showed `none` and no events.

@@ -362,9 +362,10 @@ The peer hello and the software version gate continue to use the plain software 
 `round` (a pending key signs only from the round in which it becomes active), by the forger when its
 relay asks over that validator's authenticated link. An attestation is valid while the verifying
 node's round is `round` or `round + 1`. A node verifies it with the consensus key its state holds
-as active for `round`; for an attestation of the previous round it does not count one signed with a
-key that was replaced at the start of the current round. The node's round for this window is the
-round of its tip. An attestation of the round that has just ended, made by a key enacted at the start
+as active for `round`. The key active for `round` is the validator's consensus key in that round
+whether it held a seat in it or waited for one. For an attestation of the previous round it does
+not count one signed with a key that was replaced at the start of the current round. The node's
+round for this window is the round of its tip. An attestation of the round that has just ended, made by a key enacted at the start
 of the next round, stops counting when the block that ends the round is applied; this does not shorten
 the window for a key that did not change. The attestation must name a registered
 validator, since otherwise no key can verify it; a node ignores an attestation it cannot verify
