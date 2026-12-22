@@ -62,9 +62,10 @@ pub struct CoreStart {
 }
 
 /// Refuse a start while a process of `roles` of the instance runs, under its supervisor or not,
-/// naming the first that does, as the earlier node's starts aborted on a running role: a
-/// relay's or a forger's start on the core role, the core role's on itself, its forger and its
-/// relay (a running core process holds the relay's and the forger's locks, so it comes first).
+/// naming the first that does, as the earlier node's starts aborted on a running role: a relay's
+/// or a forger's start on the roles that hold its lock, the core role's on itself, its forger, an
+/// indexer and its relay (a running core holds the relay's and the forger's locks, an indexer the
+/// relay's, so they come before the relay).
 pub(crate) fn refuse_running(instance: &Instance, roles: &[Role]) -> Result<(), ProcessError> {
     for &role in roles {
         let other = Instance {
@@ -92,7 +93,7 @@ pub fn run(command: CoreCommand) -> ExitCode {
             Role::Core,
             &start.run.relay.instance(),
             |i| -> Result<(), super::RoleError> {
-                refuse_running(i, &[Role::Core, Role::Forger, Role::Relay])?;
+                refuse_running(i, &[Role::Core, Role::Forger, Role::Indexer, Role::Relay])?;
                 let args = start.run.relay.args();
                 if super::unit_start(i, start.supervisor, &args, start.daemon, start.quiet)? {
                     return Ok(());

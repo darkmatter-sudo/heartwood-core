@@ -961,8 +961,10 @@ takes `--passphrase-file` once for everything it opens.
 One process holds the core's, the relay's and the forger's locks of its instance, so the split commands
 refuse while it runs, naming it ("<name> runs inside <core name>: use core <verb>", for a `stop`,
 `restart`, `status` or `log` of the relay or the forger, and "... is already running" for a `start`).
-An indexer never runs inside a core and is never told so; its `start` refuses while a relay or a core
-of its token runs:
+A running indexer holds its relay's lock in the same way, and the relay's commands name it ("<name>
+runs inside <indexer name>: use indexer <verb>"; `relay start` and `core start` say "<indexer name>
+is already running"). An indexer never runs inside a core and is never told so; its `start` refuses
+while a relay or a core of its token runs:
 
 ```text
 heartwood core start --network devnet-solo --network-start

@@ -166,13 +166,15 @@ pub(crate) enum RoleError {
     /// The relay's node key could not be read or opened.
     #[error(transparent)]
     Relay(#[from] crate::app::RelayError),
-    /// A split role belongs to the running core process.
-    #[error("{name} runs inside {core}: use core {verb}")]
-    InsideCore {
-        /// The split process name.
+    /// A role whose lock a running core or indexer of its instance holds ([`Role::held_by`]).
+    #[error("{name} runs inside {holder}: use {role} {verb}")]
+    Inside {
+        /// The held role's process name.
         name: String,
-        /// The enclosing process name.
-        core: String,
+        /// The holding process name.
+        holder: String,
+        /// The holding role.
+        role: Role,
         /// The requested operation.
         verb: &'static str,
     },
@@ -483,20 +485,22 @@ pub enum Manage {
     Log(LogFlags),
 }
 
-/// Refuse `verb` on a split role (relay or forger) while the core role of its instance runs, which
-/// holds the split roles' locks; an indexer never runs inside a core.
-fn refuse_inside_core(role: Role, i: &Instance, verb: &'static str) -> Result<(), RoleError> {
-    if !matches!(role, Role::Relay | Role::Forger) {
-        return Ok(());
+/// Refuse `verb` on a role whose lock a running role of its instance holds ([`Role::held_by`]):
+/// the relay inside a core or an indexer, the forger inside a core.
+fn refuse_held(role: Role, i: &Instance, verb: &'static str) -> Result<(), RoleError> {
+    for role in role.held_by() {
+        if let Err(ProcessError::AlreadyRunning { name: holder }) = core::refuse_running(i, &[role])
+        {
+            let name = i.name();
+            return Err(RoleError::Inside {
+                name,
+                holder,
+                role,
+                verb,
+            });
+        }
     }
-    match core::refuse_running(i, &[Role::Core]) {
-        Err(ProcessError::AlreadyRunning { name }) => Err(RoleError::InsideCore {
-            name: i.name(),
-            core: name,
-            verb,
-        }),
-        other => Ok(other?),
-    }
+    Ok(())
 }
 
 fn note_manual_forger(instance: &Instance, quiet: bool) {
@@ -527,7 +531,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                 role,
                 &flags.process.instance,
                 |i| -> Result<(), RoleError> {
-                    refuse_inside_core(role, i, "stop")?;
+                    refuse_held(role, i, "stop")?;
                     let stopped_how = match systemctl::unit_of(i)? {
                         Some(unit) => unit.stop(i, &mut |line| say(quiet, line))?,
                         None => process::stop_if_running(i)?,
@@ -544,7 +548,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
         }
         Manage::Restart(flags) => {
             on_instance(role, &flags.instance, |i| -> Result<(), RoleError> {
-                refuse_inside_core(role, i, "restart")?;
+                refuse_held(role, i, "restart")?;
                 if let Some(unit) = systemctl::unit_of(i)? {
                     let pid = unit.restart(i, &mut |line| say(flags.quiet, line))?;
                     say(flags.quiet, restarted(&i.name(), pid));
@@ -570,11 +574,11 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
             })
         }
         Manage::Status(flags) => on_instance(role, &flags.instance, |i| -> Result<(), RoleError> {
-            refuse_inside_core(role, i, "status")?;
+            refuse_held(role, i, "status")?;
             Ok(status(i, flags.json)?)
         }),
         Manage::Log(log) => on_instance(role, &log.instance, |i| -> Result<(), RoleError> {
-            refuse_inside_core(role, i, "log")?;
+            refuse_held(role, i, "log")?;
             let follow = !log.no_follow;
             if !log.node {
                 let mut out = |line| println!("{line}");
