@@ -225,6 +225,7 @@ fn forger(f: &Forger, config_dir: &std::path::Path, network: &str) -> Result<(),
             return refuse("--next-consensus-keystore takes exactly one --address");
         };
         if f.promote_consensus_seed
+            || f.force
             || f.next_consensus_seed.is_some()
             || !f.consensus_seed.is_empty()
             || !f.consensus_seed_file.is_empty()
@@ -242,6 +243,7 @@ fn forger(f: &Forger, config_dir: &std::path::Path, network: &str) -> Result<(),
             return refuse("--next-consensus-seed takes exactly one --address");
         };
         if f.promote_consensus_seed
+            || f.force
             || !f.consensus_seed.is_empty()
             || !f.consensus_seed_file.is_empty()
             || !f.consensus_keystore.is_empty()
@@ -262,7 +264,8 @@ fn forger(f: &Forger, config_dir: &std::path::Path, network: &str) -> Result<(),
         let [address] = addresses.as_slice() else {
             return refuse("--promote-consensus-seed takes exactly one --address");
         };
-        if !f.consensus_seed.is_empty()
+        if f.force
+            || !f.consensus_seed.is_empty()
             || !f.consensus_seed_file.is_empty()
             || !f.consensus_keystore.is_empty()
         {
@@ -397,7 +400,16 @@ mod tests {
             consensus_keystore: vec!["k3.json".into()],
             ..flags(&[1], vec![])
         };
+        // --force replaces a whole key file and has no meaning beside a pending key.
+        let forced = |f: Forger| Forger { force: true, consensus_keystore: Vec::new(), ..f };
+        let sealed = Forger {
+            next_consensus_keystore: Some("k4.json".into()),
+            ..flags(&[1], vec![])
+        };
         for (f, flag) in [
+            (forced(next.clone()), "--next-consensus-seed"),
+            (forced(promote.clone()), "--promote-consensus-seed"),
+            (forced(sealed), "--next-consensus-keystore"),
             (next, "--next-consensus-seed"),
             (promote, "--promote-consensus-seed"),
         ] {
