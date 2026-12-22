@@ -163,8 +163,8 @@ pub(super) fn restarting(facts: &ProcessFacts) -> bool {
 }
 
 /// From when the error capture of the role with `facts` is read: its last start, and for a role
-/// that keeps restarting ([`restarting`]) up to [`RESTART_WINDOW`] before it, since such a role
-/// writes its start error just before each start and is started again at once.
+/// that keeps restarting (3 restarts or more, and less than 10 minutes run) up to 10 minutes before
+/// it, since such a role writes its start error just before each start and is started again at once.
 pub fn capture_since(facts: &ProcessFacts) -> Option<i64> {
     let started = facts.supervisor.as_ref()?.started_at_ms?;
     let window = i64::try_from(RESTART_WINDOW.as_millis()).unwrap_or(i64::MAX);
