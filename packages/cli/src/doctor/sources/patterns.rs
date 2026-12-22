@@ -60,6 +60,7 @@ const fn t(
 #[rustfmt::skip]
 pub const TEMPLATES: &[Template] = &[
     t("RelayStarted", Relay, Info, &["Heartwood Core ", ": a relay of ", " on ", ""], None, "packages/core/src/app/relay.rs"),
+    t("RelayServing", Relay, Info, &["The relay is serving at ", " (node id ", ")"], None, "packages/core/src/app/relay.rs"),
     t("InSync", Relay, Info, &["Blockchain 100% in sync"], Some("💯"), "packages/blockchain/src/follower/actions.rs"),
     t("ForkRecoveryStarted", Relay, Info, &["Starting fork recovery"], Some("🍴"), "packages/blockchain/src/fork_recovery.rs"),
     t("ForkDetected", Relay, Warning, &["Fork detected - rolling back ", " to fork at height ", " (", ")"], Some("🔁"), "packages/p2p/src/monitor.rs"),
@@ -429,6 +430,12 @@ fn build(kind: &str, c: &[&str]) -> Option<LineKind> {
             } else {
                 K::ForgerStarted
             }
+        }
+        "RelayServing" => {
+            c.first()?.parse::<SocketAddr>().ok()?;
+            let id = c.get(1)?;
+            (!id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit())).then_some(())?;
+            K::RelayServing
         }
         "ForkDetected" => K::ForkDetected { height: n(1)? },
         "BranchSwitched" if n(0).is_some() => K::BranchSwitched,

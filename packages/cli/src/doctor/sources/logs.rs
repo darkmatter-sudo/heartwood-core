@@ -92,6 +92,8 @@ pub enum LineKind {
     // The relay.
     /// "Heartwood Core `<version>`: a relay of `<token>` on `<network>`".
     RelayStarted,
+    /// "The relay is serving at A (node id N)": the relay's start went through.
+    RelayServing,
     /// "Blockchain 100% in sync".
     InSync,
     /// "Starting fork recovery".
