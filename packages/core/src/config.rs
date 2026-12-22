@@ -423,18 +423,17 @@ impl Base {
                 home,
                 cwd,
             );
-            let text = candidates
-                .into_iter()
-                .find_map(|path| std::fs::read(path).ok());
-            let file: Value = text
-                .and_then(|t| serde_json::from_slice(&t).ok())
-                .unwrap_or_default();
-            let field = |key: &str| file.get(key).and_then(Value::as_str).map(str::to_owned);
-            token = token.or_else(|| field("token"));
-            network = network.or_else(|| field("network"));
+            // A broken file is refused with its path and reason, as the command line refuses it.
+            let read = heartwood_cli::instance::read_config(&candidates);
+            let (named_token, named_network) = read.map_err(|error| error.to_string())?;
+            token = token.or(named_token);
+            let config = candidates.last().cloned().unwrap_or_default();
+            let missing = heartwood_cli::errors::InstanceError::MissingNetwork { config };
+            network = Some(network.or(named_network).ok_or(missing.to_string())?);
         }
         let token = token.unwrap_or_else(|| "heartwood".into());
-        let network = network.ok_or("no network: give --network, or name it in config.json")?;
+        // Given by its flag, or found above.
+        let network = network.unwrap_or_default();
         let named = check_name("token", &token).and_then(|()| check_name("network", &network));
         named.map_err(|error| error.to_string())?;
         let paths = resolve_paths(&token, &network, &|name| lookup(name).cloned(), home, cwd);
@@ -939,6 +938,28 @@ mod tests {
             warnings,
             ["the heartwood-pool option maxTransactionBytes is not known and is not read"]
         );
+    }
+
+    /// Without `--network`, a broken `config.json` is refused with its path and reason, and a
+    /// missing network names the file that was read, as the command line says both.
+    #[test]
+    fn a_broken_config_file_or_a_missing_network_names_the_file() {
+        let tree = crate::app::testing::Tree::new("config-json-broken");
+        let vars = vec![("HEARTWOOD_PATH_CONFIG".to_owned(), tree.config().display().to_string())];
+        let (home, cwd) = (tree.root.path().join("home"), tree.root.path().to_path_buf());
+        let load = || Base::load(Role::Relay, (None, None), None, (&vars, &home, &cwd));
+        let file = tree.config().join("config.json");
+        let missing = load().unwrap_err();
+        let named = missing.strip_prefix("no network: pass --network or set it in ");
+        assert!(named.is_some_and(|path| path.ends_with("config.json")), "{missing}");
+        for text in ["{\n", r#"{"network": 27668}"#] {
+            fs::write(&file, text).unwrap();
+            let refused = load().unwrap_err();
+            let wanted = format!("{} is not valid: ", file.display());
+            assert!(refused.starts_with(&wanted), "{refused}");
+        }
+        fs::write(&file, r#"{"network": "devnet"}"#).unwrap();
+        assert_eq!(load().unwrap().network, "devnet");
     }
 
     /// A directory's variable in `.env` is read nowhere: the start says so and where to set it.

@@ -165,8 +165,9 @@ pub fn check_name(what: &'static str, value: &str) -> Result<(), InstanceError> 
     Ok(())
 }
 
-/// The token and network of the first `config.json` of `candidates` that exists.
-fn read_config(candidates: &[PathBuf]) -> Result<(Option<String>, Option<String>), InstanceError> {
+/// The token and network of the first `config.json` of `candidates` that exists; a file that is
+/// there and cannot be read, is not JSON or names them other than as text is refused with its path.
+pub fn read_config(candidates: &[PathBuf]) -> Result<(Option<String>, Option<String>), InstanceError> {
     for path in candidates {
         let invalid = |reason: String| InstanceError::Config {
             path: path.clone(),
