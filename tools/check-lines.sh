@@ -1159,7 +1159,10 @@ CHECKS=(
     # and the passphrase file's size refusal; it measures 18,867, nothing trimmed.
     # heartwood-cli goes from 18,900 to 18,950 for the start plan's forger left beside an indexer and the notes of the
     # update's plan, and the unit reader's joined lines and spaced keys; it measures 18,902, nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18950"
+    # heartwood-cli goes from 18,950 to 19,050 for the start plan's relay that a running indexer holds and the update's
+    # restart of a named role only on an earlier build; it measures 18,962, and 18,999 on dev with every open change
+    # merged, nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:19050"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
