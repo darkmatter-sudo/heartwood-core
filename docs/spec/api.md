@@ -880,9 +880,12 @@ operation `status`. Errors: `transaction_not_found`.
 When the pool holds as many transactions as its size allows (15,000 by default; an `EVIDENCE` does not count), a valid
 transaction enters only if its fee per byte (the fee divided by the length of the transaction in bytes, compared without
 rounding) is strictly above the lowest fee per byte of any pooled transaction of another sender. That transaction, the
-newest of those that tie, is evicted together with the later transactions of its sender, which cannot apply without it;
-the evicted ones are reported with the answer. Otherwise the answer is `pool_full`. The pooled transactions of the
-newcomer's own sender, and those that leave the pool with the newcomer, are never the victims.
+newest of those that tie, is evicted together with the later transactions of its sender, which cannot apply without it.
+Otherwise the answer is `pool_full`. The pooled transactions of the newcomer's own sender, and those that leave the
+pool with the newcomer, are never the victims. The answer does not name the evicted ones: their senders learn of it
+when `/mempool/transaction` answers `transaction_not_found` for a transaction that no block holds. The pool keeps no
+record of an evicted transaction, so its sender may submit it again: as it was once the pool has room, or signed anew
+with a higher fee (the fee is part of the signed bytes) if the pool is still full.
 
 Where the asset layer is in force, a transaction the pool took out because the tip moved under it (a time lock
 whose unlock slot passed, a hash lock whose expiry became final, a swap whose maker's nonce moved: `assets.md`
