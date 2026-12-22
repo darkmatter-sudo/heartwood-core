@@ -135,7 +135,9 @@ code is reported, so it is fixed here.
   sender's next (a limit for all sources and a smaller one for each peer; beyond it such a transaction
   is refused `bad_nonce` unverified, the answer a used or skipped nonce has in any case), and for each
   peer it stops verifying evidence once that peer's verifications of the block have failed a bounded
-  number of times (`view_unavailable`, until the next block). The witness order, the budgets and their
+  number of times (`view_unavailable`, until the next block), and for each peer it builds only a bounded
+  number of views per tip for transactions whose witness it did not verify first, where the sender has
+  transactions held (`view_unavailable`, until the next block). The witness order, the budgets and their
   sizes are rules of the pool, not of a block: a block is judged by the stages above in their order.
 
 ## 4. Effects common to every operation

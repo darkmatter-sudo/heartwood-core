@@ -9,9 +9,11 @@ use std::net::IpAddr;
 
 use common::*;
 use heartwood_crypto::transactions::Transaction;
-use heartwood_crypto::transactions::types::Operation;
-use heartwood_pool::{OFF_NONCE_CHECK_BUDGET, OFF_NONCE_CHECK_BUDGET_PER_PEER, Source};
-use heartwood_primitives::Amount;
+use heartwood_crypto::transactions::types::{Operation, RotateTarget};
+use heartwood_pool::{
+    OFF_NONCE_CHECK_BUDGET, OFF_NONCE_CHECK_BUDGET_PER_PEER, Source, UNCHECKED_VIEW_BUDGET_PER_PEER,
+};
+use heartwood_primitives::{Amount, KeyRole};
 
 /// A sender with a record whose confirmed nonce is 2: its next nonce is 3.
 fn recorded(world: &mut World) -> (Actor, Actor) {
@@ -168,4 +170,104 @@ fn a_peer_cannot_spend_the_checks_of_another() {
         assert_eq!(answer(&mut pool, &mut world, source, &tx).0, "bad_nonce");
     }
     assert_eq!(pool.witness_checks(), OFF_NONCE_CHECK_BUDGET as u64);
+}
+
+/// Post transactions naming a sender whose witness the pool cannot verify before its view: the
+/// first `UNCHECKED_VIEW_BUDGET_PER_PEER` of a peer build the view, the rest are answered
+/// `view_unavailable` without one; another peer and this node's own posts are judged as ever.
+fn views_are_bounded_for_each_peer(
+    pool: &mut heartwood_pool::Pool,
+    world: &mut World,
+    sender: &Actor,
+    nonce: u64,
+) {
+    let mut n = 0u128;
+    let mut junk = |world: &World| {
+        n += 1;
+        under_another_key(world, sender, nonce, n)
+    };
+    let built = pool.views_built();
+    for k in 0..UNCHECKED_VIEW_BUDGET_PER_PEER {
+        let tx = junk(world);
+        let (reason, _) = answer(pool, world, peer(1), &tx);
+        assert_ne!(reason, "view_unavailable", "refusal {k}");
+    }
+    let spent = pool.views_built();
+    assert_eq!(spent, built + UNCHECKED_VIEW_BUDGET_PER_PEER as u64);
+    for _ in 0..8 {
+        let tx = junk(world);
+        let (reason, attributable) = answer(pool, world, peer(1), &tx);
+        assert_eq!(reason, "view_unavailable");
+        assert!(!attributable);
+    }
+    assert_eq!(pool.views_built(), spent, "no view was built");
+    for source in [peer(2), Source::Local] {
+        let tx = junk(world);
+        let (reason, _) = answer(pool, world, source, &tx);
+        assert_ne!(reason, "view_unavailable");
+    }
+    assert_eq!(pool.views_built(), spent + 2);
+    // A new tip starts the count again.
+    world.advance(1);
+    let tx = junk(world);
+    let (reason, _) = answer(pool, world, peer(1), &tx);
+    assert_ne!(reason, "view_unavailable");
+}
+
+#[test]
+fn a_peer_has_a_bound_on_the_views_built_for_a_sender_without_a_record() {
+    let mut world = World::new();
+    let (a, b) = (Actor::new(), Actor::new());
+    world.fund(a.address, 100 * ONE_ROOT);
+    let dir = TempDir::new("budgets-views-keyless");
+    let mut pool = pool_in(&dir, |_| {});
+    let first = world.transfer(&a, 1, b.address, ONE_ROOT);
+    post_from(&mut pool, &mut world, peer(3), &first).expect("a first transaction");
+    views_are_bounded_for_each_peer(&mut pool, &mut world, &a, 3);
+    // The sender's own next transaction is admitted from a peer that has its share.
+    let next = world.transfer(&a, 2, b.address, ONE_ROOT);
+    post_from(&mut pool, &mut world, peer(2), &next).expect("the sender's next transaction");
+}
+
+#[test]
+fn a_peer_has_a_bound_on_the_views_built_for_a_sender_with_a_key_change_pending() {
+    let mut world = World::new();
+    let (a, b) = (Actor::new(), Actor::new());
+    world.activate(&a, 100 * ONE_ROOT);
+    let dir = TempDir::new("budgets-views-rotation");
+    let mut pool = pool_in(&dir, |_| {});
+    let fresh = key();
+    let rotation = world.tx(&a, 2, &|builder| {
+        builder
+            .key_rotate(
+                RotateTarget::Account,
+                builder.prove(KeyRole::Account, &fresh).expect("proof"),
+            )
+            .expect("a rotation")
+    });
+    post_from(&mut pool, &mut world, peer(3), &rotation).expect("a rotation");
+    views_are_bounded_for_each_peer(&mut pool, &mut world, &a, 3);
+    let genuine = world.make(a.address, 3, &[(0, &fresh)], None, &|builder| {
+        builder
+            .transfer(&[(b.address, Amount::new(ONE_ROOT))])
+            .expect("a transfer")
+    });
+    post_from(&mut pool, &mut world, peer(2), &genuine).expect("the sender's next transaction");
+}
+
+#[test]
+fn a_sender_with_nothing_held_costs_no_view_and_no_share() {
+    let mut world = World::new();
+    let (a, b) = (Actor::new(), Actor::new());
+    world.fund(a.address, 100 * ONE_ROOT);
+    let dir = TempDir::new("budgets-views-empty");
+    let mut pool = pool_in(&dir, |_| {});
+    for n in 0..UNCHECKED_VIEW_BUDGET_PER_PEER as u128 + 8 {
+        let junk = under_another_key(&world, &a, 2, n);
+        let (reason, _) = answer(&mut pool, &mut world, peer(1), &junk);
+        assert_eq!(reason, "bad_nonce", "refusal {n}");
+    }
+    assert_eq!(pool.views_built(), 0);
+    let first = world.transfer(&a, 1, b.address, ONE_ROOT);
+    post_from(&mut pool, &mut world, peer(1), &first).expect("the sender's first transaction");
 }

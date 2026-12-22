@@ -178,6 +178,16 @@ pub(crate) fn refusal_budget_spent() -> Refusal {
     )
 }
 
+/// The refusal of a peer that has had its share of views built at this tip for transactions whose
+/// witness was not verified first: no view is built.
+pub(crate) fn unchecked_views_spent() -> Refusal {
+    Refusal::new(
+        PoolCode::Retry,
+        "view_unavailable",
+        "view_unavailable: this peer's transactions needed too many views at this tip; send it again later",
+    )
+}
+
 /// The refusal of evidence from a peer whose verifications failed too often at this block: the
 /// witnesses are not verified.
 pub(crate) fn evidence_budget_spent() -> Refusal {

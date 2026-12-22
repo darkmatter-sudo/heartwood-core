@@ -1,7 +1,7 @@
-//! The bounds the pool puts on the signature checks it runs for a refusal: where a batch came
-//! from, the checks a peer may have failed at one block, and the witness checks of transactions
-//! that cannot be admitted at one tip (`docs/spec/operations.md` section 3). They are rules of
-//! the pool, not of a block.
+//! The bounds the pool puts on the work it does to refuse an entry: where a batch came from, the
+//! checks a peer may have failed at one block, the witness checks of transactions that cannot be
+//! admitted at one tip, and the views a peer may have built for transactions whose witness was not
+//! verified first (`docs/spec/operations.md` section 3). They are rules of the pool, not of a block.
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -16,6 +16,13 @@ pub const OFF_NONCE_CHECK_BUDGET: usize = 64;
 
 /// How many of those one peer may use at one tip.
 pub const OFF_NONCE_CHECK_BUDGET_PER_PEER: usize = 16;
+
+/// How many views one peer may make the pool build at one tip for transactions whose witness was
+/// not verified first (a sender without a record, one with a key change pending, a nonce past the
+/// bound above) and whose sender has transactions held; beyond it the pool answers `view_unavailable`
+/// (`Retry`) without building the view. Without this bound the refusals of such transactions are
+/// not counted against their sender, and nothing else would limit the views they cost.
+pub const UNCHECKED_VIEW_BUDGET_PER_PEER: usize = 32;
 
 /// The peers whose counts are kept at once; a peer beyond them is treated as having spent its
 /// budget.
@@ -86,6 +93,33 @@ impl OffNonceChecks {
     }
 }
 
+/// The views built for transactions whose witness was not verified first, for each peer at the tip
+/// being judged.
+#[derive(Debug, Default)]
+pub(crate) struct UncheckedViews {
+    tip: u32,
+    peers: PeerCounts,
+}
+
+impl UncheckedViews {
+    /// Take one view for a transaction from `source` at `tip`: whether the peer has one left. This
+    /// node's own posts are never limited.
+    pub(crate) fn take(&mut self, source: Source, tip: u32) -> bool {
+        let Source::Peer(peer) = source else {
+            return true;
+        };
+        if self.tip != tip {
+            self.tip = tip;
+            self.peers.clear();
+        }
+        if self.peers.spent(&peer, UNCHECKED_VIEW_BUDGET_PER_PEER) {
+            return false;
+        }
+        self.peers.add(peer);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +147,18 @@ mod tests {
         }
         assert!(!checks.take(Source::Local, 3));
         assert!(!checks.take(peer(9), 3));
+    }
+
+    #[test]
+    fn a_peer_has_its_share_of_views_at_a_tip_and_this_node_has_no_bound() {
+        let mut views = UncheckedViews::default();
+        for _ in 0..UNCHECKED_VIEW_BUDGET_PER_PEER {
+            assert!(views.take(peer(1), 5));
+        }
+        assert!(!views.take(peer(1), 5));
+        assert!(views.take(peer(2), 5), "another peer's share is its own");
+        assert!(views.take(Source::Local, 5));
+        assert!(views.take(peer(1), 6), "a new tip");
     }
 
     #[test]

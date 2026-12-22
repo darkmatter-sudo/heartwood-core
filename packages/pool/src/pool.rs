@@ -46,7 +46,7 @@ use heartwood_transactions::pool_query::{
 };
 
 use crate::admission::{self, Judgement};
-use crate::check_budgets::{OffNonceChecks, Source};
+use crate::check_budgets::{OffNonceChecks, Source, UncheckedViews};
 use crate::errors::{AddError, PoolCode, Refusal, StorageError};
 use crate::evidence_checks::EvidenceChecks;
 use crate::index::{Index, Pooled, Walk, escrow_claim_ids};
@@ -305,6 +305,9 @@ pub struct Pool {
     views_built: AtomicU64,
     /// The witness checks left at the tip for transactions whose nonce is not their sender's next.
     off_nonce: OffNonceChecks,
+    /// The views each peer has had built at the tip for transactions whose witness was not
+    /// verified first.
+    unchecked_views: UncheckedViews,
     /// How many witnesses the pool has verified before a sender's view.
     witness_checks: u64,
 }
@@ -323,6 +326,7 @@ impl Pool {
             refusals_tip: 0,
             views_built: AtomicU64::new(0),
             off_nonce: OffNonceChecks::default(),
+            unchecked_views: UncheckedViews::default(),
             witness_checks: 0,
         })
     }
@@ -587,6 +591,15 @@ impl Pool {
         }
         if self.refusals.get(&sender).copied().unwrap_or(0) >= REFUSAL_BUDGET {
             return refused(Some(id), admission::refusal_budget_spent());
+        }
+        // Refusals of a transaction whose witness was not verified first are not counted against
+        // its sender, so the views built for the sender's held queue are bounded for the peer.
+        if !witness_checked
+            && !alone
+            && self.index.queue_len(&sender) > 0
+            && !self.unchecked_views.take(source, ctx.tip())
+        {
+            return refused(Some(id), admission::unchecked_views_spent());
         }
         if let Err(refusal) = self.judge(&transaction, alone, witness_checked, online, ctx, views) {
             if witness_checked && !stale && !refusal.attributable {
