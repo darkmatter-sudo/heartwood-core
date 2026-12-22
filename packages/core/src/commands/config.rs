@@ -401,7 +401,11 @@ mod tests {
             ..flags(&[1], vec![])
         };
         // --force replaces a whole key file and has no meaning beside a pending key.
-        let forced = |f: Forger| Forger { force: true, consensus_keystore: Vec::new(), ..f };
+        let forced = |f: Forger| Forger {
+            force: true,
+            consensus_keystore: Vec::new(),
+            ..f
+        };
         let sealed = Forger {
             next_consensus_keystore: Some("k4.json".into()),
             ..flags(&[1], vec![])

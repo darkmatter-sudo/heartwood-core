@@ -896,7 +896,10 @@ mod tests {
         let stamp = ReleaseTag::parse("v0.1.0-testnet.3").unwrap();
         assert!(matches!(step, Step::UpToDate(tag) if tag == stamp));
         let line = line.unwrap();
-        assert!(line.starts_with("the channel is behind this binary"), "{line}");
+        assert!(
+            line.starts_with("the channel is behind this binary"),
+            "{line}"
+        );
         let refused = plain_step(behind(), false).unwrap_err();
         assert!(refused.contains("--yes to downgrade"), "{refused}");
         let stale = plain_step(Err(UpdateError::Unstamped("v0.1.0-testnet.2".into())), true);

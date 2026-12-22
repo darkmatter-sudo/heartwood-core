@@ -105,7 +105,9 @@ pub fn not_read_from_file(name: &str) -> Option<&'static str> {
         return Some(PATH_HOW);
     }
     let set = ["TOKEN", "NETWORK_NAME", "ENV"];
-    let found = REMOVED_VARIABLES.iter().find(|(key, _)| set.contains(key) && *key == suffix);
+    let found = REMOVED_VARIABLES
+        .iter()
+        .find(|(key, _)| set.contains(key) && *key == suffix);
     found.map(|(_, how)| *how)
 }
 
@@ -328,14 +330,24 @@ mod tests {
         for kind in ["DATA", "CONFIG", "CACHE", "LOG", "TEMP"] {
             let how = not_read_from_file(&format!("HEARTWOOD_PATH_{kind}")).unwrap();
             assert!(how.contains("process's environment"), "{how}");
-            let old = replacement_for(&format!("CORE_PATH_{kind}")).unwrap().to_string();
-            assert!(old.ends_with(how) && old.contains("not read it from .env"), "{old}");
+            let old = replacement_for(&format!("CORE_PATH_{kind}"))
+                .unwrap()
+                .to_string();
+            assert!(
+                old.ends_with(how) && old.contains("not read it from .env"),
+                "{old}"
+            );
         }
         let token = not_read_from_file("HEARTWOOD_TOKEN").unwrap();
         assert!(token.contains("--token"), "{token}");
         assert!(not_read_from_file("HEARTWOOD_NETWORK_NAME").is_some());
         assert!(not_read_from_file("HEARTWOOD_ENV").is_some());
-        for read in ["HEARTWOOD_P2P_PORT", "HEARTWOOD_API_HOST", "HEARTWOOD_PATH_X", "PATH_DATA"] {
+        for read in [
+            "HEARTWOOD_P2P_PORT",
+            "HEARTWOOD_API_HOST",
+            "HEARTWOOD_PATH_X",
+            "PATH_DATA",
+        ] {
             assert_eq!(not_read_from_file(read), None, "{read}");
         }
         assert_eq!(

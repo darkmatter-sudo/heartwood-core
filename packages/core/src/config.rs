@@ -945,13 +945,22 @@ mod tests {
     #[test]
     fn a_broken_config_file_or_a_missing_network_names_the_file() {
         let tree = crate::app::testing::Tree::new("config-json-broken");
-        let vars = vec![("HEARTWOOD_PATH_CONFIG".to_owned(), tree.config().display().to_string())];
-        let (home, cwd) = (tree.root.path().join("home"), tree.root.path().to_path_buf());
+        let vars = vec![(
+            "HEARTWOOD_PATH_CONFIG".to_owned(),
+            tree.config().display().to_string(),
+        )];
+        let (home, cwd) = (
+            tree.root.path().join("home"),
+            tree.root.path().to_path_buf(),
+        );
         let load = || Base::load(Role::Relay, (None, None), None, (&vars, &home, &cwd));
         let file = tree.config().join("config.json");
         let missing = load().unwrap_err();
         let named = missing.strip_prefix("no network: pass --network or set it in ");
-        assert!(named.is_some_and(|path| path.ends_with("config.json")), "{missing}");
+        assert!(
+            named.is_some_and(|path| path.ends_with("config.json")),
+            "{missing}"
+        );
         for text in ["{\n", r#"{"network": 27668}"#] {
             fs::write(&file, text).unwrap();
             let refused = load().unwrap_err();
@@ -967,13 +976,24 @@ mod tests {
     fn a_directory_variable_in_the_env_file_is_named_in_a_warning_and_moves_nothing() {
         let tree = crate::app::testing::Tree::new("env-path-unread");
         let elsewhere = tree.root.path().join("bigdisk");
-        let line = format!("HEARTWOOD_PATH_DATA={}\nHEARTWOOD_TOKEN=x\n", elsewhere.display());
+        let line = format!(
+            "HEARTWOOD_PATH_DATA={}\nHEARTWOOD_TOKEN=x\n",
+            elsewhere.display()
+        );
         fs::write(tree.config().join(".env"), line).unwrap();
         let config = tree.load();
         assert_eq!(config.paths.data, tree.root.path().join("data"));
-        let unread: Vec<_> = config.warnings.iter().filter(|w| w.contains(".env")).collect();
+        let unread: Vec<_> = config
+            .warnings
+            .iter()
+            .filter(|w| w.contains(".env"))
+            .collect();
         assert_eq!(unread.len(), 2, "{:?}", config.warnings);
-        assert!(unread[0].starts_with("HEARTWOOD_PATH_DATA in "), "{}", unread[0]);
+        assert!(
+            unread[0].starts_with("HEARTWOOD_PATH_DATA in "),
+            "{}",
+            unread[0]
+        );
         assert!(unread[0].contains("process's environment"), "{}", unread[0]);
         assert!(unread[1].contains("--token"), "{}", unread[1]);
     }
