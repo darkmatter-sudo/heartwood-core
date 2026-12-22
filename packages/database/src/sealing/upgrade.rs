@@ -1,6 +1,7 @@
 //! A stopped pair. An interrupted primary commit is recoverable, the opposite order is refused.
 //! The caller holds all process locks from inspection through binary replacement.
-use super::{INDEX_SCHEMA_STEP, INDEX_VERSION, SEALED_INDEX_VERSION, rows::bad, schema};
+use super::{INDEX_SCHEMA_STEP, rows::bad, schema};
+use super::{INDEX_VERSION as PLAIN, SEALED_INDEX_VERSION as SEALED};
 use crate::{DatabaseError, Settings, connection, read};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::{
@@ -39,16 +40,13 @@ fn versions(data: &Path, activation: u32) -> Result<(u32, u32)> {
     let derived = inspect(&index(data))?;
     let p = primary.as_ref().map(version).transpose()?.unwrap_or(0);
     let i = derived.as_ref().map(version).transpose()?.unwrap_or(0);
-    if p == 4 && i == SEALED_INDEX_VERSION {
+    if p == 4 && i == SEALED {
         return Err(bad("reversed upgrade: primary must precede index"));
     }
     if activation == 0
         || (primary.is_some() && p == 0)
         || (derived.is_some() && i == 0)
-        || !matches!(
-            (p, i),
-            (0, 0) | (4, 0 | INDEX_VERSION) | (5, 0 | INDEX_VERSION | SEALED_INDEX_VERSION)
-        )
+        || !matches!((p, i), (0, 0) | (4, 0 | PLAIN) | (5, 0 | PLAIN | SEALED))
     {
         return Err(bad("unsupported store pair"));
     }
@@ -56,12 +54,12 @@ fn versions(data: &Path, activation: u32) -> Result<(u32, u32)> {
         && p == 5
     {
         schema::check_schema(c, activation)?;
-        if i == INDEX_VERSION && schema::cursor(c)? != 0 {
+        if i == PLAIN && schema::cursor(c)? != 0 {
             return Err(bad("sealed primary with legacy index"));
         }
     }
     if let Some(c) = derived
-        && i == SEALED_INDEX_VERSION
+        && i == SEALED
     {
         let h: u32 = c.query_row(
             "SELECT activation FROM seal_line WHERE singleton=1",
@@ -84,7 +82,7 @@ fn versions(data: &Path, activation: u32) -> Result<(u32, u32)> {
 /// Reject partial conversions before startup can consume state-clear markers.
 pub fn require_ready(data: &Path, activation: u32) -> Result<()> {
     match versions(data, activation)? {
-        (0, 0) | (5, 0 | SEALED_INDEX_VERSION) => Ok(()),
+        (0, 0) | (5, 0 | SEALED) => Ok(()),
         _ => Err(bad(
             "finish the stopped primary-first upgrade before starting",
         )),
@@ -122,13 +120,13 @@ fn step(path: &Path, from: u32, activation: u32) -> Result<()> {
             schema::install(&tx, activation)?;
             schema::check_schema(&tx, activation)?;
         }
-        INDEX_VERSION => {
+        PLAIN => {
             tx.execute_batch(INDEX_SCHEMA_STEP)?;
             tx.execute(
                 "INSERT INTO seal_line VALUES(1,?1,0,zeroblob(32))",
                 [activation],
             )?;
-            tx.pragma_update(None, "user_version", SEALED_INDEX_VERSION)?;
+            tx.pragma_update(None, "user_version", SEALED)?;
         }
         _ => return Err(bad("unexpected upgrade step")),
     }
@@ -251,7 +249,7 @@ impl Upgrade {
         verify: impl FnOnce(&Settings) -> std::result::Result<(), String>,
     ) -> Result<Option<Self>> {
         let prior = versions(data, activation)?;
-        if matches!(prior, (0, 0) | (5, 0 | SEALED_INDEX_VERSION)) {
+        if matches!(prior, (0, 0) | (5, 0 | SEALED)) {
             return Ok(None);
         }
         let path = Settings::in_data_dir(data).path;
@@ -291,7 +289,7 @@ impl Upgrade {
         if derived.is_some() {
             let test = dir.join("restore.sqlite");
             fs::copy(dir.join("index.sqlite"), &test).map_err(io)?;
-            step(&test, INDEX_VERSION, activation)?;
+            step(&test, PLAIN, activation)?;
             {
                 let c = writer(&test)?;
                 integrity(&c)?;
@@ -326,11 +324,11 @@ impl Upgrade {
             }
         }
         for p in plans {
-            if p.prior.1 == INDEX_VERSION {
-                if versions(&p.data, p.activation)? != (5, INDEX_VERSION) {
+            if p.prior.1 == PLAIN {
+                if versions(&p.data, p.activation)? != (5, PLAIN) {
                     return Err(bad("primary must precede index"));
                 }
-                step(&index(&p.data), INDEX_VERSION, p.activation)?;
+                step(&index(&p.data), PLAIN, p.activation)?;
             }
             require_ready(&p.data, p.activation)?;
         }
@@ -360,8 +358,7 @@ mod tests {
           CREATE TABLE stream_events(id INTEGER);",
         )
         .unwrap();
-        c.pragma_update(None, "user_version", INDEX_VERSION)
-            .unwrap();
+        c.pragma_update(None, "user_version", PLAIN).unwrap();
         dir
     }
 
@@ -378,7 +375,7 @@ mod tests {
         let dir = fixture("reversed");
         let pending = dir.join("clear-saved-states.lock");
         fs::write(&pending, b"pending").unwrap();
-        step(&index(&dir), INDEX_VERSION, 23).unwrap();
+        step(&index(&dir), PLAIN, 23).unwrap();
         assert!(
             require_ready(&dir, 23)
                 .unwrap_err()
@@ -405,14 +402,14 @@ mod tests {
             assert!(require_ready(&dir, 23).is_err());
             let p = plan(&dir).unwrap().unwrap();
             let before = if resume { 5 } else { 4 };
-            assert_eq!(versions(&dir, 23).unwrap(), (before, INDEX_VERSION));
+            assert_eq!(versions(&dir, 23).unwrap(), (before, PLAIN));
             Upgrade::apply(&[p]).unwrap();
-            assert_eq!(versions(&dir, 23).unwrap(), (5, SEALED_INDEX_VERSION));
+            assert_eq!(versions(&dir, 23).unwrap(), (5, SEALED));
             assert!(plan(&dir).unwrap().is_none());
             assert!(require_ready(&dir, 24).is_err());
             assert_eq!(
                 version(&writer(&dir.join("before-history-0/index.sqlite")).unwrap()).unwrap(),
-                INDEX_VERSION
+                PLAIN
             );
             fs::remove_dir_all(dir).unwrap();
         }
@@ -441,7 +438,7 @@ mod tests {
             .execute_batch("UPDATE meta SET value=randomblob(8)")
             .unwrap();
         assert!(Upgrade::apply(&[p]).is_err());
-        assert_eq!(versions(&dir, 23).unwrap(), (4, INDEX_VERSION));
+        assert_eq!(versions(&dir, 23).unwrap(), (4, PLAIN));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -449,7 +446,7 @@ mod tests {
     fn rehearsal_refusal_keeps_the_legacy_pair() {
         let dir = fixture("refusal");
         assert!(Upgrade::prepare(&dir, 23, &[0; 32], |_| Err("wrong network".into())).is_err());
-        assert_eq!(versions(&dir, 23).unwrap(), (4, INDEX_VERSION));
+        assert_eq!(versions(&dir, 23).unwrap(), (4, PLAIN));
         fs::remove_dir_all(dir).unwrap();
     }
 }
