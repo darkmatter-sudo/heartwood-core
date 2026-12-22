@@ -4,9 +4,13 @@
 
 #![allow(dead_code, reason = "each test file uses part of the cases")]
 
+use heartwood_cli::Role;
 use heartwood_cli::doctor::DoctorOptions;
 use heartwood_cli::doctor::report::Status;
 use heartwood_cli::doctor::seams::Subject;
+use heartwood_cli::doctor::sources::logs::LineKind;
+use heartwood_cli::doctor::sources::patterns::classify;
+use heartwood_kernel::log::Level;
 
 use crate::doctor_support::FakeView;
 
@@ -23,6 +27,14 @@ pub mod quorum;
 pub mod slots;
 pub mod sync;
 pub mod version;
+
+/// The kinds the reader makes of `lines`, as `role` writes them at `level`: the lines of the node's
+/// own log calls, so that a case reads what the node writes (a line the reader does not know is
+/// left out).
+pub fn classified(role: Role, level: Level, lines: &[&str]) -> Vec<LineKind> {
+    let kinds = lines.iter().filter_map(|line| classify(role, level, line));
+    kinds.collect()
+}
 
 /// One finding a case requires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

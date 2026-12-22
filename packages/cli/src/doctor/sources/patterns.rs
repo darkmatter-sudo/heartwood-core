@@ -17,6 +17,7 @@ use heartwood_kernel::log::Level::{self, Debug, Error, Info, Warning};
 
 use crate::doctor::report::{Id, IdKind};
 use crate::doctor::sources::logs::{LineKind, StartError, carries_outside};
+use crate::doctor::view::{Reason, Source, Unknown};
 use crate::seams::Role::{self, Forger, Relay};
 
 /// One template.
@@ -63,6 +64,7 @@ pub const TEMPLATES: &[Template] = &[
     t("ForkRecoveryStarted", Relay, Info, &["Starting fork recovery"], Some("🍴"), "packages/blockchain/src/fork_recovery.rs"),
     t("ForkDetected", Relay, Warning, &["Fork detected - rolling back ", " to fork at height ", " (", ")"], Some("🔁"), "packages/p2p/src/monitor.rs"),
     t("PeersRefreshedAfterFork", Relay, Info, &["Refreshing ", " after fork"], Some("🍴"), "packages/p2p/src/monitor.rs"),
+    t("BranchSwitched", Relay, Info, &["Switched to another branch after height ", ": ", " block(s) taken back, ", " applied, ", " transaction(s) left to the peers' pools"], None, "packages/blockchain/src/branch.rs"),
     t("BlocksRemoved", Relay, Info, &["Removing ", ". Reset to height ", ""], Some("⚠️"), "packages/blockchain/src/runtime.rs"),
     t("DownloadedBlockNotAccepted", Relay, Warning, &["Downloaded block not accepted"], Some("⚠️ ⚠️ ⚠️"), "packages/blockchain/src/state_machine/actions/sync.rs"),
     t("NoBlocksFromAnyPeer", Relay, Info, &["Could not download any blocks from any peer from height ", ""], Some("⚠️"), "packages/blockchain/src/state_machine/actions/sync.rs"),
@@ -109,6 +111,7 @@ pub const TEMPLATES: &[Template] = &[
     t("SendsAgain", Forger, Info, &["Validator ", " sends block ", " at height ", " again"], None, "packages/forger/src/forger_service.rs"),
     t("QuorumRefused", Forger, Debug, &["The relay's quorum does not allow forging"], None, "packages/forger/src/forger_service.rs"),
     t("WillNotSign", Forger, Warning, &["Validator will not sign: ", ""], None, "packages/forger/src/forger_service.rs"),
+    t("RoundOffClock", Forger, Warning, &["The relay's round is for slot ", ", ", " slots from this forger's own clock (slot ", "): the next check is at most one slot away, and another relay is taken if one is ready"], None, "packages/forger/src/forger_service.rs"),
     t("HeightsOutOfSync", Forger, Warning, &["The NetworkState height (", ") and round height (", ") are out of sync. This indicates delayed blocks on the network"], None, "packages/forger/src/forger_service.rs"),
     t("WaitingForHost", Forger, Warning, &["Waiting for a responsive host"], None, "packages/forger/src/forger_service.rs"),
     t("WaitingForRelayReady", Forger, Info, &["Waiting for relay to become ready"], None, "packages/forger/src/forger_service.rs"),
@@ -121,10 +124,12 @@ pub const TEMPLATES: &[Template] = &[
     t("NoLocalHosts", Forger, Error, &["emitEvent: unable to find any local hosts"], Some("‼️"), "packages/forger/src/client.rs"),
     t("SessionError", Forger, Error, &["", ""], Some("‼️"), "packages/forger/src/client.rs"),
     t("NotAttesting", Forger, Warning, &["Not attesting the relay's status: ", ""], None, "packages/forger/src/attestation.rs"),
+    t("AttestationNotSigned", Forger, Warning, &["Attestation for round ", " not signed: ", ""], None, "packages/forger/src/attestation.rs"),
+    t("AttestationNotSigned", Forger, Debug, &["Attestation for round ", " not signed: ", ""], None, "packages/forger/src/attestation.rs"),
     t("NoStatusToAttest", Forger, Debug, &["The relay gave no status to attest: ", ""], None, "packages/forger/src/attestation.rs"),
     t("AttestationsNotDelivered", Forger, Debug, &["The status attestations were not delivered: ", ""], None, "packages/forger/src/attestation.rs"),
     t("PoolUnavailable", Forger, Warning, &["Could not get unconfirmed transactions from pool"], Some("⚠️"), "packages/forger/src/forger_service.rs"),
-    t("SigningRecordSlow", Forger, Warning, &["Writing the signing record took ", " ms"], None, "packages/forger/src/signing_record.rs"),
+    t("SigningRecordSlow", Forger, Warning, &["Writing the signing record took ", " ms"], None, "packages/forger/src/signing_record_by_key.rs"),
     t("RelayHeightBeyondClock", Forger, Warning, &["The relay reports height ", ", beyond height ", " that this forger's clock allows; the version floor is checked at ", ""], None, "packages/core/src/app/forger.rs"),
     t("StartErrorKeyFileMissing", Forger, Error, &["The ", " file does not exist"], None, "packages/forger/src/errors.rs"),
     t("StartErrorNoKeys", Forger, Error, &["Unable to detect any private keys"], None, "packages/forger/src/errors.rs"),
@@ -137,6 +142,61 @@ pub const TEMPLATES: &[Template] = &[
     t("StartErrorKeyFileInvalid", Forger, Error, &["", " is not valid: ", ""], None, "packages/forger/src/errors.rs"),
     t("StartErrorKeyFileInvalid", Forger, Error, &["", " cannot be read: ", ""], None, "packages/forger/src/errors.rs"),
 ];
+
+/// The files whose log calls the templates were written from and that this tree does not have: the
+/// groups that write them (the sync machine and the fork recovery of the follower, the node thread's
+/// discard and corruption lines, the double-forging detector) are not built. The drift test checks
+/// no template naming one of them, and fails when a file listed here exists, so that its templates
+/// are judged again and the entry goes.
+pub const UNBUILT: &[&str] = &[
+    "packages/blockchain/src/blockchain.rs",
+    "packages/blockchain/src/forger_blocks.rs",
+    "packages/blockchain/src/fork_recovery.rs",
+    "packages/blockchain/src/process_blocks_job.rs",
+    "packages/blockchain/src/processor/unchained.rs",
+    "packages/blockchain/src/state_machine/actions/sync.rs",
+];
+
+/// Templates of lines the node of this tree no longer writes as they are: the start errors of the
+/// key file, the attestation session lines, the API's start lines and the attester's earlier
+/// refusal were rewritten or dropped for the IceRoot formats, and the peer-majority rollback's
+/// lines were dropped with the rollback (the fork choice of the finality release took its place).
+/// The doctor still reads them in the logs of earlier releases. The drift test fails when the
+/// source holds a listed template after all, so that the entry goes.
+pub const STALE: &[&str] = &[
+    "StartErrorKeyFileMissing",
+    "StartErrorNoKeys",
+    "StartErrorKeyFileTooOpen",
+    "StartErrorKeyFileSecrets",
+    "StartErrorKeyFileInvalid",
+    "ApiDisabled",
+    "StartErrorApiHttps",
+    "ApiNotStarted",
+    "AttestationSessionReplaced",
+    "AttestationKeysRepeated",
+    "NotAttesting",
+    "NoStatusToAttest",
+    "AttestationsNotDelivered",
+    "PoolUnavailable",
+    "RelayHeightBeyondClock",
+    "StartErrorSigningRecordOtherNetwork",
+    "ForkDetected",
+    "NotEnoughPeersForHealth",
+    "NoVerifiedPeersForHealth",
+];
+
+/// Whether the node of this tree writes a line of one of `kinds`: a template of it names a file
+/// this tree builds and is not stale. A check never passes on the absence of lines the node does
+/// not write: with none of `kinds` written, the answer is unknown (no line) from `source`.
+pub fn written(kinds: &[&str], source: Source) -> Result<(), Unknown> {
+    let live = |t: &&Template| !UNBUILT.contains(&t.source) && !STALE.contains(&t.kind);
+    let any = TEMPLATES
+        .iter()
+        .filter(live)
+        .any(|t| kinds.contains(&t.kind));
+    any.then_some(())
+        .ok_or(Unknown::new(source, Reason::NoLine))
+}
 
 /// The captures of `pieces` in `text`, or `None` when `text` is not of that shape.
 fn split<'a>(pieces: &[&str], text: &'a str) -> Option<Vec<&'a str>> {
@@ -302,6 +362,7 @@ fn plain(kind: &str) -> Option<(LineKind, bool)> {
         "SessionError" => free(K::SessionError),
         "NoStatusToAttest" => free(K::NoStatusToAttest),
         "AttestationsNotDelivered" => free(K::AttestationsNotDelivered),
+        "AttestationNotSigned" => free(K::AttestationNotSigned),
         _ => None,
     }
 }
@@ -367,6 +428,8 @@ fn build(kind: &str, c: &[&str]) -> Option<LineKind> {
             }
         }
         "ForkDetected" => K::ForkDetected { height: n(1)? },
+        "BranchSwitched" if n(0).is_some() => K::BranchSwitched,
+        "RoundOffClock" if n(1).is_some() => K::RoundOffClock,
         "PeersRefreshedAfterFork" => K::PeersRefreshedAfterFork {
             peers: count(c.first()?)?,
         },

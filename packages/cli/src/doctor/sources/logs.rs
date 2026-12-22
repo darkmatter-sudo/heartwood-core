@@ -96,6 +96,8 @@ pub enum LineKind {
     InSync,
     /// "Starting fork recovery".
     ForkRecoveryStarted,
+    /// "Switched to another branch after height H: ...": the fork choice of this tree.
+    BranchSwitched,
     /// "Fork detected - rolling back ... to fork at height H (...)".
     ForkDetected {
         /// The fork's height.
@@ -241,6 +243,10 @@ pub enum LineKind {
         /// The refused slot is more than one away from the forger's clock.
         far_slot: bool,
     },
+    /// "The relay's round is for slot S, N slots from this forger's own clock ...".
+    RoundOffClock,
+    /// "Attestation for round N not signed: ...".
+    AttestationNotSigned,
     /// "The relay's quorum does not allow forging" (debug): the forger skips the slot.
     QuorumRefused,
     /// "The NetworkState height (A) and round height (B) are out of sync. ...".
@@ -438,6 +444,7 @@ pub fn carries_outside(kind: &LineKind) -> bool {
             | K::EmitFailed
             | K::NodeStops
             | K::NotAttesting { .. }
+            | K::AttestationNotSigned
             | K::NoStatusToAttest
             | K::AttestationsNotDelivered
             | K::NoOpenSocket

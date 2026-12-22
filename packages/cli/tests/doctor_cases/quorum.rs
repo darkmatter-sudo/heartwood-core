@@ -198,6 +198,17 @@ pub fn cases() -> Vec<Case> {
             &[(F, Status::Warn, "not-attesting")],
         ),
         case(
+            "attestation: an attestation not signed, as the forger writes it",
+            check,
+            {
+                let line = "Attestation for round 120 not signed: round 120 is not the forger's round 118, the one before it or the one after it";
+                let kinds = super::classified(Role::Forger, Level::Warning, &[line]);
+                let events = kinds.into_iter().map(|kind| (at(40), kind)).collect();
+                linked(with_log(events), &["127.0.0.1:6002"])
+            },
+            &[(F, Status::Warn, "not-attesting")],
+        ),
+        case(
             "attestation: one replacement per start",
             check,
             sessions(&[("127.0.0.2", "127.0.0.1")], 1),

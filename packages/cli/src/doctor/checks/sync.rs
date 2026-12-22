@@ -9,6 +9,7 @@ use crate::doctor::report::Finding;
 use crate::doctor::report::Status::{Fail, Pass, Warn};
 use crate::doctor::seams::RoleState;
 use crate::doctor::sources::logs::LineKind;
+use crate::doctor::sources::patterns::written;
 use crate::doctor::view::{Reason, Source, Unknown, View};
 use crate::seams::Role;
 
@@ -70,9 +71,17 @@ pub fn forks(input: &CheckInput<'_>) -> Vec<Finding> {
         let log = view.log(Role::Relay)?;
         log.shows(Level::Info)?;
         let (mut forks, mut failures, mut corrupt) = (0u32, 0u32, 0u32);
+        let mut recovering = false;
         for event in &log.events {
             match &event.kind {
-                LineKind::ForkRecoveryStarted => forks += 1,
+                // A fork recovery of an earlier release also logged its removal: one fork.
+                LineKind::BlocksRemoved { .. } if recovering => recovering = false,
+                LineKind::ForkRecoveryStarted
+                | LineKind::BranchSwitched
+                | LineKind::BlocksRemoved { .. } => {
+                    forks += 1;
+                    recovering = event.kind == LineKind::ForkRecoveryStarted;
+                }
                 LineKind::DownloadedBlockNotAccepted
                 | LineKind::NoBlocksFromAnyPeer { .. }
                 | LineKind::NoPeersToDownload
@@ -100,7 +109,11 @@ pub fn forks(input: &CheckInput<'_>) -> Vec<Finding> {
             _ if forks >= FORKS_FAIL => (Log, (Fail, "many")),
             _ if corrupt > 0 => (Log, (Warn, "corruption-logged")),
             _ if forks > 0 || failures > 0 => (Log, (Warn, "some")),
-            _ => (Log, (Pass, "none")),
+            _ => {
+                let kinds = ["ForkRecoveryStarted", "BranchSwitched", "BlocksRemoved"];
+                written(&kinds, Source::RelayLog)?;
+                (Log, (Pass, "none"))
+            }
         };
         Ok((basis, verdict, ints!(forks, failures, minutes)))
     })

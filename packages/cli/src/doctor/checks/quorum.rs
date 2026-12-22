@@ -19,8 +19,9 @@ use crate::doctor::report::Status::{Fail, Pass, Warn};
 use crate::doctor::report::{Fact, Finding, keys};
 use crate::doctor::seams::Subject;
 use crate::doctor::sources::logs::{LineKind as K, LogEvent};
+use crate::doctor::sources::patterns::written;
 use crate::doctor::sources::procfs::TcpState;
-use crate::doctor::view::View;
+use crate::doctor::view::{Source, View};
 use crate::seams::Role;
 
 /// The slot length assumed when the chain definition cannot be read.
@@ -107,7 +108,8 @@ pub fn attestation(input: &CheckInput<'_>) -> Vec<Finding> {
             (_, Some(relay_log)) => relay_log.events.as_slice(),
             (_, None) => &[][..],
         };
-        let refusing = |e: &&LogEvent| matches!(e.kind, K::NotAttesting { .. });
+        let refusing =
+            |e: &&LogEvent| matches!(e.kind, K::NotAttesting { .. } | K::AttestationNotSigned);
         let refused: Vec<&LogEvent> = events(Role::Forger).iter().filter(refusing).collect();
         if let Some(last) = refused.last() {
             let values = counted(refused.len(), last.at_ms);
@@ -140,6 +142,7 @@ pub fn attestation(input: &CheckInput<'_>) -> Vec<Finding> {
             findings.push(relay.to(Warn, Log, "replaced", values));
         }
         if findings.is_empty() {
+            written(&["NotAttesting", "AttestationNotSigned"], Source::ForgerLog)?;
             findings.push(out.to(Pass, Socket, "attested", Vec::new()));
         }
         Ok(findings)
