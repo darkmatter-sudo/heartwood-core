@@ -17,8 +17,8 @@ pub(crate) use body::{Body, Row};
 mod tests;
 
 /// The `user_version` of an index with sealed history: schema version 8 with the sealed tables (it
-/// was 7 over schema version 6).
-pub(crate) const VERSION: u32 = 9;
+/// was 7 over schema version 6). The stopped upgrade of the database crate reads the same number.
+pub(crate) const VERSION: u32 = sealing::SEALED_INDEX_VERSION;
 pub(crate) use heartwood_crypto::managers::config::SEALING_HEIGHT;
 
 fn corrupt(error: impl std::fmt::Display) -> IndexError {

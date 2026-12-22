@@ -1,7 +1,7 @@
 # Sealed transaction history v1 · PROVISIONAL
 
 No network selects a sealing height. With the switch absent the node uses the existing
-v4 primary, v6 index, live block codec, API responses and peer protocol. A future network
+v4 primary, v8 index, live block codec, API responses and peer protocol. A future network
 build would have to select a separate milestone. No runtime flag, message, schema number,
 wall clock, tip or election can select that milestone.
 
@@ -53,7 +53,7 @@ bounds. It cannot supply a resendable block. Keep the newest private signing rec
 
 ## Stopped migration
 
-Ordinary starts never step a primary from v4 to v5 or an index from v6 to v7.
+Ordinary starts never step a primary from v4 to v5 or an index from v8 to v9.
 A future configured updater requires an explicit confirmed update to a compatible
 schema. An unconfigured updater cannot perform this migration. Use the configured
 reader for the stopped upgrade before its first start. Stop the roles
@@ -65,8 +65,10 @@ checkpointed files under a new private `before-history-N` directory. It rehearse
 schema changes and primary restore on copies, including the chain identity, applied
 milestones, recovery decisions and external anchor. It checks the index pin, epoch
 and tip. Only after all selected profiles pass does it commit each primary, then each
-index. A v5/v6 interruption can resume while the primary cursor is zero. A v4/v7
-pair is refused before startup can honor a state clear. A failed transition leaves
+index. A v5/v8 interruption can resume while the primary cursor is zero. A v4/v9
+pair is refused before startup can honor a state clear. An index of an earlier version (v6,
+or v7 for a v6 index with sealed history) is not converted: the pair is refused as unsupported,
+and the index is rebuilt (operating.md section 12). A failed transition leaves
 incompatible binaries stopped. Retain the original backup, current external trust and
 private signing records independently. Restore in isolation and check against current
 trust before serving. An executable downgrade cannot recover removed witnesses.

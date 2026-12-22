@@ -18,6 +18,12 @@ pub struct HistoryBlock {
 pub const MARGIN: u32 = 32_400;
 /// Storage schema with a durable seal cursor.
 pub const PRIMARY_VERSION: u32 = 5;
+/// The `user_version` of an index without sealed history: the indexer's schema version. The
+/// indexer and the stopped upgrade both read the two index versions from here.
+pub const INDEX_VERSION: u32 = 8;
+/// The `user_version` of an index with sealed history: an index of [`INDEX_VERSION`] with
+/// [`INDEX_SCHEMA_STEP`] applied. 7 marked an index of version 6 with sealed history.
+pub const SEALED_INDEX_VERSION: u32 = 9;
 /// Extension shared by new and explicitly upgraded indexes.
 pub const INDEX_SCHEMA_STEP: &str = concat!(
     include_str!("history.sql"),
