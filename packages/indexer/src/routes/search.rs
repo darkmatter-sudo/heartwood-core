@@ -14,6 +14,8 @@ use super::request::{
 };
 use super::{Answer, Context, text};
 use crate::writer::Tip;
+use heartwood_crypto::transactions::codec::MEMO_MAX_BYTES;
+use heartwood_crypto::transactions::registry::OperationKind;
 
 /// A WHERE clause under construction: conditions with `?` marks and their values in order.
 #[derive(Default, Clone)]
@@ -439,9 +441,11 @@ struct TxQuery {
     id: Option<[u8; 32]>,
     sender: Option<[u8; 32]>,
     memo: Option<String>,
+    /// A `memo` was given that is longer than a memo can be: a condition no transaction satisfies.
+    long_memo: bool,
     recipient: Option<[u8; 32]>,
-    /// The operation conditions: the account, the asset, the type; `status` and `success` are
-    /// folded into `never`.
+    /// The operation conditions: the account, the asset, the type; `status`, `success` and a type
+    /// that is no operation type are folded into `never`.
     account: Vec<[u8; 32]>,
     /// The `currency` of the request, judged against the index when the query runs.
     asked: Option<AskedCurrency>,
@@ -449,7 +453,7 @@ struct TxQuery {
     asset: Option<[u8; 32]>,
     kind: Option<String>,
     /// A given operation condition no operation can satisfy (`success` false, a status other
-    /// than `SUCCESS`).
+    /// than `SUCCESS`, a type that is no operation type).
     never: bool,
     /// Whether `status` or `success` asked for `SUCCESS` (every operation has it).
     success: bool,
@@ -500,25 +504,47 @@ impl TxQuery {
             Some(Value::Bool(false)) => never = true,
             Some(_) => return Err(fields.bad_json("success")),
         }
+        // A memo longer than a memo can be, or a type that is no operation type, matches no
+        // transaction; neither goes into the search as it came.
+        let memo = fields.text("memo")?;
+        let long_memo = memo.is_some_and(|memo| memo.len() > MEMO_MAX_BYTES);
+        let kind = fields.text("type")?;
+        never |= kind.is_some_and(|kind| !is_operation_type(kind));
         Ok(TxQuery {
             or,
             id,
             sender: address_field(context, fields, "sender")?,
-            memo: fields.text("memo")?.map(str::to_owned),
+            memo: memo.filter(|_| !long_memo).map(str::to_owned),
+            long_memo,
             recipient: address_field(context, fields, "recipient")?,
             account,
             asked,
             asset: None,
-            kind: fields.text("type")?.map(str::to_owned),
+            kind: kind.filter(|kind| is_operation_type(kind)).map(str::to_owned),
             never,
             success,
         })
     }
 
+    /// Whether no transaction can match, so the search has nothing to count: under `and`, one
+    /// condition no transaction satisfies; under `or`, only such conditions.
+    fn matches_nothing(&self) -> bool {
+        let unmatched = self.never || self.long_memo;
+        let other = self.id.is_some()
+            || self.sender.is_some()
+            || self.memo.is_some()
+            || self.recipient.is_some()
+            || !self.account.is_empty()
+            || self.asked.is_some()
+            || self.kind.is_some()
+            || self.success;
+        unmatched && (!self.or || !other)
+    }
+
     /// Whether no block-level transaction can match: under `and`, a sender or a memo is asked
     /// for and a block-level transaction has neither.
     fn never_block_level(&self) -> bool {
-        !self.or && (self.sender.is_some() || self.memo.is_some())
+        !self.or && (self.sender.is_some() || self.memo.is_some() || self.long_memo)
     }
 
     /// A condition that the conditions of [`TxQuery::condition`] imply and that an address index
@@ -572,6 +598,9 @@ impl TxQuery {
             parts.push("t.memo = ?".into());
             args.push(Sql::Text(memo.clone()));
         }
+        if self.long_memo {
+            parts.push("0 = 1".into());
+        }
         if let Some(recipient) = &self.recipient {
             parts.push(format!(
                 "EXISTS (SELECT 1 FROM received r WHERE r.height = t.height
@@ -624,6 +653,12 @@ impl TxQuery {
     }
 }
 
+/// Whether `name` is an operation type the index holds: a type of the registry (the asset group's
+/// included), or a fee, a reward or a donation.
+fn is_operation_type(name: &str) -> bool {
+    OperationKind::from_name(name).is_some() || ["FEE", "REWARD", "DONATION"].contains(&name)
+}
+
 /// The relations a transaction search reads, each as `t`: the stored transactions, and the
 /// block-level transactions (a block with operations of its own, at the position after its last
 /// transaction). They are read apart and merged by the page, so a page costs what it holds and
@@ -659,10 +694,13 @@ pub fn transactions(context: &Context, fields: &Fields) -> Answer {
         }
         // The newest `offset + limit` of each leg are enough to find the page in their merge.
         let wanted = page.offset.saturating_add(page.limit);
-        let (total, mut found) =
+        let (total, mut found) = if query.matches_nothing() {
+            (0, Vec::new())
+        } else {
             legs(connection, &query, &filter, (min, max), wanted, |leg, f| {
                 counted(context, indexed, connection, leg, f)
-            })?;
+            })?
+        };
         // Newest block first, and in a block the later position first: the block-level
         // transaction is after the block's transactions, so it comes first.
         found.sort_by_key(|found| std::cmp::Reverse((found.0, found.1)));
@@ -853,6 +891,7 @@ mod address_tests {
             id: None,
             sender: None,
             memo: None,
+            long_memo: false,
             recipient: None,
             account: Vec::new(),
             asked: None,
@@ -1047,6 +1086,66 @@ mod address_tests {
                     }
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod unmatched_tests {
+    //! A memo longer than a memo can be and a type that is no operation type match nothing: the
+    //! search answers as a search that finds nothing, and counts nothing.
+
+    use crate::reader::tests::remembered;
+    use crate::sealing::tests::support::{BlockSpec, Fixture, actor, genesis_transaction, sign};
+    use heartwood_crypto::transactions::codec::MEMO_MAX_BYTES;
+    use heartwood_primitives::Amount;
+    use serde_json::{Value, json};
+
+    fn search(fixture: &Fixture, fields: Value) -> Value {
+        let reply = fixture.ask("/search/transactions", fields);
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        reply.body
+    }
+
+    #[test]
+    fn a_memo_or_a_type_no_transaction_has_matches_nothing_without_a_count() {
+        let mut fixture = Fixture::new("unmatched");
+        let (alice, bob) = (actor(), actor());
+        let val = *bob.address.as_bytes();
+        let issue = genesis_transaction(&[(&alice, 1_000_000)]);
+        fixture.push(&BlockSpec::new(1, val, vec![issue]));
+        let longest = "m".repeat(MEMO_MAX_BYTES);
+        let pay = sign(&alice, &alice.secret, 1, 1, &longest, |b| {
+            b.transfer(&[(bob.address, Amount::new(7))]).unwrap()
+        });
+        fixture.push(&BlockSpec::new(2, val, vec![pay]));
+        let reader = &fixture.context.reader;
+        // The longest memo is found, and counted.
+        let found = search(&fixture, json!({ "memo": longest }));
+        assert_eq!(found["total_count"], 1);
+        assert_eq!(remembered(reader), 1);
+        let too_long = "m".repeat(MEMO_MAX_BYTES + 1);
+        let none = search(&fixture, json!({ "memo": "absent" }));
+        assert_eq!(none["total_count"], 0);
+        let counted = remembered(reader);
+        for (fields, like) in [
+            (json!({ "memo": too_long }), &none),
+            (json!({ "type": "NOT_A_TYPE" }), &none),
+            (json!({ "memo": too_long, "type": "TRANSFER" }), &none),
+            (json!({ "operator": "or", "memo": too_long }), &none),
+            (json!({ "operator": "or", "type": "NOT_A_TYPE" }), &none),
+        ] {
+            assert_eq!(search(&fixture, fields.clone()), *like, "{fields}");
+            assert_eq!(remembered(reader), counted, "{fields}");
+        }
+        // Under `or` the other conditions still hold.
+        let transfer = search(&fixture, json!({ "operator": "or", "type": "TRANSFER" }));
+        assert_eq!(transfer["total_count"], 1);
+        for fields in [
+            json!({ "operator": "or", "type": "TRANSFER", "memo": too_long }),
+            json!({ "operator": "or", "type": "TRANSFER", "status": "FAILED" }),
+        ] {
+            assert_eq!(search(&fixture, fields.clone()), transfer, "{fields}");
         }
     }
 }
