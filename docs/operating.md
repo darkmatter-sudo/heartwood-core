@@ -2330,6 +2330,10 @@ These are for recovery only, and act on the relay. None of them touches the forg
   `heartwood-blockchain` entry in `app.json` allows (10,000 by default) is refused before anything is deleted:
   `The rollback is refused: it removes <n> blocks, more than databaseRollback.maxBlockRewind (<max>) ...`;
   raise the bound there for a longer rollback. The same bound holds for a rollback that `heartwood update` offers.
+  A rollback is one transaction, so one that is refused or fails leaves the store untouched; by default it removes
+  at most 10,000 blocks. Raising `maxBlockRewind` makes that one transaction larger, and SQLite's write-ahead log
+  of it (beside the store in `<data>/database`) needs free disk space to match until the rollback ends.
+  `databaseRollback.steps` is accepted and checked (a whole number of at least 1) but not read.
   Both `snapshot rollback` and `state clear` keep the applied milestone entries at or below the tip they leave. On
   a relay that enforces finality the next start compares them with `crypto/milestones.json` and refuses to start
   when an entry at or below that tip has changed, naming its height; an entry above it may change. Both commands

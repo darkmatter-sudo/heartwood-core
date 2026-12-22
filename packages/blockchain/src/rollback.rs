@@ -457,7 +457,9 @@ fn by_slot(
 }
 
 /// Carry out `plan` in one transaction: the rows above the target and the state tables, then the
-/// commit. The next start replays the state over the blocks that are left.
+/// commit. The next start replays the state over the blocks that are left. The transaction is not
+/// split (`databaseRollback.steps` is not read), so a rollback that fails leaves the store as it
+/// was; its size is bounded by `databaseRollback.maxBlockRewind` ([`within_bound`]).
 pub fn roll_back(store: &mut ChainStore, plan: &RollbackPlan) -> Result<Rolled, RollbackRefusal> {
     let mut writer = store.begin()?;
     writer.delete_blocks_above(plan.target)?;
