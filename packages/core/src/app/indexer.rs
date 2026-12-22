@@ -427,7 +427,8 @@ impl Indexing {
 /// What the indexer reads of its relay at one moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Heard {
-    /// A fresh answer: when it came (Unix ms) and the height it named.
+    /// A fresh answer: when it came (a monotonic reading,
+    /// [`heartwood_kernel::Clock::monotonic_ms`]) and the height it named.
     Tip(i64, u32),
     /// The relay answered recently with no error since, and that answer waits for its full
     /// verification (the probe [`super::relay::Monitor::recheck_stale_relay`] makes): what was
@@ -453,6 +454,12 @@ fn heard(peer: &heartwood_p2p::peer::Peer, now_ms: i64) -> Heard {
     }
 }
 
+/// The time of day (Unix ms) of an answer that came at the monotonic reading `ping`, told at the
+/// wall time `wall` and the monotonic reading `monotonic`: the wall time less the time since.
+fn answered_at(ping: i64, wall: i64, monotonic: i64) -> i64 {
+    wall.saturating_sub(monotonic.saturating_sub(ping))
+}
+
 /// Note the relay's tip and whether the indexer's node is synced, once a second, while the
 /// indexer runs: `/indexer/status` reads it. While the relay's answer is being checked again
 /// ([`Heard::Probing`]) the last note stands, so the status does not show the relay as unknown
@@ -473,7 +480,8 @@ async fn note_relay(
         if last.is_some() {
             monitor.recheck_stale_relay().await;
         }
-        let now = heartwood_kernel::SystemClock.monotonic_ms();
+        let clock = heartwood_kernel::SystemClock;
+        let (now, wall) = (clock.monotonic_ms(), clock.now_ms());
         let heard = relay
             .and_then(|ip| peers.get(ip))
             .map_or(Heard::Lost, |peer| peer.with(|p| heard(p, now)));
@@ -485,7 +493,8 @@ async fn note_relay(
         if let Heard::Tip(ping, height) = heard
             && contact != Some(ping)
         {
-            heartwood_kernel::info!("Indexer relay answered at {ping} Unix ms, height {height}");
+            let at = answered_at(ping, wall, now);
+            heartwood_kernel::info!("Indexer relay answered at {at} Unix ms, height {height}");
             contact = Some(ping);
         }
         if last != seen {
@@ -553,6 +562,17 @@ mod tests {
         peer.sequential_errors = 0;
         let late = now - 1_000 + heartwood_p2p::peer::RECENTLY_PINGED_MS;
         assert_eq!(heard(&peer, late), Heard::Lost);
+    }
+
+    #[test]
+    fn the_answer_is_told_at_the_time_of_day_after_a_step_of_the_wall_clock() {
+        // Answered at the monotonic reading 1,000,000, told 500 ms later.
+        let (ping, monotonic) = (1_000_000_i64, 1_000_500_i64);
+        // The wall clock as it started, stepped an hour forward, and an hour back.
+        for step in [0, 3_600_000, -3_600_000] {
+            let wall = monotonic + step;
+            assert_eq!(answered_at(ping, wall, monotonic), wall - 500, "step {step}");
+        }
     }
 
     #[test]
