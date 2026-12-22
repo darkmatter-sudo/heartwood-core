@@ -639,7 +639,10 @@ fn pump(from: PipeReader, into: &Arc<Mutex<Capture>>) -> JoinHandle<()> {
         let (mut reader, mut line) = (BufReader::new(from), Vec::new());
         while let Ok(1..) = (&mut reader).take(CHUNK).read_until(b'\n', &mut line) {
             let mut capture = into.lock().unwrap_or_else(PoisonError::into_inner);
-            let _ = capture.write(&line);
+            if let Err(error) = capture.write(&line) {
+                // The daemon's own stderr is closed: the capture's failure is told in the capture.
+                let _ = capture.write(format!("supervisor: {error}\n").as_bytes());
+            }
             line.clear();
         }
     })
