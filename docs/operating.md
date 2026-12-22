@@ -1258,6 +1258,16 @@ Set `options.clients.trustLoopback` to `true` only where outside clients cannot 
 through an exempt proxy. The exemption covers `127.0.0.1` and `::1`. IPv4-mapped addresses
 are treated as their IPv4 addresses.
 
+The edge in front of an indexer should limit the number of requests each client address has in
+flight, and how long a request may take, as well as the rate of requests. A rate limit alone does
+not keep a few slow reads from holding the indexer's four read connections. With
+`options.clients.trustLoopback` off, all users of a same-machine proxy are one client to the
+indexer (3 requests in flight and one heavy read between them), so the edge's per-address limits
+are what keeps one user from using that share. With it on, the indexer applies no per-client bound
+to the proxy, and the edge's limits are the only fairness; the indexer then protects only itself
+(32 requests, 2 heavy reads and 4 read connections in all). Serve routes that many users ask for
+the same way (lists, holders) from an edge cache when the edge has one.
+
 The shipped profile asks the relay once at boot (`skipDiscovery`) and keeps the follower's retry on: it
 sets `minimumNetworkReach` to 1, the number of relays in `peers.json`, and does not set
 `ignoreMinimumNetworkReach`. A relay answers peers as not ready until its own boot has ended, so an
