@@ -1097,7 +1097,10 @@ CHECKS=(
     # forging passed over and told once a run, a keyless call first on a link whose calls were answered, the relay's
     # refusal of a key's hello named once for each relay and key, the first-start refusal of a key not in force told,
     # and a lasting attestation failure told once a minute; it measures 5,382, nothing trimmed.
-    "heartwood-forger:packages/forger/src !packages/forger/src/malicious.rs:5400"
+    # heartwood-forger goes from 5,400 to 5,500 for the slot check's read of the relay's network state outside the
+    # own slots (#227): when the loop comes to a relay, then once a round, never twice within 30 s, with the pass-over
+    # and its warning once a run, and the link's count of relays; it measures 5,454, nothing trimmed.
+    "heartwood-forger:packages/forger/src !packages/forger/src/malicious.rs:5500"
     "heartwood-forger loop and relay client:packages/forger/src/forger_service.rs packages/forger/src/client.rs packages/forger/src/deadlines.rs:"
     "heartwood-forger forging, keys, record and attester:packages/forger/src/signing_record.rs packages/forger/src/attestation.rs:"
     "heartwood-forger malicious mode (malicious feature only; listed apart):packages/forger/src/malicious.rs:"
