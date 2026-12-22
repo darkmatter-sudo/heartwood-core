@@ -581,8 +581,39 @@ impl Run {
         let timeout = self.update.sync_timeout;
         if current {
             prepare()?;
-            lifecycle::execute(&plan, &ops, timeout, say).map_err(message)?;
-            return Ok(names);
+            // On the release installed, a relay or core left running is waited for before its
+            // forger stops, so that no forger is stopped that cannot start again; a relay or core
+            // restarted itself keeps the order of the plan, its forger stopped first.
+            lifecycle::check_sync_readable(&plan, &ops)?;
+            let left = |s: &lifecycle::Step| matches!(s, lifecycle::Step::WaitSynced(i) if !chosen.iter().any(|k| k.instance == *i));
+            let (waits, plan): (Vec<_>, Vec<_>) = plan.into_iter().partition(left);
+            for i in waits.iter().filter_map(|s| match s {
+                lifecycle::Step::WaitSynced(i) => Some(i),
+                _ => None,
+            }) {
+                let waited = lifecycle::wait_synced(i, &ops, timeout, false);
+                say(waited
+                    .map_err(|why| format!("{why}: nothing was stopped"))?
+                    .line(&i.name()));
+            }
+            // A forger left stopped after all is named with the command that starts it.
+            let start = |i: &Instance| {
+                let unit = heartwood_cli::systemctl::unit_of(i).ok().flatten();
+                update_run::forger_start_command(i, unit.as_ref(), ops.file(i))
+            };
+            return lifecycle::execute(&plan, &ops, timeout, say)
+                .map_err(|mut e| {
+                    let left = |i: &&Instance| {
+                        i.role == Role::Forger && e.left_stopped.contains(&i.name())
+                    };
+                    let starts = plan.iter().filter_map(|s| match s {
+                        lifecycle::Step::Start(i) => Some(i),
+                        _ => None,
+                    });
+                    e.forger_recovery = starts.filter(left).map(start).collect();
+                    e.to_string()
+                })
+                .map(|()| names);
         }
         let ops = UpdateRun {
             ops,

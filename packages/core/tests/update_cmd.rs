@@ -2372,7 +2372,7 @@ fn a_role_flag_at_a_terminal_on_the_current_release_restarts_a_running_relay_bes
 }
 
 #[test]
-fn a_relay_flag_on_the_current_release_restarts_its_forger_on_an_earlier_build_and_names_it_stopped()
+fn a_relay_or_forger_flag_on_the_current_release_waits_for_a_running_relay_before_it_stops_the_forger()
  {
     let home = Home::new("up-to-date-relay-old-forger");
     let pass = home.sealed_node_key();
@@ -2380,34 +2380,55 @@ fn a_relay_flag_on_the_current_release_restarts_its_forger_on_an_earlier_build_a
     home.start("relay", &pass);
     home.start("forger", &pass);
     home.channel(TAG, -86_400, 180);
-    let update = || {
-        let flags = ["--yes", "--restart-relay", "--sync-timeout", "2s"];
+    let update = |flag: &str| {
+        let flags = ["--yes", flag, "--sync-timeout", "2s"];
         let mut cmd = home.updater(&[&flags[..], &["--passphrase-file", &pass]].concat());
         cmd.env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
             .output()
             .unwrap()
     };
     let (relay, forger) = ("heartwood-testnet-relay", "heartwood-testnet-forger");
-    // The relay runs the installed release and its forger an earlier one: the forger is stopped
-    // and waits for the relay's sync, which the stub relay never reaches; the relay is left.
+    // The relay runs the installed release and its forger an earlier one. The relay, left running,
+    // is waited for before the forger stops; the stub relay never gets in sync, so nothing stops.
     runs_version(&home, "forger", "0.1.0");
-    let before = home.pid("relay");
-    let out = update();
-    refused(&out, 1, &format!("{relay} not synced after 2s"));
+    let before = (home.pid("relay"), home.pid("forger"));
+    for flag in ["--restart-relay", "--restart-forger"] {
+        let out = update(flag);
+        refused(&out, 1, &format!("{relay} not synced after 2s"));
+        refused(&out, 1, "nothing was stopped");
+        let stdout = text(&out.stdout);
+        if flag == "--restart-relay" {
+            let left = format!("not restarted: {relay}: it already runs the installed release");
+            assert!(stdout.contains(&left), "{stdout}");
+        }
+        assert!(stdout.contains(&format!("restart: {forger}")), "{stdout}");
+        assert!(!stdout.contains(&format!("stopped {forger}")), "{stdout}");
+        assert!(
+            !text(&out.stderr).contains("left stopped"),
+            "{}",
+            text(&out.stderr)
+        );
+        assert_eq!((home.pid("relay"), home.pid("forger")), before);
+        assert_eq!(home.status("forger"), "online");
+    }
+    // A relay that is restarted itself stops its forger first, as on a new release; the forger it
+    // leaves stopped is named with the command that starts it.
+    runs_version(&home, "relay", "0.1.0");
+    let out = update("--restart-relay");
+    refused(&out, 1, &format!("left stopped: {forger}"));
+    let start = format!(
+        "start the forger with `heartwood forger start --token heartwood --network testnet --passphrase-file {pass}`"
+    );
+    refused(&out, 1, &start);
     let stdout = text(&out.stdout);
-    let left = format!("not restarted: {relay}: it already runs the installed release");
-    assert!(stdout.contains(&left), "{stdout}");
-    assert!(stdout.contains(&format!("restart: {forger}")), "{stdout}");
-    assert!(stdout.contains(&format!("stopped {forger}")), "{stdout}");
-    assert_eq!(home.pid("relay"), before);
+    assert!(at(&stdout, &format!("stopped {forger}")) < at(&stdout, &format!("stopped {relay}")));
     assert_eq!(home.status("forger"), "stopped");
     // The next run finds the forger that run left stopped, and names it.
-    let out = update();
+    let out = update("--restart-relay");
     let stdout = ok(&out);
     assert!(stdout.contains("up to date"), "{stdout}");
     let stopped = format!("{forger} is not running: update leaves it stopped");
     assert!(stdout.contains(&stopped), "{stdout}");
-    assert_eq!(home.pid("relay"), before);
 }
 
 /// A store on disk for the test network's relay, core and indexer.
