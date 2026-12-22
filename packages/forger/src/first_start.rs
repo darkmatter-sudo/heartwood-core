@@ -126,8 +126,8 @@ pub fn first_block_tip(validator: &str) -> String {
     format!(
         "the validator has no signing record to confirm. The synced relay shows no block. \
          Stop the forger. Only if this validator has never signed on this chain (including unpublished \
-         blocks) and no other forger holds its key, repeat your `heartwood service install --role forger` \
-         or `heartwood forger run` command with `--never-signed {validator}`. For systemd, reload the \
+         blocks) and no other forger holds its key, repeat your `heartwood service install --role forger`, \
+         `heartwood forger run` or `heartwood core run` command with `--never-signed {validator}`. For systemd, reload the \
          manager and restart the unit. Remove the flag after the first signature. If unsure, keep the \
          forger stopped. See https://docs.iceroot.com/validators/start/#6-start-one-forger"
     )

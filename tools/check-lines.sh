@@ -815,7 +815,10 @@ CHECKS=(
     # remedy; it measures 12,312.
     # heartwood-blockchain goes from 12,350 to 12,400 for the hold below an activation the seats announce (the verdict, the
     # gate of a block and of a branch, the follower's pause and the quorum); it measures 12,369.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12400"
+    # heartwood-blockchain goes from 12,400 to 12,450 for a branch the node could not judge yet (the outcome of its own,
+    # and the follower's retry at the slot's start or after a doubling wait instead of the ten-minute abandon); it
+    # measures 12,427, nothing trimmed.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12450"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
@@ -881,7 +884,10 @@ CHECKS=(
     # heartwood-p2p goes from 14,850 to 14,950 for the bound on a stranger's evictions (an attempt waits for room only when
     # every other cap admits it, and the waiting attempts count as its address's and block's sockets) and a crossing
     # address's whole score taken out of its block's; it measures 14,907, nothing trimmed.
-    "heartwood-p2p:packages/p2p/src !packages/p2p/src/testing:14950"
+    # heartwood-p2p goes from 14,950 to 15,000 for a newcomer that keeps waiting for the socket closed for it, a crossing
+    # offence kept out of its block and an IPv6 /64 scored as one address; it measures 14,924, and 14,958 together with
+    # the schedule clause of the hello rule, nothing trimmed.
+    "heartwood-p2p:packages/p2p/src !packages/p2p/src/testing:15000"
     "heartwood-p2p client side:packages/p2p/src/nes packages/p2p/src/transport.rs packages/p2p/src/connector.rs packages/p2p/src/rate_limiter.rs packages/p2p/src/utils packages/p2p/src/peer.rs packages/p2p/src/repository.rs packages/p2p/src/communicator.rs packages/p2p/src/attestation.rs packages/p2p/src/processor.rs packages/p2p/src/scoring.rs packages/p2p/src/verifier.rs packages/p2p/src/nsect.rs packages/p2p/src/monitor.rs packages/p2p/src/chunk_cache.rs packages/p2p/src/download.rs packages/p2p/src/broadcaster.rs packages/p2p/src/seeds.rs packages/p2p/src/diversity.rs packages/p2p/src/options.rs packages/p2p/src/view.rs packages/p2p/src/seams.rs packages/p2p/src/errors.rs packages/p2p/src/lib.rs:"
     "heartwood-p2p TLS profile (wire v2):packages/p2p/src/tls:"
     "heartwood-p2p server transport:packages/p2p/src/server !packages/p2p/src/server/controllers packages/p2p/src/node_services.rs packages/p2p/src/devnet.rs:"
@@ -1030,12 +1036,21 @@ CHECKS=(
     # heartwood-core goes from 13,550 to 13,600 for the update fixes: the refusal of a relay API that is not on loopback,
     # the relay's tip read from its store and the rollback's treatment of a floor only scheduled (with its test seam),
     # and the rollback's check of the binary in place; it measures 13,595.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13600"
+    # heartwood-core goes from 13,600 to 13,650 for the per-client share of the API's submission places; it measures
+    # 13,615, nothing trimmed.
+    # heartwood-core goes from 13,650 to 13,750 for the forger and validator setup fixes: the install's check of the
+    # --never-signed addresses, core run's first-start statements, the refusal that names what a forced key file write
+    # drops, the forger's configuration warnings and the sealed keys opened once by the start commands; it measures
+    # 13,722, nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13750"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
     "heartwood-memlock unsafe module:packages/memlock/src/map.rs:"
-    "heartwood-keystore:packages/keystore/src:900"
+    # heartwood-keystore goes from 900 to 950 for the passphrase file that is a system unit's systemd credential
+    # (root's, group read shown by its access control list, in $CREDENTIALS_DIRECTORY only); it measures 917, nothing
+    # trimmed.
+    "heartwood-keystore:packages/keystore/src:950"
     # heartwood-update has a 1,250-line ceiling (1,247 measured) for offline release verification,
     # archive staging, replacement, rollback and its lock. It was estimated at 1,100 against 1,200.
     # Checking directory writability before stopping services takes it to 1,265 and a ceiling of 1,300.
@@ -1113,6 +1128,9 @@ CHECKS=(
     # stopped or started; it measures 18,567.
     # heartwood-cli goes from 18,600 to 18,650 for a unit's ExecStart read with its drop-ins (the systemd list of drop-ins,
     # the reset of an empty line and the refusal of more than one); it measures 18,636.
+    # heartwood-cli goes from 18,650 to 18,700 for the refusal that names the pending key file's flag and the passphrase
+    # file's own refusal; it measures 18,645, and 18,658 together with a unit's Wants= read with its drop-ins, nothing
+    # trimmed.
     # heartwood-cli goes from 18,650 to 18,700 for one rule of the roles that hold another role's lock (the doctor's
     # roles, the relay's refusals and the pick of a relay, a core or an indexer by start all); it measures 18,661, and
     # 18,670 together with the forger and validator setup fixes, nothing trimmed.

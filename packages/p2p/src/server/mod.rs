@@ -709,7 +709,17 @@ impl Shared {
         if !self.evict_for(ip, waiting.in_subnet()) {
             return Err(refused);
         }
-        let _ = tokio::time::timeout(EVICTION_WAIT, released).await;
+        // Every socket that ends wakes every attempt that waits, and only one of them takes its
+        // place: an attempt that finds no room waits for the next, until the wait is over.
+        let mut over = std::pin::pin!(tokio::time::sleep(EVICTION_WAIT));
+        while tokio::select! { () = released.as_mut() => true, () = over.as_mut() => false } {
+            released.set(self.released.notified());
+            released.as_mut().enable();
+            match self.caps.admit_limited(ip) {
+                Err(CapRefusal::Total) => {}
+                admitted => return admitted,
+            }
+        }
         drop(waiting);
         self.caps.admit_limited(ip)
     }

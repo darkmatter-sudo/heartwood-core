@@ -148,11 +148,12 @@ fn a_branch_that_needs_a_block_at_the_hold_is_refused_with_nothing_changed() {
         .build()
         .expect("a runtime");
     let outcome = (runtime.block_on(node.handle().offer_branch(offer))).expect("an answer");
+    // Not a refusal of the branch: it ends for now, and the follower offers it again later.
     assert_eq!(
         outcome,
-        SwitchOutcome::Refused {
+        SwitchOutcome::NotYet {
             verdict: Verdict::HeldForActivation,
-            code: None
+            slot_start: None
         }
     );
     assert_eq!(node.handle().status().expect("a status"), before);

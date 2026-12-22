@@ -124,6 +124,7 @@ pub fn start(forger: ForgerConfig) -> Result<(), ForgerError> {
         base.token,
         base.network
     );
+    super::relay::log_warnings(&base.warnings);
     crate::selftest::at_start(Role::Forger.name())
         .map_err(|error| ForgerError::SelfTest(error.to_string()))?;
     let _host_locks = take_host_locks(&forger)?;
@@ -661,6 +662,21 @@ fn check_keys_in(
             super::relay::no_terminal(role, flag)
         )));
     }
+    // A started forger dies after its unlock, which its supervisor counts as a failed start only
+    // within a second: each sealed key is opened once here, where the operator is, so that a
+    // wrong passphrase is found now, as the relay's start finds it for the node key.
+    if let (Some(_), Some(file), true) = (started, passphrase_file, needs_passphrase) {
+        let unlock = Unlocker::new(Some(file.to_path_buf()));
+        for validator in config_forger::load(config_dir).map_err(config)? {
+            for key in std::iter::once(&validator.enacted).chain(validator.pending.iter()) {
+                if let KeySecret::Keystore(name) = &key.secret {
+                    let passphrase = unlock.passphrase().map_err(config)?;
+                    KeystoreSigner::open_with_seed(&config_dir.join(name), &passphrase)
+                        .map_err(|why| config(format!("the key file {name}: {why}")))?;
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -669,6 +685,44 @@ mod tests {
     use super::*;
     use crate::app::testing::Scratch;
     use std::net::IpAddr;
+
+    /// A started forger has no terminal and is restarted by its supervisor: a wrong passphrase
+    /// in its file is found by the command that starts it, which opens each sealed key once.
+    #[test]
+    fn a_started_forgers_sealed_keys_are_opened_once_with_the_passphrase_file() {
+        use heartwood_cli::key::{self, Cost, KeyKind, Passphrase};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Scratch::new("forger-started-unlock");
+        let config = dir.path().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        let cost = Cost {
+            memory_mib: 19,
+            iterations: 2,
+        };
+        let pass = Passphrase::from_text("scratch key file");
+        key::new(&config.join("c.key"), KeyKind::MlDsa65, cost, &pass).unwrap();
+        let flags = config_forger::ValidatorFlags {
+            address: Some(Address::from_bytes([1; 32]).to_text(heartwood_primitives::Hrp::Tice)),
+            consensus_keystore: Some("c.key".into()),
+            ..config_forger::ValidatorFlags::default()
+        };
+        config_forger::write(&config, &[flags], false).unwrap();
+        let file = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        };
+        let (right, wrong) = (file("right", "scratch key file"), file("wrong", "another"));
+        let started = Some((Role::Forger, Some("--passphrase-file")));
+        let check = |path: &Path| check_keys_in(&config, "devnet", "t", Some(path), started);
+        let refused = check(&wrong).unwrap_err().to_string();
+        assert!(refused.contains("c.key"), "{refused}");
+        assert!(refused.contains("passphrase is wrong"), "{refused}");
+        check(&right).unwrap();
+        // A forger in the foreground asks at its own start, as before.
+        check_keys_in(&config, "devnet", "t", Some(&wrong), None).unwrap();
+    }
 
     #[test]
     fn the_attestations_announce_the_newest_activation_of_the_milestones_and_none_without_one() {

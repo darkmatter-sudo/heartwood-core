@@ -609,10 +609,13 @@ below the chain, follow [Raise an existing signing record](#raise-an-existing-si
   You assert that each named validator has never signed on this chain, including blocks that
   never reached it. The relay must report itself synced and show no block for the validator.
   An earlier-layout record blocks this path. Name the intended addresses on a multi-validator
-  forger. With no address, the flag covers every validator it holds. The first signature writes
+  forger. With no address, the flag covers every validator it holds. The install refuses an
+  address that is not one of the forger's validators on its network; before `validators.json`
+  exists it warns that it could not check the addresses. The first signature writes
   the signing record. Once the record exists, reinstall the unit without that validator's
   first-start flag and repeat the reload and restart. Keep the record. For foreground operation,
-  use `heartwood forger run --never-signed [ADDRESS,...]` for the first start only.
+  use `heartwood forger run --never-signed [ADDRESS,...]` for the first start only, or, on the
+  core role (section 11), `heartwood core run --never-signed [ADDRESS,...]`.
 
   On v0.1.0-testnet.4 and earlier, start with the installed service stopped.
   Keep `heartwood forger run --never-signed <address>` running until the validator forges its first block.
@@ -1000,8 +1003,10 @@ addresses: `--consensus-keystore FILE` (an encrypted key file of the configurati
 `key new` or `key encrypt`), or, on a development network only, `--consensus-seed SEED` or
 `--consensus-seed-file FILE` (the file must be private to its user and not a link). With none of the
 three, the command generates a seed for each address (also a development network only). `--force`
-replaces a file that is there. The pending key of a validator is added with `--address ADDRESS` and
-`--next-consensus-keystore FILE` or `--next-consensus-seed [SEED]`, and made the enacted key with
+replaces a file that is there: the new file lists only the validators of the command, with no
+pending key, and the refusal without `--force` names what it would drop. The pending key of a
+validator is added with `--address ADDRESS` and `--next-consensus-keystore FILE` (or, on a
+development network only, `--next-consensus-seed [SEED]`), and made the enacted key with
 `--address ADDRESS --promote-consensus-seed` when the chain has enacted it. The command writes the
 file at mode 0600 through a temporary file and a rename and refuses a symbolic link where the file
 should be. With an encrypted key, `validators.json` records the file name and key id. The command
@@ -1075,7 +1080,10 @@ passphrase, the key derived from it and the opened seed are held in pages of the
 is asked to keep out of swap, left out of core files and wiped when the command ends; if the system
 refuses the lock the command goes on and says so once on its error output. A passphrase file is held to
 the rule the key files are: a symbolic link, or a file that its group or others have any permission
-over, is refused. One trailing line end is not part of the passphrase. A new passphrase is at least 8
+over, is refused. One form is accepted for a passphrase file only, never for a key file: the credential
+systemd gives a system unit with `User=` (root's file, mode 0400 with an access control list entry for
+the service's user, shown as 0440). It must be owned by root and group root, have no group write or
+execute bit and no bit for others, and lie directly in the directory `$CREDENTIALS_DIRECTORY` names. One trailing line end is not part of the passphrase. A new passphrase is at least 8
 bytes.
 
 For a service that must start without a person, put the passphrase where the service manager keeps
@@ -1519,7 +1527,7 @@ default devnet block does) should raise `maxSubnetHandshakes` to the node count 
 once. These limits are provisional defaults and will be tuned using public testnet flood telemetry (see
 [hardening.md](hardening.md)).
 
-A relay that a peer asks to judge a fork block that opens a later round (the peer verifier, [finality.md](finality.md) section 7) works within local limits that are set in the code and are not rules of the chain: it rewinds its own copy of the state by at most 5,000 blocks, and never below its finalized height on a network that enforces finality: a question about a block below that height is answered at once as a conflict with local finality ([finality.md](finality.md) section 7, Conflicting peers), with no copy; it makes at most one such copy at a time, and after a copy that took a time `t` it makes no further copy for the longer of one second and ten times `t`, at most sixty seconds; and it turns away the subnet that caused the last copy while another subnet's question is waiting. The fork choice's replay of a candidate branch ([finality.md](finality.md) section 7) has its own bound: one branch at a time, the best claim first; it does not take the verifier's turn, and the verifier's copies do not take its turn. A candidate that ends without the relay reaching its tip is remembered by the id of that tip, in memory only, and is not chosen again for 600 seconds after it ended, whichever peer names it; at most 64 such tips are remembered, the oldest forgotten first, and another tip that the same peer names is judged afresh. Ending a candidate blames no peer: a peer is held to account only for what it served ([finality.md](finality.md) section 7, Bad objects and bad branches), never for a branch that grew too deep, did not link or did not win. Another implementation may choose other limits.
+A relay that a peer asks to judge a fork block that opens a later round (the peer verifier, [finality.md](finality.md) section 7) works within local limits that are set in the code and are not rules of the chain: it rewinds its own copy of the state by at most 5,000 blocks, and never below its finalized height on a network that enforces finality: a question about a block below that height is answered at once as a conflict with local finality ([finality.md](finality.md) section 7, Conflicting peers), with no copy; it makes at most one such copy at a time, and after a copy that took a time `t` it makes no further copy for the longer of one second and ten times `t`, at most sixty seconds; and it turns away the subnet that caused the last copy while another subnet's question is waiting. The fork choice's replay of a candidate branch ([finality.md](finality.md) section 7) has its own bound: one branch at a time, the best claim first; it does not take the verifier's turn, and the verifier's copies do not take its turn. A candidate that ends without the relay reaching its tip is remembered by the id of that tip, in memory only, and is not chosen again for 600 seconds after it ended, whichever peer names it; at most 64 such tips are remembered, the oldest forgotten first, and another tip that the same peer names is judged afresh. A candidate that ends because one of its blocks could not be judged yet is not a failed one: a block whose slot has not started by the relay's clock is fetched again once the slot has started (at most 600 seconds on), and a block the relay could not judge (its signature verifier unavailable) or holds for an activation it does not know is fetched again after one second, a wait that doubles with each such end in a row for the same tip, up to 64 seconds. Ending a candidate blames no peer: a peer is held to account only for what it served ([finality.md](finality.md) section 7, Bad objects and bad branches), never for a branch that grew too deep, did not link or did not win. Another implementation may choose other limits.
 
 ### The other peer-to-peer options
 
@@ -1543,6 +1551,36 @@ them: the node resolves names and keeps time through the host.
 with that id, in both directions, and a connection that does not is refused before any message is
 sent. `hiddenPeers`, `relayRole` and `sentries` build a layout in which a validator's relay stays
 private behind public sentries; they are described in [hardening.md](hardening.md).
+
+### A relay that no other node holds as a peer
+
+A validator's attestation leaves its relay in one way only: in the relay's answer to `getStatus`, which
+other nodes ask only of the peers they hold. A node holds your relay as a peer only after it has pinged
+it back at the P2P port your relay states, and it holds one peer per address. So a relay whose P2P
+port cannot be reached from outside (a closed port, NAT without a forward, a forward to another outside
+port, a second relay behind an address that already has one) can follow the chain, and its forgers forge
+normally, but its validators' attestations reach no other node. Its own API shows them attested; every
+other relay shows no attestation for them, does not count them toward its forging gate, and refuses
+a revoke they send as `validator_offline` (a resigned validator makes no blocks, so others have to admit
+its revoke).
+
+The relay says so in its log. When forgers are linked to it and it holds peers of its own, but no peer
+has asked it for its status for 20 minutes, it warns "No peer has asked this relay for its status for N
+minutes, so the attestations of its N linked validators reach no other node ...", and again at most once
+an hour while that lasts. The next request from a peer is logged at info level as "A peer asked this
+relay for its status again". A relay with no linked forger, or with no peer at all (a development network
+of one node), does not warn.
+
+To fix it, do one of these:
+
+- Make the relay's P2P port reachable from outside at the port it states (`HEARTWOOD_P2P_PORT`): open
+  the host firewall, and on a home connection forward the same outside port to it. Test the port from
+  another machine, not from the relay's own host. Once the port answers, the nodes the relay sends
+  requests to ping it back, hold it as a peer and ask for its status, usually within minutes.
+- Or link the forger to a second relay that is reachable as well (the forger's `relays`, section 9;
+  layout B of [hardening.md](hardening.md)), so that the attestation is served from there.
+- A private relay behind sentries (above) is held as a peer by its sentries, which pass its
+  attestations on; it does not warn while they ask for its status.
 
 ## 16. Validator shapes
 
@@ -1662,7 +1700,8 @@ forger takes `--skip-prompts` (accepted and ignored) and `--passphrase-file`; th
 `--passphrase-file`. Flags are written in kebab case; the earlier camelCase spellings
 (`--networkStart`, `--skipPrompts`, `--chainOnly` and the others) are still accepted, so that older
 scripts keep working, and are not shown in the help. The forger's one-time record flags
-(`--never-signed`, `--first-start-without-record`, section 7) belong to `forger run`, not to `start`.
+(`--never-signed`, `--first-start-without-record`, section 7) belong to `forger run` and `core run`,
+not to `start`.
 `--yes` (`-y`) confirms without a question wherever a command asks one; `--force` means "overwrite"
 (`config publish`, `network generate`, `config forger`), and on `pool clear` and `state clear` it is
 still accepted as the earlier spelling of `--yes`.
@@ -2561,6 +2600,12 @@ the round or pending for the next, of a validator that has not resigned for good
   relay that does not sync, above) and that your own validators' attestations are made (a validator
   that waits for a seat attests through any relay that admits its link, section 8):
   `heartwood doctor` has the `quorum.*` checks.
+
+**The validator is attested on its own relay but not on others.** Its relay's API shows an attestation,
+while a public relay's `/validator` answer shows none, and votes or revokes naming it are refused as
+`validator_offline`. Look for the warning "No peer has asked this relay for its status" in the relay's
+log: no other node holds the relay as a peer, so its attestations reach nobody. Section 15, "A relay
+that no other node holds as a peer", says what to do.
 
 If you suspect a security problem, do not post it in public: report it privately as
 [SECURITY.md](../SECURITY.md) says, through the IceRoot organisation's GitHub private vulnerability

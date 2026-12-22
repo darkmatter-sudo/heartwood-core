@@ -1517,6 +1517,123 @@ fn a_branch_whose_block_would_stop_the_node_is_not_taken_and_leaves_an_error_lin
     node.stop().unwrap();
 }
 
+/// A branch whose tip's slot has not started by the node's clock (a clock a few seconds behind the
+/// tip's producer) is no failed candidate: the node judges nothing before the slot starts, and the
+/// follower fetches the branch again when it has started, not ten minutes later, and takes it. No
+/// peer is blamed.
+#[test]
+fn a_branch_whose_tip_slot_has_not_started_is_fetched_again_when_the_slot_starts() {
+    let fixture = Fixture::new("branch-later");
+    let (ours, states) = fixture.chain(7);
+    // Theirs forks after height 4 and reaches height 9, in slots after our tip's, so that no
+    // validator signs two blocks for one slot (a pair the node would demote: docs/finality.md
+    // section 7, Demotion).
+    let mut theirs = ours[..3].to_vec();
+    let mut state = states[3].clone();
+    for n in 0..5 {
+        let to = fixture.net.others[(n + 2) % fixture.net.others.len()].address;
+        let from = (n + 1) % fixture.net.others.len();
+        let transfer = fixture.net.transfer(&state, from, to, 7_000 + n as u128);
+        let skip = if n == 0 { 4 } else { 0 };
+        let knobs = Knobs {
+            skip,
+            ..Knobs::default()
+        };
+        let bytes = fixture.net.forge(&state, &[transfer], &knobs);
+        (fixture.net)
+            .process(&mut state, bytes.clone(), common::LATE)
+            .expect("a valid block");
+        theirs.push(bytes);
+    }
+    // Our tip is received in its own slot, so their block at height 8 does not win alone and the
+    // replay reaches height 9.
+    fixture.clock_after(ours.last().unwrap());
+    let node = holding(&fixture, &ours);
+    // The downloads serve their chain, whose blocks do not follow our tip.
+    let peers = Peers::new(100, theirs.clone());
+    *peers.claims.lock().unwrap() = vec![claim_of(&theirs, 4, 1)];
+    *peers.branch.lock().unwrap() = theirs.clone();
+    let theirs_tip = peer_block(theirs.last().unwrap(), ip(1)).id;
+    let slot = i64::from(peer_block(theirs.last().unwrap(), ip(1)).timestamp);
+    runtime().block_on(async {
+        until("our chain", || node.handle().status().unwrap().height == 8).await;
+        // Five seconds before the slot of their tip.
+        fixture.clock.set((slot - 5) * 1000);
+        let (task, handle, _hands) = follow(&fixture, &node, &peers, Vec::new());
+        until("the first page", || !peers.pages.lock().unwrap().is_empty()).await;
+        // The follower waits for the slot: no page is asked again before it starts.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(peers.pages.lock().unwrap().len(), 1);
+        fixture.clock.set(slot * 1000 + 500);
+        until("their tip", || {
+            node.handle().status().unwrap().id == theirs_tip
+        })
+        .await;
+        assert_eq!(peers.pages.lock().unwrap()[1], (ip(1), 4, 400));
+        assert!(peers.bad_objects.lock().unwrap().is_empty());
+        assert!(peers.bad_branches.lock().unwrap().is_empty());
+        handle.stop();
+        task.await.unwrap().unwrap();
+    });
+    node.stop().unwrap();
+}
+
+/// A branch the node could not judge (its signature verifier unavailable, twice in a row) is no
+/// failed candidate: the follower fetches it again after a short wait that doubles each time, and
+/// takes it once the node can judge it. No peer is blamed.
+#[test]
+fn a_branch_the_node_could_not_judge_is_fetched_again_after_a_short_wait() {
+    let fixture = Fixture::new("branch-not-judged");
+    let (ours, theirs) = two_branches(&fixture);
+    fixture.clock_after(theirs.last().unwrap());
+    // The node judges our seven blocks (calls 0 to 6); the next call is the branch's first block,
+    // judged on the copy, and the one after it the same block on the second fetch.
+    let unavailable =
+        || ProcessError::NotJudged("the block signature: the verifier is unavailable");
+    let script = VecDeque::from([(ours.len(), unavailable()), (ours.len() + 1, unavailable())]);
+    let processor = Verdicts {
+        script: Mutex::new(script),
+        calls: AtomicUsize::new(0),
+    };
+    let node = fixture.spawn(QueueLimits::default(), processor);
+    for bytes in &ours {
+        (node.handle())
+            .handle_incoming_block(
+                IncomingBlock {
+                    bytes: bytes.clone(),
+                },
+                false,
+            )
+            .unwrap();
+    }
+    let peers = Peers::new(100, ours.clone());
+    *peers.claims.lock().unwrap() = vec![claim_of(&theirs, 4, 1)];
+    *peers.branch.lock().unwrap() = theirs.clone();
+    let theirs_tip = peer_block(theirs.last().unwrap(), ip(1)).id;
+    runtime().block_on(async {
+        until("our chain", || node.handle().status().unwrap().height == 8).await;
+        let (task, handle, _hands) = follow(&fixture, &node, &peers, Vec::new());
+        until("the first page", || !peers.pages.lock().unwrap().is_empty()).await;
+        let begun = tokio::time::Instant::now();
+        until("their tip", || {
+            node.handle().status().unwrap().id == theirs_tip
+        })
+        .await;
+        // One second, then two.
+        assert!(
+            begun.elapsed() >= Duration::from_millis(2_900),
+            "{:?}",
+            begun.elapsed()
+        );
+        assert_eq!(*peers.pages.lock().unwrap(), vec![(ip(1), 4, 400); 3]);
+        assert!(peers.bad_objects.lock().unwrap().is_empty());
+        assert!(peers.bad_branches.lock().unwrap().is_empty());
+        handle.stop();
+        task.await.unwrap().unwrap();
+    });
+    node.stop().unwrap();
+}
+
 /// A page whose leading blocks the node holds at their heights (a claim whose common block was
 /// found before the node's chain went on): those blocks are kept, nothing is removed, and the rest
 /// of the page is applied; a page the node holds whole below its tip removes nothing.

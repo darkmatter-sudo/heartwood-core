@@ -254,11 +254,14 @@ pub fn command() -> clap::Command {
                 })
             })
     });
-    cli.mut_subcommand("forger", |forger| {
-        forger.mut_subcommand("start", |start| {
-            start
-                .mut_arg("first_start_without_record", |arg| arg.hide(true))
-                .mut_arg("never_signed", |arg| arg.hide(true))
+    let hide_record_flags = |start: clap::Command| {
+        start
+            .mut_arg("first_start_without_record", |arg| arg.hide(true))
+            .mut_arg("never_signed", |arg| arg.hide(true))
+    };
+    ["forger", "core"].into_iter().fold(cli, |cli, role| {
+        cli.mut_subcommand(role, |group| {
+            group.mut_subcommand("start", hide_record_flags)
         })
     })
 }

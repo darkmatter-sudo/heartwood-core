@@ -40,13 +40,15 @@ impl crate::Exit for CoreError {
 /// environment and directories, as `relay run` and `forger run` do.
 pub fn run_core(run: &CoreRun) -> Result<(), CoreError> {
     let (process, home, cwd) = super::relay::process_context().map_err(CoreError::Config)?;
-    let relay = crate::config::RelayConfig::load_as(
+    let mut relay = crate::config::RelayConfig::load_as(
         heartwood_kernel::config::Role::Core,
         &run.relay,
         &process,
         &home,
         &cwd,
     )?;
+    relay.first_start_without_record = run.first_start_without_record;
+    relay.never_signed = run.never_signed.clone();
     // Before any key file or passphrase is read: no core file, no attach, private directories
     // (the relay's launch does it again, which changes nothing).
     super::hardening::seed_holder(&relay.paths, &relay.network).map_err(CoreError::Config)?;
