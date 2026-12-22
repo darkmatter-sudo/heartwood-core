@@ -387,16 +387,10 @@ pub fn check_program(instance: &Instance, target: &Path) -> Result<(), ProcessEr
 /// before it. Refused when no line is left, or more than one (not one command).
 pub fn unit_exec_start(file: &Path, listed: &[PathBuf]) -> Result<Vec<String>, String> {
     let mut lines: Vec<(PathBuf, String)> = Vec::new();
-    for path in std::iter::once(file.to_path_buf()).chain(drop_ins(file, listed)) {
-        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        for line in text.lines() {
-            let Some(value) = line.trim_start().strip_prefix("ExecStart=") else {
-                continue;
-            };
-            match value.trim().is_empty() {
-                true => lines.clear(),
-                false => lines.push((path.clone(), value.to_owned())),
-            }
+    for (path, value) in crate::systemctl::unit_lines(file, listed, "ExecStart")? {
+        match value.trim().is_empty() {
+            true => lines.clear(),
+            false => lines.push((path, value)),
         }
     }
     match lines.as_slice() {
@@ -415,21 +409,6 @@ pub fn unit_exec_start(file: &Path, listed: &[PathBuf]) -> Result<Vec<String>, S
             ))
         }
     }
-}
-
-/// The drop-ins of the unit whose file is `file`: `listed` and the `*.conf` files of `<file>.d`,
-/// each once, in the order of their names (as systemd reads them).
-fn drop_ins(file: &Path, listed: &[PathBuf]) -> Vec<PathBuf> {
-    let mut name = file.as_os_str().to_owned();
-    name.push(".d");
-    let beside = fs::read_dir(PathBuf::from(name)).into_iter().flatten();
-    let beside = beside.filter_map(|entry| entry.ok().map(|e| e.path()));
-    let mut all: Vec<PathBuf> = listed.iter().cloned().chain(beside).collect();
-    all.retain(|path| path.extension().is_some_and(|e| e == "conf") && path.is_file());
-    let mut seen = std::collections::BTreeSet::new();
-    all.retain(|path| seen.insert(path.clone()));
-    all.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
-    all
 }
 
 /// The words of the `ExecStart=` line of the unit text `unit`, unquoted as `service install` quotes

@@ -18,7 +18,7 @@ use heartwood_cli::lifecycle::{Known, Lifecycle, Step};
 use heartwood_cli::process::Stopped;
 use heartwood_cli::seams::{Instance, Role, StatusRow, SupervisedStatus};
 use heartwood_cli::supervisor::manager::Scope;
-use heartwood_cli::systemctl::UnitNode;
+use heartwood_cli::systemctl::{UnitNode, unit_wants};
 use heartwood_cli::update_run::{
     Mark, Restart, UpdateOps, check_program, chosen_by, exec_start, execute, forger_start_command,
     plan, started_after, unit_exec_start, users_of,
@@ -775,6 +775,33 @@ fn a_drop_in_exec_start_is_the_one_read_and_an_empty_one_clears_the_lines_before
     fs::write(beside.join("override.conf"), "[Service]\nExecStart=\n").unwrap();
     let error = unit_exec_start(&file, &[]).unwrap_err();
     assert!(error.contains("no ExecStart"), "{error}");
+}
+
+#[test]
+fn the_wants_lines_are_read_from_the_unit_file_and_its_drop_ins() {
+    let dir = Scratch::new("drop-in-wants");
+    let file = dir.0.join("heartwood-devnet-forger.service");
+    let unit = "[Unit]\nWants=a-devnet-relay.service\n\n[Service]\nExecStart=/srv/bin/heartwood forger run\n";
+    fs::write(&file, unit).unwrap();
+    assert_eq!(unit_wants(&file, &[]), ["a-devnet-relay.service"]);
+    // A drop-in beside the file adds to the list; an empty `Wants=` does not clear a dependency.
+    let beside = dir.0.join("heartwood-devnet-forger.service.d");
+    fs::create_dir(&beside).unwrap();
+    let added = "[Unit]\nWants=\nWants=b-devnet-relay.service\n";
+    fs::write(beside.join("override.conf"), added).unwrap();
+    // One systemd lists from another directory, in the order of the names; a target is no service.
+    let other = dir.0.join("run");
+    fs::create_dir(&other).unwrap();
+    let listed = "[Unit]\nWants=c-devnet-relay.service network-online.target\n";
+    fs::write(other.join("zz.conf"), listed).unwrap();
+    assert_eq!(
+        unit_wants(&file, &[other.join("zz.conf")]),
+        [
+            "a-devnet-relay.service",
+            "b-devnet-relay.service",
+            "c-devnet-relay.service"
+        ]
+    );
 }
 
 /// A scratch directory in the target directory, removed when dropped.
