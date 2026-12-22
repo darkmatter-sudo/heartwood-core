@@ -972,8 +972,10 @@ takes `--passphrase-file` once for everything it opens.
 One process holds the core's, the relay's and the forger's locks of its instance, so the split commands
 refuse while it runs, naming it ("<name> runs inside <core name>: use core <verb>", for a `stop`,
 `restart`, `status` or `log` of the relay or the forger, and "... is already running" for a `start`).
-An indexer never runs inside a core and is never told so; its `start` refuses while a relay or a core
-of its token runs:
+A running indexer holds its relay's lock in the same way, and the relay's commands name it ("<name>
+runs inside <indexer name>: use indexer <verb>"; `relay start` and `core start` say "<indexer name>
+is already running"). An indexer never runs inside a core and is never told so; its `start` refuses
+while a relay or a core of its token runs:
 
 ```text
 heartwood core start --network devnet-solo --network-start
@@ -1429,13 +1431,15 @@ and no `--out` it removes nothing and prints the steps for `/etc/systemd/system`
 
 ## 15. Ports and firewall
 
-The relay listens on two ports and the indexer on one. The forger listens on none.
+The relay listens on two ports and the indexer on two: its own port and a P2P port on loopback. The
+forger listens on none.
 
 | Port | What | Who should reach it |
 | --- | --- | --- |
 | P2P port | Node-to-node traffic over TLS 1.3 (`wss://`), and the port a forger uses to reach its relay | Public peers, or only your own forger and failover relays if the relay is private |
 | API port | The node's HTTP API (plain HTTP) | Not the public: keep it on loopback or on a private address, or put a separate API relay behind an edge |
 | Indexer port | The indexer's routes and event stream (plain HTTP) | Behind an edge only |
+| Indexer P2P port | The indexer's own P2P listener, on `127.0.0.1` | Only its relay on the same machine, over loopback |
 
 The P2P number comes from `HEARTWOOD_P2P_HOST` and `HEARTWOOD_P2P_PORT` in `.env` (or the `server.hostname`
 and `server.port` options of the `heartwood-p2p` entry). Without them the node's built-in default is
@@ -1447,6 +1451,15 @@ on `127.0.0.1` at the network's API port (`ports.api` of `network.json`). There 
 transport: `server.transport` is refused as not an option. On the public testnet (`chain_id: 17668`), the
 default ports are `17668` (P2P, open inbound on public relays), `17669` (API, loopback or behind a TLS
 reverse proxy), and `17670` (indexer, loopback or behind a TLS reverse proxy).
+
+The indexer is an instance of its own, and its `.env` names the network's P2P port as the relay's
+does. So that an indexer beside its relay does not take the relay's P2P port, the template's `indexer`
+profile sets the `server.port` option of its `heartwood-p2p` entry to the number after the indexer's
+port (`7671` on mainnet, `17671` on the testnet, `27671` on a development network); the option wins
+over `HEARTWOOD_P2P_PORT`. An `app.json` written before this release has no such option: the indexer
+then takes `HEARTWOOD_P2P_PORT` and does not start beside a relay that holds that port ("address
+already in use"). Add `"port": 17671` (the number of your network) next to `"hostname": "127.0.0.1"`
+in that entry, or set another `HEARTWOOD_P2P_PORT` in the indexer's `.env`.
 
 - On a validator's relay, leave `server.http.host` unset (the default is `127.0.0.1`) or set it to
   `127.0.0.1`, so the API answers on the machine only, or turn the API off (section 16). The API limits
@@ -1722,7 +1735,7 @@ supervisor's state file in `<data>/run`, a service manager's record or an instal
 | --- | --- |
 | `heartwood status` or `heartwood status all` | One row per known role, or one stopped relay row when no role is known; `--json` prints the rows as JSON |
 | `heartwood stop all` | Stops the forgers first, then the indexers, then the relays and cores, each confirmed by its locks being released. Roles already stopped are named and left; with nothing known it says `nothing to stop: no role is known here` |
-| `heartwood start all` | Starts the known stopped relay or core of each token, waits until it is in sync (`--sync-timeout`, default `10m`), then starts its indexers. **It starts a forger, or a core (which forges), only when `--forger` is given**; without it it says `forger not started: <name>: pass --forger to start it`, after the `started` line of the relay and before the wait for its sync. `--no-wait` skips the sync wait and is refused together with `--forger`. With nothing known it says ``nothing to start: no role is known here; start it the first time with `heartwood relay start` ``. `--sync-timeout` is at most `168h` |
+| `heartwood start all` | Starts the known stopped relay or core of each token, waits until it is in sync (`--sync-timeout`, default `10m`), then starts its indexers (or an indexer in place of its token's relay or core, when it ran last). **It starts a forger, or a core (which forges), only when `--forger` is given**; without it it says `forger not started: <name>: pass --forger to start it`, after the `started` line of the relay and before the wait for its sync. `--no-wait` skips the sync wait and is refused together with `--forger`. With nothing known it says ``nothing to start: no role is known here; start it the first time with `heartwood relay start` ``. `--sync-timeout` is at most `168h` |
 | `heartwood restart all` | Restarts only the roles that run now, in the order of an upgrade: forgers stopped first, then indexers, then relays and cores; relays and cores started again, their sync waited for, then indexers and forgers. A role it finds already stopped when it comes to stop it (stopped by another hand meanwhile) is not started |
 | `heartwood log all` | Refused: name one role |
 
@@ -1747,11 +1760,14 @@ for every token if one of them has such a relay. To do the same by hand, stop th
 the relay, wait until it is synced, then start the forger; for a start, start the relay, wait, then
 start the forger.
 
-- **Relay or core.** They never run together. When both have state and neither runs, `start all`
-  takes the one that stands when only one does (it has a unit, or its supervisor's last run did not
-  end `errored`: a core that started and died at once loses to a relay with a unit), else the one
+- **Relay, core or indexer.** They never run together: a core and an indexer hold the relay's lock.
+  When more than one of a token has state and none runs, `start all` (and `update --restart`) takes
+  the one that stands when only one does (it has a unit, or its supervisor's last run did not end
+  `errored`: a core that started and died at once loses to a relay with a unit), else the one
   started last (from the start time in its state file), and refuses with
-  `both <relay> and <core> have state and neither has a start time: name one` when neither has one.
+  `both <relay> and <core> have state and neither has a start time: name one` when none has one.
+  The others are said and left (`not started: <relay>: it cannot run beside <indexer>, started in
+  its place`).
 - **Passphrases.** `start all` and `restart all` start a role with the command line its supervisor
   recorded, or its unit's. A forger or a core with sealed keys that recorded no `--passphrase-file`
   needs `--passphrase-file PATH`; a relay or an indexer with a sealed node key needs
@@ -2518,6 +2534,11 @@ By symptom:
 - "the database has schema version ...; this node reads version ...: the store was written by an earlier
   release": the new release does not upgrade the store; delete `<data>/database` and nothing else, and start
   again to sync from the network (section 19, A store of an earlier release).
+- "the database has schema version 3; this node reads version 4: the node changes a store of schema version 3
+  to version 4 in place at its next start" (from a command such as `checkpoint verify` that reads the store
+  before the node's first start of this release): keep the store. Keep a copy of `<data>/database`, start the
+  relay or the core once, then run the command again (section 19, Back up before upgrading from schema
+  version 3).
 - "the database has schema version 3 but no table recovery_decisions" (or `finality_changes`): an earlier build of this release made the
   store; delete `<data>/database` and nothing else, and start again to sync from the network (section 19).
 - "cannot read .../.env": create the file in the configuration directory; it may be empty.

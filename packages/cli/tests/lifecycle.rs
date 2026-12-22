@@ -415,10 +415,10 @@ fn a_core_taken_by_start_all_leaves_the_split_forger_and_says_why_the_relay_is_n
     assert!(notes_of(&steps).contains(&format!(
         "not started: {forger}: it cannot run beside {core}"
     )));
-    // An indexer never starts beside its token's relay.
+    // An indexer never starts beside its token's relay, here the one started last.
     let roles = [
-        known(t, Role::Relay, false, Some(1)),
-        known(t, Role::Indexer, false, Some(2)),
+        known(t, Role::Relay, false, Some(2)),
+        known(t, Role::Indexer, false, Some(1)),
     ];
     let steps = plan_start(&roles, false, false).unwrap();
     assert_eq!(acts_of(&steps), [Step::Start(instance(t, Role::Relay))]);
@@ -429,6 +429,51 @@ fn a_core_taken_by_start_all_leaves_the_split_forger_and_says_why_the_relay_is_n
         [format!(
             "not started: {indexer}: it cannot run beside {relay}"
         )]
+    );
+}
+
+#[test]
+fn start_all_takes_the_indexer_that_ran_after_its_tokens_relay_or_core() {
+    let t = "heartwood";
+    let (relay, core, indexer) = (
+        name(t, Role::Relay),
+        name(t, Role::Core),
+        name(t, Role::Indexer),
+    );
+    let roles = [
+        known(t, Role::Relay, false, Some(1)),
+        known(t, Role::Indexer, false, Some(2)),
+    ];
+    let steps = plan_start(&roles, false, true).unwrap();
+    assert_eq!(acts_of(&steps), [Step::Start(instance(t, Role::Indexer))]);
+    let note =
+        format!("not started: {relay}: it cannot run beside {indexer}, started in its place");
+    assert_eq!(notes_of(&steps), [note]);
+    // The relay and the core both left for the indexer started last, with --forger too.
+    let roles = [
+        known(t, Role::Relay, false, Some(1)),
+        known(t, Role::Core, false, Some(2)),
+        known(t, Role::Indexer, false, Some(3)),
+    ];
+    let steps = plan_start(&roles, true, true).unwrap();
+    assert_eq!(acts_of(&steps), [Step::Start(instance(t, Role::Indexer))]);
+    assert_eq!(notes_of(&steps).len(), 2, "{:?}", notes_of(&steps));
+    assert!(
+        notes_of(&steps)
+            .iter()
+            .any(|n| n.starts_with(&format!("not started: {core}: ")))
+    );
+    // The one that stands wins over a later one whose last run errored.
+    let mut errored = known(t, Role::Indexer, false, Some(2));
+    errored.standing = false;
+    let roles = [known(t, Role::Relay, false, Some(1)), errored];
+    let steps = plan_start(&roles, false, true).unwrap();
+    assert_eq!(
+        acts_of(&steps),
+        [
+            Step::Start(instance(t, Role::Relay)),
+            Step::WaitSynced(instance(t, Role::Relay)),
+        ]
     );
 }
 

@@ -113,9 +113,12 @@ heartwood doctor mcp [--token T] [--network N]
   both roles and the host. `--role indexer` checks the host and the indexer. Its `process.roles`
   finding reports on the indexer's run files. Its `config.load` finding checks the indexer options
   and the single pinned relay in `peers.json`, even before the first start. The JSON report's
-  `scope.roles` lists selected roles with run files. The indexer's relay lock does not count
-  as a second running role. `host.memory` checks the indexer for swap. There is no indexer
-  sizing estimate for `host.resources`. Checks left out by the selector are skipped.
+  `scope.roles` lists selected roles with run files. A lock that an indexer or a core holds for
+  the relay or the forger is no role of its own, while that process runs or after it stopped:
+  only a process, pid file or supervisor state of the relay or the forger itself counts (a core's
+  own check, `process.core-role`, comes with a later release). `host.memory` checks the indexer
+  for swap. There is no indexer sizing estimate for `host.resources`. Checks left out by the
+  selector are skipped.
 - `--check ID` runs only the named checks (repeat it for several); `heartwood doctor checks`
   lists the ids.
 - `--window` sets how far back the log and store checks look, from `5m` to `24h` (default

@@ -1091,6 +1091,93 @@ fn the_indexer_is_checked_independently_of_the_relay_lock_it_holds() {
 }
 
 #[test]
+fn a_lock_held_by_an_indexer_or_a_core_is_no_role_of_its_own() {
+    use heartwood_cli::doctor::seams::{FileFacts, FileKind, Meta, Subject};
+    use heartwood_cli::{Role, StatusRow, SupervisedStatus};
+    let scope = scope("/nodes/node1");
+    let files = |roles: &[Role], world: &mut FakeWorld| {
+        for role in roles {
+            let path = scope.instance(*role).lock_path();
+            let own = Meta {
+                kind: FileKind::File,
+                mode: 0o600,
+                uid: 1000,
+                gid: 1000,
+                size: 0,
+                dev: 1,
+                ino: 2,
+                nlink: 1,
+                modified_ms: 0,
+            };
+            let (target, link_target) = (None, None);
+            let facts = FileFacts {
+                path: path.clone(),
+                own,
+                target,
+                link_target,
+            };
+            world.fs.facts.insert(path, Ok(facts));
+        }
+    };
+    let roles = |world: &FakeWorld| {
+        let report = run(world, &scope, &DoctorOptions::default());
+        let found = report
+            .findings
+            .iter()
+            .filter(|f| f.id.as_str() == "process.roles");
+        let found: Vec<_> = found.map(|f| (f.subject, f.status)).collect();
+        (report.scope.roles, found)
+    };
+    // A stopped indexer leaves the relay's lock file beside its own: no relay ran here.
+    let mut world = FakeWorld::default();
+    files(&[Role::Relay, Role::Indexer], &mut world);
+    let (present, found) = roles(&world);
+    assert_eq!(present, [Role::Indexer]);
+    assert_eq!(found, [(Subject::Indexer, Status::Fail)]);
+    // A running core holds the relay's and the forger's locks: they read as running, unsupervised.
+    let mut world = FakeWorld::default();
+    files(&[Role::Relay, Role::Forger, Role::Core], &mut world);
+    for (role, status) in [
+        (Role::Core, SupervisedStatus::Online),
+        (Role::Relay, SupervisedStatus::OnlineUnsupervised),
+        (Role::Forger, SupervisedStatus::OnlineUnsupervised),
+    ] {
+        let row = StatusRow {
+            pid: (role == Role::Core).then_some(4242),
+            name: scope.instance(role).name(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            status,
+            uptime: None,
+            restarts: 0,
+            cpu_percent: None,
+            rss_bytes: None,
+        };
+        world.processes.rows.insert(role, (row, None));
+    }
+    let (present, found) = roles(&world);
+    assert!(present.is_empty(), "{present:?}");
+    assert!(
+        found.iter().all(|(_, s)| *s == Status::Unknown),
+        "{found:?}"
+    );
+    // Stopped, the core's lock files stay: no relay or forger to start.
+    world.processes.rows.clear();
+    let (present, found) = roles(&world);
+    assert!(present.is_empty(), "{present:?}");
+    assert!(
+        found.iter().all(|(_, s)| *s == Status::Unknown),
+        "{found:?}"
+    );
+    // A relay of its own still counts: running, or with its pid or state file.
+    files(&[Role::Relay], &mut world);
+    let pid = scope.instance(Role::Relay).pid_path();
+    let facts = world.fs.facts[&scope.instance(Role::Relay).lock_path()].clone();
+    world.fs.facts.insert(pid, facts);
+    let (present, _) = roles(&world);
+    assert_eq!(present, [Role::Relay]);
+}
+
+#[test]
 fn validator_lookup_checks_the_local_chain_and_the_name_record() {
     use heartwood_cli::doctor::view::{Gathered, View};
     let address = doctor_cases::slots::ADDRESS;

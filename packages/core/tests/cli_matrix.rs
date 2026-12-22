@@ -644,6 +644,26 @@ fn a_running_core_answers_for_the_relay_and_the_forger_but_not_for_an_indexer() 
 }
 
 #[test]
+fn a_running_indexer_answers_for_the_relay_whose_lock_it_holds() {
+    let mut home = Home::new("indexer-holds", "m13");
+    home.supervise("indexer");
+    let (relay, indexer) = (home.name("relay"), home.name("indexer"));
+    for verb in ["status", "stop", "restart", "log"] {
+        let out = home.run(&["relay", verb, "--no-follow"][..if verb == "log" { 3 } else { 2 }]);
+        refused(
+            &out,
+            1,
+            &format!("{relay} runs inside {indexer}: use indexer {verb}"),
+        );
+    }
+    for role in ["relay", "core"] {
+        let out = home.run(&[role, "start"]);
+        refused(&out, 1, &format!("{indexer} is already running"));
+    }
+    home.online("indexer");
+}
+
+#[test]
 fn a_running_core_hides_the_leftover_relay_and_forger_from_the_all_group() {
     let home = Home::new("core-leftovers", "m10");
     home.forger_keys();

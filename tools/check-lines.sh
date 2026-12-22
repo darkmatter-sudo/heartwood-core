@@ -818,7 +818,9 @@ CHECKS=(
     # heartwood-blockchain goes from 12,400 to 12,450 for a branch the node could not judge yet (the outcome of its own,
     # and the follower's retry at the slot's start or after a doubling wait instead of the ten-minute abandon); it
     # measures 12,427, nothing trimmed.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12450"
+    # heartwood-blockchain goes from 12,450 to 12,500 for the lines a start logs while it restores the stored chain (that
+    # it starts, the replay's reason and its progress, how the state was got); it measures 12,478, nothing trimmed.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12500"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
@@ -1131,9 +1133,12 @@ CHECKS=(
     # heartwood-cli goes from 18,650 to 18,700 for the refusal that names the pending key file's flag and the passphrase
     # file's own refusal; it measures 18,645, and 18,658 together with a unit's Wants= read with its drop-ins, nothing
     # trimmed.
+    # heartwood-cli goes from 18,650 to 18,700 for one rule of the roles that hold another role's lock (the doctor's
+    # roles, the relay's refusals and the pick of a relay, a core or an indexer by start all); it measures 18,661, and
+    # 18,670 together with the forger and validator setup fixes, nothing trimmed.
     # heartwood-cli goes from 18,700 to 18,750 for the command-line fixes: env set's refusal of the keys the node's load
     # refuses, skips or never reads from .env, the run commands' read of config.json, the follower's read across a rotation
-    # and the passphrase file's size refusal; it measures 18,691 alone and 18,700 on dev with the open pull requests,
+    # and the passphrase file's size refusal; it measures 18,691 alone and 18,712 merged with dev and the roles' lock rule,
     # nothing trimmed.
     "heartwood-cli:packages/cli/src !packages/cli/src/bin:18750"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
