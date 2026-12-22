@@ -473,7 +473,7 @@ async fn note_relay(
         if last.is_some() {
             monitor.recheck_stale_relay().await;
         }
-        let now = heartwood_kernel::SystemClock.now_ms();
+        let now = heartwood_kernel::SystemClock.monotonic_ms();
         let heard = relay
             .and_then(|ip| peers.get(ip))
             .map_or(Heard::Lost, |peer| peer.with(|p| heard(p, now)));

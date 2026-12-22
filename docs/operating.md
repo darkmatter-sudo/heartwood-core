@@ -2309,7 +2309,13 @@ is already current, it starts only stopped roles.
 **Check that no other machine is forging with the same keys before using this flag.**
 
 The individual `--restart-<role>` flags and the interactive questions select running roles only.
-A role flag also restarts its running role when the installed release is already current.
+When the installed release is already current, a role flag restarts its running role only while
+that role still runs an earlier build, by the test of the doctor's `version.installed`: the version
+in its `status` row (the one its supervisor recorded, or `older` for a node started before the file
+was replaced) against the installed one. A role that runs the installed release is left as it is,
+with `not restarted: <name>: it already runs the installed release`, so an update run from a timer
+with a role flag never stops a node that is up to date. A role whose row shows no version is left
+too, and said so.
 Choosing a relay or core also restarts its own running forger. Unselected stopped forgers stay
 stopped. Without a restart flag, the terminal asks about each running instance separately.
 With `--yes` alone or with `--no-restart`, the updater restarts nothing.

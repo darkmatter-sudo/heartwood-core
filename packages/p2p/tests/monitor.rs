@@ -923,6 +923,28 @@ async fn ping_all_cleanses_fast_and_forced_at_most_every_ten_seconds() {
     assert_eq!(pings(&net), 3);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_step_of_the_wall_clock_moves_the_interval_of_ping_all_neither_way() {
+    for step in [3_600_000, -3_600_000] {
+        let net = new_net();
+        net.add(1, None);
+        net.answers()
+            .pings
+            .insert(ip(1), Ping::Ok(12, Vec::new(), None));
+        let pings = |net: &Net| net.client.count(|c| matches!(c, Call::Ping { .. }));
+        net.monitor.ping_all();
+        settle().await;
+        net.clock.step(step);
+        net.monitor.ping_all();
+        settle().await;
+        assert_eq!(pings(&net), 1, "{step}: 10 s have not passed");
+        net.clock.advance(10_001);
+        net.monitor.ping_all();
+        settle().await;
+        assert_eq!(pings(&net), 2, "{step}: 10 s have passed");
+    }
+}
+
 // ---- discovery and the network status --------------------------------------------------------
 
 #[tokio::test(start_paused = true)]
@@ -2250,6 +2272,29 @@ async fn a_sanctioned_address_is_not_accepted_again_until_the_period_ends() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_step_of_the_wall_clock_moves_no_window_of_violations_and_no_time_aside() {
+    for step in [3_600_000, -3_600_000] {
+        let net = serving(2, 400);
+        net.monitor.refused_candidate_object(ip(1));
+        net.monitor.set_aside(ip(2));
+        net.clock.step(step);
+        let unavailable = async |n| {
+            let page = net.monitor.fetch_page(ip(n), 0, 10).await;
+            matches!(page, Err(PageRefused::Unavailable(_)))
+        };
+        assert!(unavailable(1).await && unavailable(2).await, "{step}");
+        net.clock.advance(60_000);
+        assert!(!unavailable(2).await, "{step}: a minute aside is over");
+        assert!(
+            unavailable(1).await,
+            "{step}: the violation is in its window"
+        );
+        net.clock.advance(540_001);
+        assert!(!unavailable(1).await, "{step}: the window is over");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_bad_object_of_a_candidate_page_records_a_violation_against_its_supplier() {
     let net = serving(2, 400);
     net.monitor.refused_candidate_object(ip(1));
@@ -2401,6 +2446,23 @@ async fn downloaded_transactions_are_remembered_for_thirty_seconds() {
     assert!(net.monitor.download_transactions(&[]).await.is_empty());
     net.clock.advance(1_000);
     assert_eq!(net.monitor.download_transactions(&[]).await.len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_of_the_wall_clock_moves_the_memory_of_downloaded_transactions_neither_way() {
+    for step in [3_600_000, -3_600_000] {
+        let net = new_net();
+        served_by_two_peers(&net);
+        assert_eq!(net.monitor.download_transactions(&[]).await.len(), 3);
+        net.clock.step(step);
+        assert!(
+            net.monitor.download_transactions(&[]).await.is_empty(),
+            "{step}"
+        );
+        net.clock.advance(31_000);
+        let again = net.monitor.download_transactions(&[]).await;
+        assert_eq!(again.len(), 3, "{step}");
+    }
 }
 
 fn served_by_two_peers(net: &Net) -> [Vec<u8>; 3] {
