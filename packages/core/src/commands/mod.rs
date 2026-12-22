@@ -637,8 +637,8 @@ pub(crate) fn stub_node(role: Role, flags: &InstanceFlags) -> Option<ExitCode> {
 }
 
 /// The version, with the release stamp, the platform this build runs on, the features it was built
-/// with (a test seam is named only in a build that has it) and the store schema it expects: the
-/// facts `update` asks a staged binary for.
+/// with (a test seam is named only in a build that has it), the store schema it expects and the
+/// index schema its indexer reads and writes: the facts `update` asks a staged binary for.
 pub(crate) fn verbose_version() -> String {
     let features = [
         ("devnet", cfg!(feature = "devnet")),
@@ -653,10 +653,14 @@ pub(crate) fn verbose_version() -> String {
     );
     let (arch, os) = (std::env::consts::ARCH, std::env::consts::OS);
     let release = crate::RELEASE.unwrap_or("none (built without a release stamp)");
-    let schema =
-        heartwood_database::sealing::version(heartwood_crypto::managers::config::SEALING_HEIGHT);
+    let sealing = heartwood_crypto::managers::config::SEALING_HEIGHT;
+    let schema = heartwood_database::sealing::version(sealing);
+    let index = match sealing {
+        Some(_) => heartwood_database::sealing::SEALED_INDEX_VERSION,
+        None => heartwood_database::sealing::INDEX_VERSION,
+    };
     format!(
-        "{}\nrelease: {release}\ntarget: {arch}-{os}\nfeatures: {listed}\nstore_schema: {schema}",
+        "{}\nrelease: {release}\ntarget: {arch}-{os}\nfeatures: {listed}\nstore_schema: {schema}\nindex_schema: {index}",
         crate::VERSION
     )
 }
@@ -732,7 +736,12 @@ mod tests {
             heartwood_crypto::managers::config::SEALING_HEIGHT,
         );
         assert_eq!(lines[4], format!("store_schema: {schema}"));
-        assert_eq!(lines.len(), 5);
+        let index = match heartwood_crypto::managers::config::SEALING_HEIGHT {
+            Some(_) => heartwood_database::sealing::SEALED_INDEX_VERSION,
+            None => heartwood_database::sealing::INDEX_VERSION,
+        };
+        assert_eq!(lines[5], format!("index_schema: {index}"));
+        assert_eq!(lines.len(), 6);
     }
 
     #[test]
