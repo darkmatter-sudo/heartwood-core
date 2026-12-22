@@ -187,6 +187,8 @@ pub fn signing_record(input: &CheckInput<'_>) -> Vec<Finding> {
         };
         let absent = || {
             if !by_validator {
+                // A configuration that cannot be read leaves the record's kind unknown.
+                view.forger_config()?;
                 return out.one(Pass, System, "absent", Vec::new());
             }
             if !missing.is_empty() {
@@ -249,9 +251,24 @@ pub fn signing_record(input: &CheckInput<'_>) -> Vec<Finding> {
 pub fn start_errors(input: &CheckInput<'_>) -> Vec<Finding> {
     about(input, |out| {
         let view = input.view;
-        let capture = view.error_capture(Role::Forger)?;
-        let state = view.process(Role::Forger)?.state;
-        let down = matches!(state, RoleState::Stopped | RoleState::Errored);
+        // A forger that keeps restarting fails each start as a stopped one does.
+        let facts = view.process(Role::Forger)?;
+        let stopped = matches!(facts.state, RoleState::Stopped | RoleState::Errored);
+        let down = stopped || super::process::restarting(facts);
+        // Only the built-in supervisor writes the error capture: a forger that runs passes without
+        // one, and a forger run by a unit or in a terminal writes its errors to the journal.
+        let capture = match view.error_capture(Role::Forger) {
+            _ if !down => return out.one(Pass, Log, "none", Vec::new()),
+            Err(cause) if cause.reason == Reason::Missing => {
+                return out.one(
+                    crate::doctor::report::Status::Unknown,
+                    Log,
+                    "no-capture",
+                    vec![],
+                );
+            }
+            capture => capture?,
+        };
         // A stopped forger whose capture holds only lines the doctor does not read is not a
         // forger with no start error: the node's start errors it does not know are unread lines.
         let unread = down && capture.errors.is_empty() && capture.other_lines > 0;

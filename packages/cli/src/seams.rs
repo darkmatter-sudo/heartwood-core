@@ -222,6 +222,10 @@ impl SupervisedStatus {
     }
 }
 
+/// The version a status row shows for a process that started from this CLI's executable before
+/// the file was replaced: it runs an earlier build, and a restart is pending.
+pub const OLDER: &str = "older";
+
 /// One row of the process table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatusRow {

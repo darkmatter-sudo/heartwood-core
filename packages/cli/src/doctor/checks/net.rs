@@ -236,14 +236,15 @@ pub fn firewall(input: &CheckInput<'_>) -> Vec<Finding> {
     })
 }
 
-/// Reachability from outside cannot be seen from inside: `unknown`, with where not to test from.
+/// Reachability from outside cannot be seen from inside: `unknown`, with where not to test from;
+/// a warning when the relay's newest status line says that no peer asks it for its status.
 pub fn reachable(input: &CheckInput<'_>) -> Vec<Finding> {
     run(input, (Some(Role::Relay), Basis::System), || {
         let port = input.view.relay_config()?.p2p.port();
-        Ok((
-            Status::Unknown,
-            "unverifiable",
-            vec![("port", Fact::Port(port))],
-        ))
+        let values = vec![("port", Fact::Port(port))];
+        if (input.view.log(Role::Relay)).is_ok_and(super::quorum::unreached) {
+            return Ok((Status::Warn, "unreached", values));
+        }
+        Ok((Status::Unknown, "unverifiable", values))
     })
 }
