@@ -15,7 +15,6 @@
 //! (`docs/operating.md`, section 15).
 
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use heartwood_crypto::blocks::encode_header;
 use heartwood_kernel::{Clock, info, warning};
@@ -36,7 +35,7 @@ pub const UNASKED_FOR_MS: i64 = 20 * 60_000;
 pub const WARN_EVERY_MS: i64 = 60 * 60_000;
 
 /// How often the server's task looks.
-pub const LOOK_EVERY: Duration = Duration::from_secs(60);
+pub const LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The served status.
 pub struct StatusServer {
@@ -56,13 +55,12 @@ impl StatusServer {
         attestation: Arc<AttestationLinks>,
         clock: Arc<dyn Clock>,
     ) -> StatusServer {
-        let reach = Mutex::new((clock.now_ms(), None));
         StatusServer {
             node,
             attestation,
+            reach: Mutex::new((clock.now_ms(), None)),
             clock,
             peers: None,
-            reach,
         }
     }
 
@@ -78,9 +76,7 @@ impl StatusServer {
         let mut reach = self.reach.lock().unwrap_or_else(PoisonError::into_inner);
         let warned = std::mem::replace(&mut *reach, (self.clock.now_ms(), None)).1;
         if warned.is_some() {
-            info!(
-                "A peer asked this relay for its status again: its validators' attestations reach other nodes"
-            );
+            info!("A peer asked this relay for its status again: attestations leave it again");
         }
     }
 
@@ -91,15 +87,13 @@ impl StatusServer {
         let held = self.peers.as_ref().is_some_and(|p| !p.peers().is_empty());
         let linked = self.attestation.on_this_node().len();
         let mut reach = self.reach.lock().unwrap_or_else(PoisonError::into_inner);
-        let quiet = now.saturating_sub(reach.0);
-        let again = reach
-            .1
-            .is_none_or(|at| now.saturating_sub(at) >= WARN_EVERY_MS);
-        if !held || linked == 0 || quiet < UNASKED_FOR_MS || !again {
+        let (asked, warned) = *reach;
+        let again = warned.is_none_or(|at| now.saturating_sub(at) >= WARN_EVERY_MS);
+        if !held || linked == 0 || now.saturating_sub(asked) < UNASKED_FOR_MS || !again {
             return;
         }
         reach.1 = Some(now);
-        let minutes = quiet / 60_000;
+        let minutes = now.saturating_sub(asked) / 60_000;
         warning!(
             "No peer has asked this relay for its status for {minutes} minutes, so the attestations of its {linked} linked validators reach no other node: other relays count them offline and refuse their revokes as validator_offline. Make the relay's P2P port reachable so that other nodes hold it as a peer, or link the forgers to a reachable relay as well (docs/operating.md, section 15)"
         );
