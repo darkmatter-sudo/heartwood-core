@@ -1185,7 +1185,12 @@ CHECKS=(
     # update fixes, nothing trimmed.
     # heartwood-cli goes from 19,000 to 19,050 for the combined tree: with the open devnet change it measures 19,011,
     # nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:19050"
+    # heartwood-cli goes from 18,950 to 19,050 for the start plan's relay that a running indexer holds and the update's
+    # restart of a named role only on an earlier build; it measures 18,962, and 18,999 on dev with every open change
+    # merged, nothing trimmed.
+    # heartwood-cli goes from 19,050 to 19,100 for the combined tree: with the open supervisor and doctor change it
+    # measures 19,071, nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:19100"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
