@@ -361,6 +361,16 @@ pub fn cases() -> Vec<Case> {
     let mut none = view();
     none.files.insert(NodeFile::SigningRecord, Ok(None));
     none.files.insert(NodeFile::SigningRecordKeys, Ok(None));
+    // A configuration the loader refuses (writable by others): which record the chain keeps
+    // cannot be told, so its absence is no pass.
+    let mut unsafe_config = view();
+    unsafe_config
+        .files
+        .insert(NodeFile::SigningRecord, Ok(None));
+    unsafe_config
+        .files
+        .insert(NodeFile::SigningRecordKeys, Ok(None));
+    unsafe_config.forger_config = Err(unknown(Source::Config, Reason::KeysDirUnsafe));
     // Key files without their marker: still a record.
     let mut keys_only = signed(0o600, 0o700, own());
     keys_only.files.insert(NodeFile::SigningRecord, Ok(None));
@@ -396,6 +406,12 @@ pub fn cases() -> Vec<Case> {
             "forger.signing-record",
             none,
             &[(F, Status::Pass, "absent")],
+        ),
+        case(
+            "record: none, the configuration refused",
+            "forger.signing-record",
+            unsafe_config,
+            &[(F, Status::Unknown, "unknown")],
         ),
         case(
             "record: group can read it",

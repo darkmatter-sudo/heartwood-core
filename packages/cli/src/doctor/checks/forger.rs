@@ -187,6 +187,8 @@ pub fn signing_record(input: &CheckInput<'_>) -> Vec<Finding> {
         };
         let absent = || {
             if !by_validator {
+                // A configuration that cannot be read leaves the record's kind unknown.
+                view.forger_config()?;
                 return out.one(Pass, System, "absent", Vec::new());
             }
             if !missing.is_empty() {
