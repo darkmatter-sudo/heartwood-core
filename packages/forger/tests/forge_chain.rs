@@ -2203,7 +2203,10 @@ async fn beside_a_cut_off_first_relay_that_lists_an_older_order_every_own_slot_h
     let (link, live) = ten_rounds_beside(Some(6), "cut-off-older").await;
     assert_eq!(one_block_in_each_own_slot(&live), 10);
     // The operator is told once that the first relay is passed over.
-    let told = lines_with(&lines, "is passed over: its network state does not allow forging");
+    let told = lines_with(
+        &lines,
+        "is passed over: its network state does not allow forging",
+    );
     assert_eq!(told.len(), 1, "{told:?}");
     assert!(told[0].contains("relay-0.test:6002"), "{told:?}");
     assert!(link.passed_over.load(Ordering::SeqCst) >= 1);
