@@ -42,7 +42,7 @@ use heartwood_update::decide::{self, Installed, Step};
 use heartwood_update::record::InstalledRecord;
 use heartwood_update::staging::{self, DirSource, Source, StagedRelease};
 use heartwood_update::swap::{self, InstallRequest, KeepOld};
-use heartwood_update::{ReleaseTag, TrustedKeys, facts, hex, sha256_file};
+use heartwood_update::{ReleaseTag, TrustedKeys, UpdateError, facts, hex, sha256_file};
 
 use super::all::{Ops, PassphraseFlags};
 
@@ -249,14 +249,15 @@ impl Run {
             yes: self.yes(),
             reinstall: self.update.reinstall,
         };
-        let step = decide::decide(&channel, &installed(), &request).map_err(message)?;
+        let decided = decide::decide(&channel, &installed(), &request);
+        let (step, behind) = plain_step(decided, request.to.is_none())?;
         let (from, tag) = match step {
             Step::UpToDate(tag) => {
                 if self.update.restart {
                     self.restart(&self.target, &|| Ok(()), &|| Ok(()), say)?;
                 }
                 self.print_json(&format!(r#"{{"installed":"{tag}","up_to_date":true}}"#));
-                say(format!("up to date: {tag}"));
+                say(behind.unwrap_or_else(|| format!("up to date: {tag}")));
                 return Ok(());
             }
             Step::Install { from, to, .. } => (from, to),
@@ -729,6 +730,24 @@ fn retire_copies(profile: &Instance) -> Result<(), String> {
     Ok(())
 }
 
+/// The step `decided` for a request without `--to` (`plain`) or with it: a plain update on a channel
+/// whose newest release is older than the installed one has nothing to do, and says so as `--check`
+/// does (exit 0); only `--to TAG --yes` downgrades. The line to say instead of "up to date", if any.
+fn plain_step(
+    decided: Result<Step, UpdateError>,
+    plain: bool,
+) -> Result<(Step, Option<String>), String> {
+    match decided {
+        Err(UpdateError::Downgrade { installed, tag }) if plain => {
+            let newest = ReleaseTag::parse(&tag).map_err(message)?;
+            let stamp = ReleaseTag::parse(&installed).map_err(message)?;
+            let line = check_line(&installed, &newest).1;
+            Ok((Step::UpToDate(stamp), Some(line)))
+        }
+        decided => decided.map(|step| (step, None)).map_err(message),
+    }
+}
+
 /// Whether a release `newest` is an update for the `installed` stamp, and the line that says so: a
 /// channel whose newest release is older than the installed one says it is behind.
 fn check_line(installed: &str, newest: &ReleaseTag) -> (bool, String) {
@@ -861,6 +880,27 @@ mod tests {
             !newer && line.starts_with("the channel is behind this binary"),
             "{line}"
         );
+    }
+
+    /// A plain update on a channel behind the installed release has nothing to do and says so as
+    /// `--check` does; with `--to` the downgrade refusal stands.
+    #[test]
+    fn a_plain_update_on_a_channel_behind_the_installed_release_is_nothing_to_update() {
+        let behind = || {
+            Err(UpdateError::Downgrade {
+                installed: "v0.1.0-testnet.3".into(),
+                tag: "v0.1.0-testnet.2".into(),
+            })
+        };
+        let (step, line) = plain_step(behind(), true).unwrap();
+        let stamp = ReleaseTag::parse("v0.1.0-testnet.3").unwrap();
+        assert!(matches!(step, Step::UpToDate(tag) if tag == stamp));
+        let line = line.unwrap();
+        assert!(line.starts_with("the channel is behind this binary"), "{line}");
+        let refused = plain_step(behind(), false).unwrap_err();
+        assert!(refused.contains("--yes to downgrade"), "{refused}");
+        let stale = plain_step(Err(UpdateError::Unstamped("v0.1.0-testnet.2".into())), true);
+        assert!(stale.is_err());
     }
 
     #[test]

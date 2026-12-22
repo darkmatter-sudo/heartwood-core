@@ -2082,7 +2082,7 @@ heartwood update --network testnet --reinstall             download, check and i
 | Flag | What it does |
 | --- | --- |
 | `--check` | Reads the network's channel file and says `update available: <installed> -> <newest>`, `up to date: <installed>`, or, when the channel's newest release is older than the installed one, `the channel is behind this binary: ...`; changes nothing. It is refused together with `--to` (it always names the newest release) |
-| `--to TAG` | Installs `TAG` (`vX.Y.Z-testnet.N` on the test network, `vX.Y.Z` on mainnet) instead of the newest. A tag older than the installed one is refused unless `--yes` is also given |
+| `--to TAG` | Installs `TAG` (`vX.Y.Z-testnet.N` on the test network, `vX.Y.Z` on mainnet) instead of the newest. A tag older than the installed one is refused unless `--yes` is also given. Without `--to`, a channel whose newest release is older than the installed one installs nothing: the update says `the channel is behind this binary: ...`, as `--check` does, and exits with 0 |
 | `--rollback` | Puts `heartwood.prev` back and restarts as an update does (below) |
 | `--reinstall` | Downloads, checks and installs the installed release again |
 | `--release-dir DIR` | Reads the release's files and the channel file from `DIR` instead of downloading them (a machine without internet access) |
