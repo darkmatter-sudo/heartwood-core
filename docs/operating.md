@@ -2234,7 +2234,10 @@ mode 0755) and synced; the old file is kept as `heartwood.prev` in the same dire
 so a process still running from it is untouched, or a copy). All profiles using this binary share
 `<binary>.d/update/installed.json`, which records the installed tag, the previous tag, the SHA-256
 of both files and the time. The updater then renames the new file over the path. If preparation
-fails before that rename, the earlier rollback file and record stay available. Unit files that
+fails before that rename, the earlier rollback file and record stay available; after it, they are
+kept aside (`.heartwood.saved.<pid>`) until the run ends, and a failed restart that puts
+`heartwood.prev` back puts them back too, so `heartwood update --rollback` then still brings back
+the release before. Unit files that
 name the path need no change. An update stopped before its end (a kill, a power loss) can leave
 temporary files named after its process beside the binary (`.heartwood.new.<pid>`,
 `.heartwood.prev.<pid>`, `.heartwood.saved.<pid>` and the like). The next `heartwood update`

@@ -328,6 +328,9 @@ impl Run {
         ));
         let dir = self.update_dir();
         let target = &self.target;
+        // The earlier `heartwood.prev` and record are kept until the run ends, so that undoing a
+        // failed restart puts them back too and `update --rollback` still works.
+        let swapped = std::cell::RefCell::new(None);
         let swap_in = || {
             let request = InstallRequest {
                 target,
@@ -337,11 +340,14 @@ impl Run {
                 previous_tag: from,
                 now: now(),
             };
-            let installed = swap::install(&request, KeepOld::LinkOrCopy);
-            installed.map(drop).map_err(message)
+            let done = swap::install_keeping(&request, KeepOld::LinkOrCopy);
+            done.map(|i| *swapped.borrow_mut() = Some(i))
+                .map_err(message)
         };
-        let undo = || swap::rollback(target, &dir, now());
-        let swap_back = || undo().map(drop).map_err(message);
+        let swap_back = || match swapped.borrow().as_ref() {
+            Some(swapped) => swapped.put_back(&dir).map_err(message),
+            None => Err("the binary was not replaced".to_owned()),
+        };
         let restarted = self.restart(binary, &swap_in, &swap_back, say)?;
         say(format!("installed {tag} at {}", self.target.display()));
         self.print_json(&format!(

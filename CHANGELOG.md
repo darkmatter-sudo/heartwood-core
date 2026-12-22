@@ -40,6 +40,8 @@
 
 - `heartwood update --restart-relay` (and the other role flags) on a release that is already installed restarts the running role it names, and says so, as on an install. Before, it printed `up to date`, exited 0 and restarted nothing, so the relay went on with the old binary. `--restart` on the current release still starts only stopped roles.
 
+- An update whose restart fails after the binary was replaced, and that puts the earlier binary back, now also puts back the earlier `heartwood.prev` and `installed.json`. Before, it had already deleted them, so a later `heartwood update --rollback` refused.
+
 ## v0.2.0-testnet.1
 
 - Upgrade all testnet nodes before height 36,000. Protocol 3 and a minimum peer version of 0.2.0 take effect at that height.
