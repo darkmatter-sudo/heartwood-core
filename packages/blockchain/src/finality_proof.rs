@@ -17,9 +17,10 @@
 //! - Counting: as the verifier counts. A validator seated by an election is unbound for a verifier
 //!   whose points come from the genesis point (it holds no record of it the chain binds): while a key
 //!   update of it is in force and its block is not yet final in the segment, its headers add no
-//!   votes, and nor do an entrant's until the header that seats it is final (the verifier takes the
-//!   effect from the first header it is shown that names the table after it), so a segment runs on
-//!   to the verifier's finalizing header, which can lie after the node's.
+//!   votes, and nor do an entrant's until the header that seats it is final, each time it is seated
+//!   (the verifier takes the effect from the first header it is shown that names the table after
+//!   it, unless the state it holds from the segment before has the effect already), so a segment
+//!   runs on to the verifier's finalizing header, which can lie after the node's.
 //! - A proof the limits do not hold stops at the finalizing block of the last change it holds
 //!   (`complete` false); asked with `successor`, it stops at such a block whose extension the
 //!   limits hold, else at one without it. A successor proof runs on until the opener of round
@@ -355,18 +356,15 @@ impl<'a> Run<'a> {
         Ok(self.seats.get(&round).cloned().unwrap_or_default())
     }
 
-    fn open(&mut self, first: u32, done: &BTreeSet<[u8; 32]>) -> Result<Seg, Halt> {
+    fn open(&mut self, first: u32, held: u32) -> Result<Seg, Halt> {
         let members: Vec<_> = self.seats(first)?.iter().map(|s| s.validator).collect();
         let end = first.saturating_sub(1);
         let tally = Tally::anchored(&self.params.finality, end, &members);
         let tally = tally.map_err(|_| corrupt("a seated set"))?;
-        // An entrant whose effect the verifier has not seen (the trusted point or an earlier segment's
-        // final state holds the table before it) is seated by this segment's first header.
-        let before = if self.trusted == 0 {
-            0
-        } else {
-            self.round(self.trusted)?
-        };
+        // An entrant whose effect lies above the round of the last state the verifier holds (`held`:
+        // the trusted block, or the finalized height of the segment before) is seated by this
+        // segment's first header, however often it entered before.
+        let before = if held == 0 { 0 } else { self.round(held)? };
         let here = self.round(first)?;
         let late = (self.elections.iter()).filter(|e| before < e.2 && e.2 <= here);
         let late = late.map(|e| *e.1.validator.as_bytes());
@@ -375,10 +373,7 @@ impl<'a> Run<'a> {
             end,
             tally,
             fins: Vec::new(),
-            mute: late
-                .filter(|a| !done.contains(a))
-                .map(|a| (a, first))
-                .collect(),
+            mute: late.map(|a| (a, first)).collect(),
         })
     }
 
@@ -588,14 +583,10 @@ impl<'a> Run<'a> {
                 return Ok((segs, stops, Some(over)));
             }
             if segs.last().is_none_or(|s| s.end.saturating_add(1) < start) {
-                // the entrants an earlier segment's final state holds
-                let fin = |s: &Seg| s.tally.finalized_height();
                 let held = segs
-                    .iter()
-                    .flat_map(|s| s.mute.iter().map(move |m| (m, fin(s))));
-                let done = held.filter(|((_, until), at)| *until <= at);
-                let done = done.map(|((account, _), _)| *account).collect();
-                segs.push(self.open(start, &done)?);
+                    .last()
+                    .map_or(self.trusted, |s| s.tally.finalized_height());
+                segs.push(self.open(start, held)?);
             }
             let Some(mut seg) = segs.pop() else { break };
             let fits = self.advance(&mut seg, need)?;
