@@ -380,6 +380,27 @@ fn a_stopped_forger_starts_only_with_explicit_restart_and_after_sync() {
     assert_eq!(fake.acts(), ["swap"]);
 }
 
+#[test]
+fn an_explicit_restart_starts_the_stopped_indexer_that_ran_after_its_relay() {
+    let mut roles = vec![
+        known("heartwood", Role::Relay, false),
+        known("heartwood", Role::Indexer, false),
+    ];
+    roles[1].started_at_ms = Some(2);
+    assert_eq!(chosen(&roles, &all()), roles[1..]);
+    let fake = Fake::default();
+    let steps = plan(&roles, &chosen(&roles, &all()));
+    assert_eq!(run(&steps, &fake).0, Ok(()));
+    assert_eq!(
+        fake.acts(),
+        [
+            "swap",
+            "start heartwood-devnet-indexer",
+            "exe? heartwood-devnet-indexer"
+        ]
+    );
+}
+
 fn only(role: Role) -> Restart {
     Restart {
         all: false,

@@ -964,8 +964,10 @@ takes `--passphrase-file` once for everything it opens.
 One process holds the core's, the relay's and the forger's locks of its instance, so the split commands
 refuse while it runs, naming it ("<name> runs inside <core name>: use core <verb>", for a `stop`,
 `restart`, `status` or `log` of the relay or the forger, and "... is already running" for a `start`).
-An indexer never runs inside a core and is never told so; its `start` refuses while a relay or a core
-of its token runs:
+A running indexer holds its relay's lock in the same way, and the relay's commands name it ("<name>
+runs inside <indexer name>: use indexer <verb>"; `relay start` and `core start` say "<indexer name>
+is already running"). An indexer never runs inside a core and is never told so; its `start` refuses
+while a relay or a core of its token runs:
 
 ```text
 heartwood core start --network devnet-solo --network-start
@@ -1725,7 +1727,7 @@ supervisor's state file in `<data>/run`, a service manager's record or an instal
 | --- | --- |
 | `heartwood status` or `heartwood status all` | One row per known role, or one stopped relay row when no role is known; `--json` prints the rows as JSON |
 | `heartwood stop all` | Stops the forgers first, then the indexers, then the relays and cores, each confirmed by its locks being released. Roles already stopped are named and left; with nothing known it says `nothing to stop: no role is known here` |
-| `heartwood start all` | Starts the known stopped relay or core of each token, waits until it is in sync (`--sync-timeout`, default `10m`), then starts its indexers. **It starts a forger, or a core (which forges), only when `--forger` is given**; without it it says `forger not started: <name>: pass --forger to start it`, after the `started` line of the relay and before the wait for its sync. `--no-wait` skips the sync wait and is refused together with `--forger`. With nothing known it says ``nothing to start: no role is known here; start it the first time with `heartwood relay start` ``. `--sync-timeout` is at most `168h` |
+| `heartwood start all` | Starts the known stopped relay or core of each token, waits until it is in sync (`--sync-timeout`, default `10m`), then starts its indexers (or an indexer in place of its token's relay or core, when it ran last). **It starts a forger, or a core (which forges), only when `--forger` is given**; without it it says `forger not started: <name>: pass --forger to start it`, after the `started` line of the relay and before the wait for its sync. `--no-wait` skips the sync wait and is refused together with `--forger`. With nothing known it says ``nothing to start: no role is known here; start it the first time with `heartwood relay start` ``. `--sync-timeout` is at most `168h` |
 | `heartwood restart all` | Restarts only the roles that run now, in the order of an upgrade: forgers stopped first, then indexers, then relays and cores; relays and cores started again, their sync waited for, then indexers and forgers. A role it finds already stopped when it comes to stop it (stopped by another hand meanwhile) is not started |
 | `heartwood log all` | Refused: name one role |
 
@@ -1750,11 +1752,14 @@ for every token if one of them has such a relay. To do the same by hand, stop th
 the relay, wait until it is synced, then start the forger; for a start, start the relay, wait, then
 start the forger.
 
-- **Relay or core.** They never run together. When both have state and neither runs, `start all`
-  takes the one that stands when only one does (it has a unit, or its supervisor's last run did not
-  end `errored`: a core that started and died at once loses to a relay with a unit), else the one
+- **Relay, core or indexer.** They never run together: a core and an indexer hold the relay's lock.
+  When more than one of a token has state and none runs, `start all` (and `update --restart`) takes
+  the one that stands when only one does (it has a unit, or its supervisor's last run did not end
+  `errored`: a core that started and died at once loses to a relay with a unit), else the one
   started last (from the start time in its state file), and refuses with
-  `both <relay> and <core> have state and neither has a start time: name one` when neither has one.
+  `both <relay> and <core> have state and neither has a start time: name one` when none has one.
+  The others are said and left (`not started: <relay>: it cannot run beside <indexer>, started in
+  its place`).
 - **Passphrases.** `start all` and `restart all` start a role with the command line its supervisor
   recorded, or its unit's. A forger or a core with sealed keys that recorded no `--passphrase-file`
   needs `--passphrase-file PATH`; a relay or an indexer with a sealed node key needs

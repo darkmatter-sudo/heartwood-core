@@ -922,32 +922,33 @@ impl View for Gathered<'_> {
 
     fn roles_present(&self) -> Result<RolePresence, Unknown> {
         let slot = self.cells.presence.get_or_init(|| {
+            let exists = |path: &Path| match self.world.fs().facts(path) {
+                Ok(_) => Ok(true),
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+                Err(error) => Err(Unknown::from_fs(Source::Files, &FsError::Io(error.kind()))),
+            };
+            let files = |role: Role| -> Result<[bool; 3], Unknown> {
+                let i = self.scope.instance(role);
+                Ok([
+                    exists(&i.lock_path())?,
+                    exists(&i.pid_path())?,
+                    exists(&i.state_path())?,
+                ])
+            };
+            // A role is here when its process runs or its run files are. A role whose lock a core
+            // or an indexer holds (`Role::held_by`) counts only by what is its own: not while that
+            // one runs, and not by the lock file alone when that one has run files.
             let run = |role: Role| -> Result<bool, Unknown> {
-                let running = self
-                    .process(role)
-                    .map(|facts| facts.state != RoleState::Stopped);
-                if running? {
-                    return Ok(true);
-                }
-                let instance = self.scope.instance(role);
-                let files = [
-                    instance.lock_path(),
-                    instance.pid_path(),
-                    instance.state_path(),
-                ];
-                for path in files {
-                    match self.world.fs().facts(&path) {
-                        Ok(_) => return Ok(true),
-                        Err(error) if error.kind() == ErrorKind::NotFound => {}
-                        Err(error) => {
-                            return Err(Unknown::from_fs(
-                                Source::Files,
-                                &FsError::Io(error.kind()),
-                            ));
-                        }
+                let mut held = false;
+                for holder in role.held_by() {
+                    if self.process(holder)?.row.status.is_running() {
+                        return Ok(false);
                     }
+                    held |= files(holder)?.contains(&true);
                 }
-                Ok(false)
+                let [lock, pid, state] = files(role)?;
+                let running = self.process(role)?.state != RoleState::Stopped;
+                Ok(running || pid || state || (lock && !held))
             };
             let indexer =
                 self.roles.wants(crate::doctor::seams::Subject::Indexer) && run(Role::Indexer)?;
@@ -957,10 +958,8 @@ impl View for Gathered<'_> {
                     ..RolePresence::default()
                 });
             }
-            // An indexer holds the relay lock to protect its database. It is not a relay.
-            let holds_relay = indexer && self.process(Role::Indexer)?.row.status.is_running();
             Ok(RolePresence {
-                relay: !holds_relay && run(Role::Relay)?,
+                relay: run(Role::Relay)?,
                 forger: run(Role::Forger)?,
                 indexer,
             })
