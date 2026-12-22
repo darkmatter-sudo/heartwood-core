@@ -571,7 +571,11 @@ mod tests {
         // The wall clock as it started, stepped an hour forward, and an hour back.
         for step in [0, 3_600_000, -3_600_000] {
             let wall = monotonic + step;
-            assert_eq!(answered_at(ping, wall, monotonic), wall - 500, "step {step}");
+            assert_eq!(
+                answered_at(ping, wall, monotonic),
+                wall - 500,
+                "step {step}"
+            );
         }
     }
 
