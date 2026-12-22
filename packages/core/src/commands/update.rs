@@ -518,12 +518,14 @@ impl Run {
             for profile in &self.profiles {
                 retire_copies(profile)?;
             }
-            // Only the signed candidate knows its milestones. Never infer a height from logs.
+            // Only the signed candidate knows its milestones. Never infer a height from logs. On
+            // the current release nothing is stopped yet: a running relay or core holds the store.
             if let [profile] = self.profiles.as_slice()
                 && !self.update.rollback
                 && !self.yes()
                 && !self.update.json
                 && chosen.iter().any(chain)
+                && !(current && chosen.iter().any(|k| chain(k) && k.running))
                 && Settings::in_data_dir(&profile.paths.data).path.is_file()
                 && SEALING_HEIGHT.is_none()
             {

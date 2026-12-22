@@ -1760,6 +1760,57 @@ fn with_its_indexer_running_start_all_and_restart_leave_a_forger_whose_relay_sta
     assert_eq!(home.status("indexer"), "online");
 }
 
+/// The relay's supervisor says it runs `version`, as one an earlier release started says its own.
+fn relay_runs(home: &Home, version: &str) {
+    use heartwood_cli::supervisor::state::SupervisorState;
+    let state = home.dir.join("data/heartwood/testnet/run/relay.state.json");
+    let mut recorded = SupervisorState::read(&state).unwrap().unwrap();
+    recorded.version = version.into();
+    recorded.write(&state).unwrap();
+}
+
+/// `heartwood update` with `args` at a terminal that answers `y` to its question.
+fn at_a_terminal(home: &Home, args: &[&str]) -> Output {
+    let update = home.updater(args);
+    let terminal = r#"import os, pty, sys
+master, slave = pty.openpty()
+os.dup2(slave, 0)
+os.set_inheritable(master, True)
+os.write(master, b"y\n")
+os.execv(sys.argv[1], sys.argv[1:])
+"#;
+    home.command_of(Path::new("python3"), &["-c", terminal])
+        .arg(update.get_program())
+        .args(update.get_args())
+        .env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_role_flag_at_a_terminal_on_the_current_release_restarts_a_running_relay_beside_its_store() {
+    let home = Home::new("current-terminal");
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    let dir = home.dir.join("data/heartwood/testnet/database");
+    fs::create_dir_all(&dir).unwrap();
+    let db = rusqlite::Connection::open(dir.join("blockchain.db")).unwrap();
+    db.pragma_update(None, "user_version", 4).unwrap();
+    drop(db);
+    home.channel(TAG, -86_400, 180);
+    // A relay an earlier release started, so that the flag restarts it.
+    relay_runs(&home, "0.1.0");
+    let before = home.pid("relay");
+    let out = at_a_terminal(&home, &["--restart-relay"]);
+    let stdout = ok(&out);
+    assert!(
+        stdout.contains("started heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert_eq!(home.status("relay"), "online");
+    assert_ne!(home.pid("relay"), before);
+}
+
 #[test]
 fn yes_on_a_terminal_skips_role_selection_and_never_prompts_for_data_changes() {
     use std::io::IsTerminal;
