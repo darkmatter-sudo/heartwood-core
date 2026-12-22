@@ -1264,9 +1264,14 @@ in the indexer's info log for the last observed ping time in Unix milliseconds a
 
 The indexer checks the history schema before opening the chain store or switching the history to WAL.
 An older index schema stops startup with both files unchanged. The message
-gives the file's path and the two versions. The way out is to stop the indexer, delete `<data>/indexer` and
-`<data>/database` and nothing else in the data directory (the same data directory can hold a forger's signing
-record and a relay's store, which must stay), and start it again: it rebuilds its history from its relay.
+gives the file's path and the two versions. The way out, for an indexer whose token is its own (no relay, core or
+forger runs under that token and network), is to stop the indexer, delete `<data>/indexer` (the index,
+`<data>/indexer/index.sqlite`) and `<data>/database` (its copy of the chain, `<data>/database/blockchain.db`) and
+nothing else in the data directory, and start it again: it rebuilds its history from its relay. The directories of
+an instance do not depend on its role, so a relay or core of the same token keeps its store in that same
+`<data>/database`: for an indexer that shares its token with one, deleting it also deletes that store, which the
+relay or core then syncs again from the network (section 19, A store of an earlier release), and the forger's
+signing record in the same data directory must stay.
 
 An index that is behind the indexer's own store (a halt left blocks the index never saved, or the file is an older
 copy) is caught up at the start: the store goes back to the last block of the round before the index's tip, read

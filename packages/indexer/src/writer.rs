@@ -790,8 +790,9 @@ impl Drop for Index {
 /// What an operator does with an index file of an older schema version: the index is derived data
 /// and is not converted. The indexer's own copy of the chain lies beside the file and no longer
 /// fits an empty index (the start halts as `behind_store`), so both directories go. The data
-/// directory also holds the relay's store and the forger's signing record, which stay: the
-/// message names the two directories (`<data>/indexer`, `<data>/database`) and nothing else.
+/// directory also holds the forger's signing record, which stays: the message names the two
+/// directories (`<data>/indexer`, `<data>/database`) and nothing else. The directories do not depend
+/// on the role, so a relay or core of the same token keeps its store in that `<data>/database`.
 fn way_out(found: &str, file: &Path, expected: &u32) -> String {
     if *expected == sealing::VERSION {
         return ": stop the indexer and upgrade its primary database before the index".to_owned();
