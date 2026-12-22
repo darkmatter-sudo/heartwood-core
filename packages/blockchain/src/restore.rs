@@ -35,8 +35,6 @@
 //! matches the header. It does not verify the block witnesses again: they were verified before the
 //! blocks were stored.
 
-use std::time::{Duration, Instant};
-
 use heartwood_crypto::Params;
 use heartwood_crypto::blocks::{BlockHeader, BlockId, header_id};
 use heartwood_crypto::transactions::Transaction;
@@ -44,6 +42,7 @@ use heartwood_crypto::transactions::types::Operation;
 use heartwood_database::{
     ChainMeta, ChainRead, Database, Reader, Settings, StoredBlock, StoredState,
 };
+use heartwood_kernel::clock::{Clock, SystemClock};
 use heartwood_state::State;
 use heartwood_state::finality::PenaltyBook;
 use heartwood_state::persist::{
@@ -68,8 +67,8 @@ use crate::rules::ChainRules;
 /// The blocks a replay writes in one chunk.
 const REPLAY_CHUNK: u32 = 1_000;
 
-/// How often a replay says how far it has got.
-const PROGRESS_EVERY: Duration = Duration::from_secs(30);
+/// How often a replay says how far it has got, in milliseconds.
+const PROGRESS_EVERY_MS: i64 = 30_000;
 
 /// How a start got its state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -219,7 +218,7 @@ pub fn restore(
     heartwood_kernel::info!(
         "Restoring the stored chain: the store is checked, then its saved state is read back or replayed from its blocks; a large store takes minutes"
     );
-    let started = Instant::now();
+    let started = SystemClock.now_ms();
     let restored = restore_state(store, rules, pinned, genesis_bytes)?;
     recovery_start::check_install(store.database(), rules, &restored.state)?;
     if store.database().activation().is_some() {
@@ -227,7 +226,8 @@ pub fn restore(
         db(tx.record_finality(restored.state.finalized_height().unwrap_or(0)))?;
         db(tx.commit())?;
     }
-    let (height, seconds) = (restored.state.height(), started.elapsed().as_secs());
+    let seconds = SystemClock.now_ms().saturating_sub(started) / 1_000;
+    let height = restored.state.height();
     match restored.path {
         RestorePath::FirstStart => heartwood_kernel::info!(
             "The store was empty: the stored chain starts from the genesis block"
@@ -242,17 +242,16 @@ pub fn restore(
     Ok(restored)
 }
 
-/// The progress lines of a replay up to `tip`: one when [`PROGRESS_EVERY`] has passed since the
-/// replay began or since the last line.
+/// The progress lines of a replay up to `tip`: one when [`PROGRESS_EVERY_MS`] has passed since
+/// the replay began or since the last line. The times are the clock's, in milliseconds.
 struct Progress {
     tip: u32,
-    started: Instant,
-    said: Instant,
+    started: i64,
+    said: i64,
 }
 
 impl Progress {
-    fn new(tip: u32) -> Progress {
-        let now = Instant::now();
+    fn new(tip: u32, now: i64) -> Progress {
         Progress {
             tip,
             started: now,
@@ -260,14 +259,13 @@ impl Progress {
         }
     }
 
-    /// The replay is at block `height`.
-    fn at(&mut self, height: u32) {
-        let now = Instant::now();
-        if now.duration_since(self.said) < PROGRESS_EVERY {
+    /// The replay is at block `height` at the time `now`.
+    fn at(&mut self, height: u32, now: i64) {
+        if now.saturating_sub(self.said) < PROGRESS_EVERY_MS {
             return;
         }
         self.said = now;
-        let (tip, seconds) = (self.tip, now.duration_since(self.started).as_secs());
+        let (tip, seconds) = (self.tip, now.saturating_sub(self.started) / 1_000);
         heartwood_kernel::info!("Replaying the state: block {height} of {tip}, {seconds} s so far");
     }
 }
@@ -632,7 +630,7 @@ fn replay(
     heartwood_kernel::info!(
         "Replaying the state from the genesis block over the {tip} stored blocks: {why}"
     );
-    let mut progress = Progress::new(tip);
+    let mut progress = Progress::new(tip, SystemClock.now_ms());
     let genesis = state_from_genesis(rules, pinned, genesis_bytes)?;
     let mut state = genesis.state;
     let fail = |height: u32, detail: String| StartError::Replay { height, detail };
@@ -655,7 +653,7 @@ fn replay(
     writer.write_genesis_state(&state)?;
     let mut in_chunk = 0_u32;
     for height in 2..=tip {
-        progress.at(height);
+        progress.at(height, SystemClock.now_ms());
         if let Some(stage) = mixed.as_mut() {
             let row = writer
                 .history_at(height)?
@@ -824,19 +822,19 @@ mod tests {
     fn a_long_replay_says_how_far_it_has_got_at_most_once_in_the_interval() {
         let lines = std::sync::Arc::default();
         tracing::subscriber::with_default(Capture(std::sync::Arc::clone(&lines)), || {
-            let mut progress = Progress::new(5_000);
-            progress.at(2);
-            let back = PROGRESS_EVERY + Duration::from_secs(1);
-            let earlier = Instant::now().checked_sub(back).expect("a past instant");
-            (progress.started, progress.said) = (earlier, earlier);
-            progress.at(1_200);
-            progress.at(1_201);
+            let mut progress = Progress::new(5_000, 1_000_000);
+            progress.at(2, 1_029_999);
+            progress.at(1_200, 1_031_000);
+            progress.at(1_201, 1_060_999);
+            progress.at(2_500, 1_061_000);
         });
         let lines = lines.lock().expect("the lines").clone();
-        assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(
-            lines[0].starts_with("Replaying the state: block 1200 of 5000, 3"),
-            "{lines:?}"
+        assert_eq!(
+            lines,
+            [
+                "Replaying the state: block 1200 of 5000, 31 s so far",
+                "Replaying the state: block 2500 of 5000, 61 s so far",
+            ]
         );
     }
 
