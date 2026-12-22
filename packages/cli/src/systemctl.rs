@@ -225,6 +225,9 @@ impl UnitNode {
     /// The drop-in files systemd lists for this unit (`systemctl show --property=DropInPaths`);
     /// none when it cannot be asked (no login session for a user unit, no `systemctl`).
     pub fn drop_in_paths(&self) -> Vec<PathBuf> {
+        if self.scope == Scope::User && session(&|name| std::env::var_os(name)).is_err() {
+            return Vec::new();
+        }
         let mut words = self.systemctl_words("show");
         let unit = words.pop().unwrap_or_default();
         words.extend(["--property=DropInPaths".into(), "--value".into(), unit]);

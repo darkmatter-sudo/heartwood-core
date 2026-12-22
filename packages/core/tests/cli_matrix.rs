@@ -759,9 +759,15 @@ fn a_user_unit_is_started_stopped_restarted_and_logged_through_systemctl_and_jou
     said(&out, &format!("started {name} (pid 4242, systemd)"));
     assert!(home.state("relay").is_none(), "the supervisor started it");
     let show = format!("systemctl --user show --property=MainPID --value {unit}");
+    // Before the start, the read of the unit's drop-ins (for its `Wants=`).
+    let drop_ins = format!("systemctl --user show --property=DropInPaths --value {unit}");
     assert_eq!(
         home.calls(),
-        [format!("systemctl --user start {unit}"), show.clone()]
+        [
+            drop_ins,
+            format!("systemctl --user start {unit}"),
+            show.clone()
+        ]
     );
     // Node flags, and a start in the foreground, are the unit's own command line's.
     for flags in [&["--no-daemon"][..], &["--network-start"]] {
@@ -1235,5 +1241,7 @@ fn a_forger_unit_that_would_start_a_stopped_relay_is_refused_by_restart_all_befo
     let out = home.run(&["restart", "all"]);
     refused(&out, 1, &format!("its unit wants {}", home.name("relay")));
     refused(&out, 1, "nothing was stopped or started");
-    assert!(home.calls().is_empty(), "{:?}", home.calls());
+    // The one call is the read of the forger unit's drop-ins (for its `Wants=`): nothing changed.
+    let drop_ins = format!("systemctl --user show --property=DropInPaths --value {forger}");
+    assert_eq!(home.calls(), [drop_ins]);
 }
