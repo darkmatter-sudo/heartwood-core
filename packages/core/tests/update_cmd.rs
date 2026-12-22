@@ -1677,6 +1677,58 @@ fn restart_on_the_current_release_starts_a_stopped_relay_without_reinstalling() 
 }
 
 #[test]
+fn a_role_flag_on_the_current_release_restarts_that_running_role() {
+    let home = Home::new("up-to-date-role");
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    let before = home.pid("relay");
+    home.channel(TAG, -86_400, 180);
+    let update = |args: &[&str]| {
+        let mut cmd = home.updater(args);
+        ok(&cmd
+            .env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
+            .output()
+            .unwrap())
+    };
+    let out = update(&["--yes", "--restart-relay"]);
+    assert!(out.contains("restart: heartwood-testnet-relay"), "{out}");
+    assert!(out.contains("stopped heartwood-testnet-relay"), "{out}");
+    assert!(out.contains("started heartwood-testnet-relay"), "{out}");
+    assert!(out.contains("up to date"), "{out}");
+    assert_eq!(home.status("relay"), "online");
+    assert_ne!(home.pid("relay"), before);
+    // Control: `--restart` on the current release leaves a running role as it is.
+    let before = home.pid("relay");
+    let out = update(&["--yes", "--restart"]);
+    assert!(!out.contains("stopped heartwood-testnet-relay"), "{out}");
+    assert_eq!(home.pid("relay"), before);
+}
+
+#[test]
+fn restart_leaves_a_forger_whose_relay_an_indexer_replaced_and_says_why() {
+    let home = Home::new("indexer-forger");
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    ok(&home.run(&["stop", "all", "--network", "testnet"]));
+    // The indexer ran last on the token: `--restart` takes it in the relay's place.
+    std::thread::sleep(Duration::from_millis(20));
+    home.start("indexer", &pass);
+    ok(&home.run(&["indexer", "stop", "--network", "testnet"]));
+    home.channel(TAG, -86_400, 180);
+    let mut cmd = home.updater(&["--yes", "--restart", "--sync-timeout", "2s"]);
+    let cmd = cmd.env("HEARTWOOD_TEST_INSTALLED_TAG", TAG);
+    let out = ok(&cmd.output().unwrap());
+    assert!(out.contains("started heartwood-testnet-indexer"), "{out}");
+    let (forger, relay) = ("heartwood-testnet-forger", "heartwood-testnet-relay");
+    let note = format!("not started: {forger}: its relay {relay} stays stopped beside");
+    assert!(out.contains(&note), "{out}");
+    assert!(!out.contains(&format!("started {forger}")), "{out}");
+    assert_eq!(home.status("forger"), "stopped");
+}
+
+#[test]
 fn yes_on_a_terminal_skips_role_selection_and_never_prompts_for_data_changes() {
     use std::io::IsTerminal;
 

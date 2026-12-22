@@ -10,7 +10,9 @@
 //! 4. rename the new file over the path and sync the directory.
 //!
 //! A process running from the old file keeps running: its inode lives on as `.prev`. A rollback
-//! renames `.prev` back over the path, after checking its SHA-256 against the record.
+//! renames `.prev` back over the path, after checking its SHA-256 against the record. An install
+//! keeps the `.prev` it replaces and the earlier record until its run ends ([`install_keeping`]),
+//! so that undoing it after a failed restart leaves the earlier rollback in place.
 //!
 //! The temporary files are named after the process. An install or rollback, which runs under the
 //! update lock, first removes those that an earlier update stopped before its end left behind
@@ -231,6 +233,14 @@ pub fn install(
     request: &InstallRequest<'_>,
     keep: KeepOld,
 ) -> Result<InstalledRecord, UpdateError> {
+    install_keeping(request, keep).map(|installed| installed.after.clone())
+}
+
+/// [`install`], keeping the earlier `.prev` and record until the run ends ([`Installed`]).
+pub fn install_keeping(
+    request: &InstallRequest<'_>,
+    keep: KeepOld,
+) -> Result<Installed, UpdateError> {
     let target = request.target;
     sweep(target, request.update_dir);
     let temp = sibling(target, "new");
@@ -240,11 +250,58 @@ pub fn install(
     })
 }
 
+/// An install whose undo keeps what came before it: the `.prev` it replaced, set aside as
+/// `.saved` (removed when this is dropped), and the record it replaced.
+#[derive(Debug)]
+pub struct Installed {
+    target: PathBuf,
+    saved: Option<PathBuf>,
+    before: Option<InstalledRecord>,
+    /// The record the install wrote.
+    pub after: InstalledRecord,
+}
+
+impl Installed {
+    /// Undo the install: the binary it replaced is at the target again, the earlier `.prev` is
+    /// `.prev` again and `installed.json` is what it was.
+    pub fn put_back(&self, update_dir: &Path) -> Result<(), UpdateError> {
+        let refuse = |why: &str| UpdateError::Rollback(why.to_owned());
+        let (target, prev) = (&self.target, prev_path(&self.target));
+        if hex(&sha256_file(target)?) != self.after.sha256 {
+            return Err(refuse("the binary in place is not the one installed"));
+        }
+        if Some(hex(&sha256_file(&prev)?)) != self.after.prev_sha256 {
+            return Err(refuse(
+                "heartwood.prev is not the binary the install replaced",
+            ));
+        }
+        match &self.before {
+            Some(before) => replace_with_record(update_dir, before, &prev, target)?,
+            None => {
+                fs::rename(&prev, target).at(target)?;
+                let _ = fs::remove_file(crate::record::record_path(update_dir));
+            }
+        }
+        if let Some(saved) = &self.saved {
+            fs::rename(saved, &prev).at(&prev)?;
+        }
+        sync_parent(target)
+    }
+}
+
+impl Drop for Installed {
+    fn drop(&mut self) {
+        if let Some(saved) = &self.saved {
+            let _ = fs::remove_file(saved);
+        }
+    }
+}
+
 fn swap(
     request: &InstallRequest<'_>,
     keep: KeepOld,
     temp: &Path,
-) -> Result<InstalledRecord, UpdateError> {
+) -> Result<Installed, UpdateError> {
     let target = request.target;
     let owner = |path: &Path| fs::metadata(path).map(|meta| meta.uid()).at(path);
     if owner(temp)? != owner(target)? {
@@ -258,6 +315,7 @@ fn swap(
         prev_sha256: Some(hex(&old_sha)),
         time: request.now,
     };
+    let before = InstalledRecord::read(request.update_dir)?;
     let prev = prev_path(target);
     let saved = sibling(target, "saved");
     let had_prev = prev.is_file();
@@ -274,15 +332,18 @@ fn swap(
         }
         replace_with_record(request.update_dir, &record, temp, target)
     })();
-    if had_prev {
-        if result.is_err() {
-            fs::rename(&saved, &prev).at(&prev)?;
-        }
-        let _ = fs::remove_file(saved);
+    if had_prev && result.is_err() {
+        fs::rename(&saved, &prev).at(&prev)?;
     }
+    let installed = Installed {
+        target: target.to_path_buf(),
+        saved: had_prev.then_some(saved),
+        before,
+        after: record,
+    };
     // A failed sync after a successful rename must not rewind the backup.
     sync_parent(target)?;
-    result.map(|()| record)
+    result.map(|()| installed)
 }
 
 fn sync_parent(target: &Path) -> Result<(), UpdateError> {

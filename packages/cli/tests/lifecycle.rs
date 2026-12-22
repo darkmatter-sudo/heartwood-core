@@ -478,6 +478,56 @@ fn start_all_takes_the_indexer_that_ran_after_its_tokens_relay_or_core() {
 }
 
 #[test]
+fn a_forger_is_left_while_an_indexer_holds_its_relays_place_and_no_indexer_is_waited_for() {
+    let t = "heartwood";
+    let (relay, forger, indexer) = (
+        name(t, Role::Relay),
+        name(t, Role::Forger),
+        name(t, Role::Indexer),
+    );
+    let left = format!("not started: {forger}: its relay {relay} stays stopped beside {indexer}");
+    // All stopped, the indexer started last: the indexer, and the forger left with a note.
+    let roles = [
+        known(t, Role::Relay, false, Some(1)),
+        known(t, Role::Forger, false, Some(2)),
+        known(t, Role::Indexer, false, Some(3)),
+    ];
+    let steps = plan_start(&roles, true, true).unwrap();
+    assert_eq!(acts_of(&steps), [Step::Start(instance(t, Role::Indexer))]);
+    assert!(notes_of(&steps).contains(&left), "{steps:?}");
+    // The indexer runs: nothing starts, and its sync, which it does not serve, is not waited for.
+    let roles = [
+        known(t, Role::Relay, false, Some(1)),
+        known(t, Role::Forger, false, Some(2)),
+        known(t, Role::Indexer, true, Some(3)),
+    ];
+    let steps = plan_start(&roles, true, true).unwrap();
+    assert_eq!(acts_of(&steps), []);
+    assert!(notes_of(&steps).contains(&left), "{steps:?}");
+    // A token without a relay keeps its forger, which drives a relay elsewhere, with no wait.
+    let roles = [
+        known(t, Role::Forger, false, Some(2)),
+        known(t, Role::Indexer, true, Some(3)),
+    ];
+    let steps = plan_start(&roles, true, true).unwrap();
+    assert_eq!(acts_of(&steps), [Step::Start(instance(t, Role::Forger))]);
+    // Control: the relay started last is started, waited for, then the forger.
+    let roles = [
+        known(t, Role::Relay, false, Some(3)),
+        known(t, Role::Forger, false, Some(2)),
+        known(t, Role::Indexer, false, Some(1)),
+    ];
+    assert_eq!(
+        acts_of(&plan_start(&roles, true, true).unwrap()),
+        [
+            Step::Start(instance(t, Role::Relay)),
+            Step::WaitSynced(instance(t, Role::Relay)),
+            Step::Start(instance(t, Role::Forger)),
+        ]
+    );
+}
+
+#[test]
 fn several_tokens_stop_forgers_then_indexers_then_relays_and_start_the_other_way() {
     let roles = [
         known("heartwood", Role::Relay, true, Some(1)),
