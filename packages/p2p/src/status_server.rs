@@ -43,13 +43,15 @@ pub struct StatusServer {
     attestation: Arc<AttestationLinks>,
     clock: Arc<dyn Clock>,
     peers: Option<Arc<dyn PeerSide>>,
-    /// When a peer last asked for the status, and when the silence was last warned of.
+    /// When a peer last asked for the status, and when the silence was last warned of, both
+    /// monotonic readings ([`Clock::monotonic_ms`]), so that a step of the wall clock neither
+    /// brings the warning nor hides it.
     reach: Mutex<(i64, Option<i64>)>,
 }
 
 impl StatusServer {
     /// A status server over `node`, serving the attestations `attestation` holds. `clock` is the
-    /// wall clock of the node.
+    /// clock of the node; the server reads its monotonic reading.
     pub fn new(
         node: Arc<dyn NodeServices>,
         attestation: Arc<AttestationLinks>,
@@ -58,7 +60,7 @@ impl StatusServer {
         StatusServer {
             node,
             attestation,
-            reach: Mutex::new((clock.now_ms(), None)),
+            reach: Mutex::new((clock.monotonic_ms(), None)),
             clock,
             peers: None,
         }
@@ -74,7 +76,7 @@ impl StatusServer {
     /// A peer (not a forger link) asked for the status now.
     pub fn asked_by_peer(&self) {
         let mut reach = self.reach.lock().unwrap_or_else(PoisonError::into_inner);
-        let warned = std::mem::replace(&mut *reach, (self.clock.now_ms(), None)).1;
+        let warned = std::mem::replace(&mut *reach, (self.clock.monotonic_ms(), None)).1;
         if warned.is_some() {
             info!("A peer asked this relay for its status again: attestations leave it again");
         }
@@ -83,7 +85,7 @@ impl StatusServer {
     /// Warn when forger links are attached, the node holds peers, and no peer has asked for the
     /// status for [`UNASKED_FOR_MS`]; at most once every [`WARN_EVERY_MS`].
     pub fn look(&self) {
-        let now = self.clock.now_ms();
+        let now = self.clock.monotonic_ms();
         let held = self.peers.as_ref().is_some_and(|p| !p.peers().is_empty());
         let linked = self.attestation.on_this_node().len();
         let mut reach = self.reach.lock().unwrap_or_else(PoisonError::into_inner);
