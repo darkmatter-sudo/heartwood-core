@@ -1705,7 +1705,16 @@ the relay's profile:
 ```
 
 The relay then opens one port, the P2P port. Nothing else of the node changes: the forger does not use
-the API, and `heartwood doctor` works without it. Use this on the primary relay of a validator.
+the API. Use this on the primary relay of a validator.
+
+`heartwood doctor` still runs on such a relay, but it reads the relay's sync state, tip and peers from
+that API only ([doctor.md](doctor.md)). With the API off, `sync.state`, `peers.count`, `peers.height`,
+`version.peers`, `version.floor` and `onboarding.sync-proof` answer `unknown`, and `disk.space` judges
+the store's growth by its planning figure instead of the measured one. `version.floor` is the check
+the election upgrade asks for (doctor.md, "Check the election upgrade"): on a relay whose API is off,
+compare the version that `heartwood relay status` shows with the announced minimum, or keep the API on
+at its default address, `127.0.0.1` (`server.http.host`), which other machines cannot reach and the
+doctor reads.
 
 **An API-only relay without validators.** A relay that serves the public API holds no consensus keys and
 serves no forger: it has no `validators.json`, no forger runs against it, and its `remoteAccess` is

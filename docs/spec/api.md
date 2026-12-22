@@ -434,6 +434,7 @@ not rules of a block, so no block is refused for them):
 | `verifier_unavailable` | inside `invalid`, code 3000 | The signature verifier is unavailable in this process; send the transaction again later |
 | `view_unavailable` | inside `invalid`, code 3000 | The sender's pending transactions cannot be applied now; send the transaction again later |
 | `evidence_pending` | inside `invalid`, code 3000 | An `EVIDENCE` for the same accused validator is already in the pool |
+| `nonce_reserved` | inside `invalid`, code 3000 | The reservation of an account's next nonce (`assets.md` section 13): a swap whose maker has a transaction of its own in the pool, or whose maker's next nonce a pending name claim or another pending swap reserves (a swap for the same offer at a higher fee replaces that swap instead); a swap that is not the first pending transaction of its taker; a claim of a name while a swap is pending on its holder; or a swap that a later transaction of the same submission took out again (a swap for the same offer at a higher fee, or a transaction of its maker) |
 
 The pool admits an `EVIDENCE` by its accused validator, not by its sender or nonce: the per-sender
 limit and the nonce order do not apply to it, and it holds at most one per accused. It judges stages 1, 3 and 5 of
