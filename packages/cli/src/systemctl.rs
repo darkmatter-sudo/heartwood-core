@@ -21,9 +21,10 @@
 //!   run is refused, as without a unit.
 
 use std::ffi::OsString;
+use std::fs;
 use std::io::Write;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -68,6 +69,53 @@ fn manager(scope: Scope) -> Manager {
         Scope::User => Manager::SystemdUser,
         Scope::System => Manager::SystemdSystem,
     }
+}
+
+/// The values of the `<key>=` lines systemd reads for the unit whose file is `file`, each with its
+/// file, in order: the file, then its drop-ins ([`drop_ins`]). An empty value is kept, for the
+/// caller to read as systemd does for that key.
+pub fn unit_lines(
+    file: &Path,
+    listed: &[PathBuf],
+    key: &str,
+) -> Result<Vec<(PathBuf, String)>, String> {
+    let mut lines = Vec::new();
+    for path in std::iter::once(file.to_path_buf()).chain(drop_ins(file, listed)) {
+        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let values = text.lines().filter_map(|line| {
+            let value = line.trim_start().strip_prefix(key)?.strip_prefix('=')?;
+            Some((path.clone(), value.to_owned()))
+        });
+        lines.extend(values);
+    }
+    Ok(lines)
+}
+
+/// The service units the unit whose file is `file` says it `Wants=`, its drop-ins (`listed` and
+/// those beside the file) included; an empty `Wants=` clears nothing, as systemd keeps a dependency.
+/// A file that cannot be read gives none.
+pub fn unit_wants(file: &Path, listed: &[PathBuf]) -> Vec<String> {
+    let lines = unit_lines(file, listed, "Wants").unwrap_or_default();
+    let units = lines.iter().flat_map(|(_, value)| value.split_whitespace());
+    units
+        .filter(|unit| unit.ends_with(".service"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The drop-ins of the unit whose file is `file`: `listed` and the `*.conf` files of `<file>.d`,
+/// each once, in the order of their names (as systemd reads them).
+fn drop_ins(file: &Path, listed: &[PathBuf]) -> Vec<PathBuf> {
+    let mut name = file.as_os_str().to_owned();
+    name.push(".d");
+    let beside = fs::read_dir(PathBuf::from(name)).into_iter().flatten();
+    let beside = beside.filter_map(|entry| entry.ok().map(|e| e.path()));
+    let mut all: Vec<PathBuf> = listed.iter().cloned().chain(beside).collect();
+    all.retain(|path| path.extension().is_some_and(|e| e == "conf") && path.is_file());
+    let mut seen = std::collections::BTreeSet::new();
+    all.retain(|path| seen.insert(path.clone()));
+    all.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    all
 }
 
 /// The unit of `instance`, when a unit runs it or would ([`UnitNode`]); `None` for a node under
@@ -278,19 +326,10 @@ impl UnitNode {
         (wanted && !running).then_some(relay)
     }
 
-    /// The service units this unit's file says it `Wants=` (a forger's relay).
+    /// The service units this unit says it `Wants=` (a forger's relay), its drop-ins included.
     fn wants(&self) -> Vec<String> {
-        let text = self
-            .file
-            .as_ref()
-            .and_then(|f| std::fs::read_to_string(f).ok());
-        let lines = text.as_deref().unwrap_or_default().lines();
-        let wants = lines.filter_map(|line| line.strip_prefix("Wants="));
-        let units = wants.flat_map(str::split_whitespace);
-        units
-            .filter(|unit| unit.ends_with(".service"))
-            .map(str::to_owned)
-            .collect()
+        let file = self.file.as_ref();
+        file.map_or_else(Vec::new, |file| unit_wants(file, &self.drop_in_paths()))
     }
 
     /// The unit's state, as `systemctl is-active` says it.
