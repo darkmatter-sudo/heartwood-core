@@ -14,7 +14,7 @@
 //!    the new binary must parse its command line (`internal parse-argv`), the version floor in
 //!    force must admit the new version, and a store or index schema change needs `--yes`. An
 //!    indexer whose index the binary to be run does not read, or whose index cannot be read, is
-//!    left as it is and named, and the other roles go on ([`unread_index`]).
+//!    left as it is and named, and the other roles go on (`unread_index`).
 //! 5. The restart ([`heartwood_cli::update_run`]): forgers stopped first, the binary replaced
 //!    (the old one kept as `heartwood.prev`), relays started and checked to run the new file, their
 //!    sync waited for, forgers started last; a relay that does not come up is rolled back.
