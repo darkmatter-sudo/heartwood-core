@@ -75,6 +75,15 @@ impl Role {
             Role::Relay | Role::Forger => &[],
         }
     }
+
+    /// The roles whose node holds this role's lock while it runs ([`Role::also_locks`]): the
+    /// core and the indexer for the relay, the core for the forger. While one of them runs, this
+    /// role reads as running but its process is that one's; the lock file such a role leaves is no
+    /// run of this role. Its own pid or state file, or a process of its own, is.
+    pub fn held_by(self) -> Vec<Role> {
+        let holds = |holder: &Role| holder.also_locks().contains(&self);
+        Role::ALL.into_iter().filter(holds).collect()
+    }
 }
 
 impl fmt::Display for Role {
@@ -473,6 +482,9 @@ mod tests {
         assert!("node".parse::<Role>().is_err());
         assert!(!Role::SPLIT.contains(&Role::Core));
         assert_eq!(Role::Core.also_locks(), [Role::Relay, Role::Forger]);
+        assert_eq!(Role::Relay.held_by(), [Role::Core, Role::Indexer]);
+        assert_eq!(Role::Forger.held_by(), [Role::Core]);
+        assert!(Role::Core.held_by().is_empty() && Role::Indexer.held_by().is_empty());
         assert!(SupervisedStatus::Stopping.is_running());
         assert!(!SupervisedStatus::Errored.is_running());
         assert_eq!(
