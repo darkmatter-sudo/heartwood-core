@@ -60,8 +60,9 @@ use crate::view::{ViewError, Views};
 pub const UNCONFIRMED_REPLY_MAX: usize = 1_000;
 
 /// How many refusals no one is blamed for (stage 3 and 4 verdicts of a transaction whose witness
-/// holds) a sender may have at one tip before the pool answers it `view_unavailable` (`Retry`)
-/// without building its view (`docs/spec/operations.md` section 3).
+/// was verified before its view and holds) a sender may have at one tip before the pool answers it
+/// `view_unavailable` (`Retry`) without building its view (`docs/spec/operations.md` section 3). A
+/// refusal of a transaction whose witness was not verified first is not counted.
 pub const REFUSAL_BUDGET: usize = 8;
 
 /// `block.maxTransactions` when the milestone does not set it.
@@ -530,7 +531,9 @@ impl Pool {
         };
         // The witness is the cheapest decisive check: it is verified against the confirmed record
         // before the sender's view is built, and the refusal of one that does not hold counts
-        // against whoever sent the transaction.
+        // against whoever sent the transaction. Where it is not verified first, the sender's name
+        // in the bytes proves nothing, and the refusals of such a transaction are not counted
+        // against that sender.
         let witness_checked = match self.witness_first(&transaction, ctx, views) {
             Ok(checked) => checked,
             Err(refusal) => return refused(Some(id), refusal),
@@ -543,8 +546,8 @@ impl Pool {
             .confirmed()
             .is_some_and(|ledger| transaction.unsigned().nonce <= confirmed_nonce(ledger, &sender));
         let alone = is_claim || stale;
-        // A sender whose other refusals at this tip passed the budget is answered Retry, without
-        // a view.
+        // A sender whose other counted refusals at this tip passed the budget is answered Retry,
+        // without a view.
         if self.refusals_tip != ctx.tip() {
             self.refusals.clear();
             self.refusals_tip = ctx.tip();
@@ -553,7 +556,7 @@ impl Pool {
             return refused(Some(id), admission::refusal_budget_spent());
         }
         if let Err(refusal) = self.judge(&transaction, alone, witness_checked, online, ctx, views) {
-            if !stale && !refusal.attributable {
+            if witness_checked && !stale && !refusal.attributable {
                 *self.refusals.entry(sender).or_insert(0) += 1;
             }
             return refused(Some(id), refusal);

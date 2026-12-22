@@ -71,7 +71,8 @@ pub(crate) struct Judgement<'a> {
     /// Whether the sender has a key-changing transaction in the pool, which the view already
     /// holds: a signature judged on such a view counts against no one.
     pub(crate) key_change_pending: bool,
-    /// Whether the witness was verified before the view was built ([`witness_first`]).
+    /// Whether the witness was verified before the view was built ([`witness_first`]); the
+    /// sender's refusal budget is charged for no other transaction.
     pub(crate) witness_checked: bool,
 }
 
@@ -106,7 +107,9 @@ pub(crate) fn judge(judgement: &Judgement<'_>, ledger: &Ledger) -> Result<(), Re
 /// key the transaction carries, or has a key-changing transaction pending, which moves the keys the
 /// witness is judged under: the view judges it then), `Err` with the refusal of a witness that
 /// does not hold, which counts against whoever sent it when the nonce is the sender's next
-/// (`next_nonce`).
+/// (`next_nonce`). Only a transaction whose witness verified here is counted against its sender
+/// when the view refuses it at stage 3 or 4: a witness that was not verified first says nothing of
+/// who sent the bytes.
 pub(crate) fn witness_first(
     ctx: &ApplyContext<'_>,
     confirmed: &Ledger,
