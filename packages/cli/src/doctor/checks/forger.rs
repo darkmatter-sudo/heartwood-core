@@ -59,24 +59,17 @@ pub fn hosts(input: &CheckInput<'_>) -> Vec<Finding> {
     about(input, |out| {
         let hosts = &input.view.forger_config()?.hosts;
         let count = vec![("count", int(hosts.len()))];
-        let mut findings = Vec::new();
-        if let Some(first) = hosts.first().filter(|host| !loopback(host.ip())) {
-            findings.push(out.to(Warn, Config, "first-not-loopback", vec![address(first)]));
-        }
-        match hosts.len() {
-            0 | 1 => findings.push(out.to(Warn, Config, "one-relay", count)),
-            4.. => findings.push(out.to(Warn, Config, "too-many", count)),
-            _ if findings.is_empty() => {
-                // A later relay off loopback is a fact on the pass line, not a warn.
-                let later = hosts.iter().position(|host| !loopback(host.ip()));
-                findings.push(match later {
-                    Some(at) => out.to(Pass, Config, "pass-remote", vec![("relay", int(at + 1))]),
-                    None => out.to(Pass, Config, "pass", count),
-                });
-            }
-            _ => {}
-        }
-        Ok(findings)
+        // A relay attests a forger on another machine as one on the same machine: a relay off
+        // loopback, the first one too, is a fact on the pass line, not a warn.
+        let finding = match hosts.len() {
+            0 | 1 => out.to(Warn, Config, "one-relay", count),
+            4.. => out.to(Warn, Config, "too-many", count),
+            _ => match hosts.iter().position(|host| !loopback(host.ip())) {
+                Some(at) => out.to(Pass, Config, "pass-remote", vec![("relay", int(at + 1))]),
+                None => out.to(Pass, Config, "pass", count),
+            },
+        };
+        Ok(vec![finding])
     })
 }
 

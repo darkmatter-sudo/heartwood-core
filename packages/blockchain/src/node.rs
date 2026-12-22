@@ -42,7 +42,7 @@ use crate::inbox::{Own, PoolFound, PoolQuery, PoolWork, Shared};
 use crate::pool_steps::PoolSteps;
 use crate::processor::{BlockProcess, IncomingBlock};
 use crate::queue::{QueueLimits, QueueStatus, QueuedBlock};
-use crate::restore::{RestorePath, restore};
+use crate::restore::{RestorePath, restore_for_node};
 use crate::rules::ChainRules;
 use crate::runtime::{READD_BYTES, Runtime, with_pool};
 use crate::shadow::{Shadow, ShadowReader};
@@ -619,7 +619,9 @@ impl Node {
             &config.pinned,
             &config.genesis_bytes,
         )?;
-        let restored = restore(
+        // The start checked the store through `restore` a moment before: this is the node's own
+        // read, and its lines say so.
+        let restored = restore_for_node(
             &mut store,
             &config.rules,
             &config.pinned,

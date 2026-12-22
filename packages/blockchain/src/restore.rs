@@ -35,6 +35,11 @@
 //! matches the header. It does not verify the block witnesses again: they were verified before the
 //! blocks were stored.
 
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
 use heartwood_crypto::Params;
 use heartwood_crypto::blocks::{BlockHeader, BlockId, header_id};
 use heartwood_crypto::transactions::Transaction;
@@ -213,14 +218,133 @@ pub fn restore(
     pinned: &PinnedGenesis,
     genesis_bytes: &[u8],
 ) -> Result<Restored, StartError> {
+    restore_as(store, rules, pinned, genesis_bytes, Read::Start)
+}
+
+/// [`restore`] for the node's own read of a store that the start has checked through [`restore`]
+/// a moment before: its lines say that it is that second read.
+pub fn restore_for_node(
+    store: &mut ChainStore,
+    rules: &impl ChainRules,
+    pinned: &PinnedGenesis,
+    genesis_bytes: &[u8],
+) -> Result<Restored, StartError> {
+    restore_as(store, rules, pinned, genesis_bytes, Read::Node)
+}
+
+/// Which read of the store a restore is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Read {
+    /// The start's check.
+    Start,
+    /// The node's own read after the start's check.
+    Node,
+}
+
+/// The line that begins a restore.
+fn begun(read: Read) -> &'static str {
+    match read {
+        Read::Start => {
+            "Restoring the stored chain: the store is checked, then its saved state is read back or replayed from its blocks; a large store takes minutes"
+        }
+        Read::Node => {
+            "The node's own read of the stored chain the start has just checked: the store is checked and its saved state read back again"
+        }
+    }
+}
+
+/// The line that ends a restore that took `seconds` and reached `height` by `path`.
+fn ended(read: Read, path: RestorePath, height: u32, seconds: i64) -> String {
+    match (read, path) {
+        (Read::Start, RestorePath::FirstStart) => {
+            "The store was empty: the stored chain starts from the genesis block".to_owned()
+        }
+        (Read::Start, RestorePath::FromRecords) => format!(
+            "Restored the stored chain (height {height}) from its saved state in {seconds} s"
+        ),
+        (Read::Start, RestorePath::Replayed) => format!(
+            "Restored the stored chain (height {height}) by a replay from the genesis block in {seconds} s"
+        ),
+        (Read::Node, path) => {
+            let how = match path {
+                RestorePath::FirstStart => "from the genesis block",
+                RestorePath::FromRecords => "from its saved state",
+                RestorePath::Replayed => "by a replay from the genesis block",
+            };
+            format!(
+                "The node's own read of the stored chain is done (height {height}, {how}) in {seconds} s"
+            )
+        }
+    }
+}
+
+/// The step a restore is in, said every [`PROGRESS_EVERY_MS`] by a thread of its own until the
+/// restore ends: checking and reading back a large store takes minutes with no other line. A
+/// replay says how far it has got itself ([`Progress`]): no step is named meanwhile.
+struct Steps {
+    step: Arc<Mutex<Option<&'static str>>>,
+    stop: Option<Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Steps {
+    /// Start saying the step every `every` through `say` (the step, the seconds since the start).
+    fn start(every: Duration, say: impl Fn(&str, u64) + Send + 'static) -> Steps {
+        let step: Arc<Mutex<Option<&'static str>>> = Arc::default();
+        let (stop, stopped) = channel::<()>();
+        let now = Arc::clone(&step);
+        let started = SystemClock.now_ms();
+        let thread = std::thread::spawn(move || {
+            let timeout = Err(RecvTimeoutError::Timeout);
+            while stopped.recv_timeout(every) == timeout {
+                let at = *now.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(at) = at {
+                    let ms = SystemClock.now_ms().saturating_sub(started);
+                    say(at, ms.unsigned_abs() / 1_000);
+                }
+            }
+        });
+        Steps {
+            step,
+            stop: Some(stop),
+            thread: Some(thread),
+        }
+    }
+
+    /// The restore is now at `step` (`None`: a step that says how far it has got itself).
+    fn at(&self, step: Option<&'static str>) {
+        *self.step.lock().unwrap_or_else(PoisonError::into_inner) = step;
+    }
+}
+
+impl Drop for Steps {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn restore_as(
+    store: &mut ChainStore,
+    rules: &impl ChainRules,
+    pinned: &PinnedGenesis,
+    genesis_bytes: &[u8],
+    read: Read,
+) -> Result<Restored, StartError> {
     // Nothing else is logged while a large store is checked and read back or replayed, which
     // takes minutes: the start says what it does, and at the end how it got its state.
-    heartwood_kernel::info!(
-        "Restoring the stored chain: the store is checked, then its saved state is read back or replayed from its blocks; a large store takes minutes"
-    );
+    heartwood_kernel::info!("{}", begun(read));
     let started = SystemClock.now_ms();
-    let restored = restore_state(store, rules, pinned, genesis_bytes)?;
+    let every = Duration::from_millis(PROGRESS_EVERY_MS.unsigned_abs());
+    let steps = Steps::start(every, |step, seconds| {
+        heartwood_kernel::info!("Restoring the stored chain: {step}, {seconds} s so far");
+    });
+    let restored = restore_state(store, rules, pinned, genesis_bytes, &steps)?;
+    steps.at(Some("checking the recovery records"));
     recovery_start::check_install(store.database(), rules, &restored.state)?;
+    drop(steps);
     if store.database().activation().is_some() {
         let mut tx = db(store.database_mut().begin())?;
         db(tx.record_finality(restored.state.finalized_height().unwrap_or(0)))?;
@@ -228,17 +352,7 @@ pub fn restore(
     }
     let seconds = SystemClock.now_ms().saturating_sub(started) / 1_000;
     let height = restored.state.height();
-    match restored.path {
-        RestorePath::FirstStart => heartwood_kernel::info!(
-            "The store was empty: the stored chain starts from the genesis block"
-        ),
-        RestorePath::FromRecords => heartwood_kernel::info!(
-            "Restored the stored chain (height {height}) from its saved state in {seconds} s"
-        ),
-        RestorePath::Replayed => heartwood_kernel::info!(
-            "Restored the stored chain (height {height}) by a replay from the genesis block in {seconds} s"
-        ),
-    }
+    heartwood_kernel::info!("{}", ended(read, restored.path, height, seconds));
     Ok(restored)
 }
 
@@ -350,6 +464,7 @@ fn restore_state(
     rules: &impl ChainRules,
     pinned: &PinnedGenesis,
     genesis_bytes: &[u8],
+    steps: &Steps,
 ) -> Result<Restored, StartError> {
     check_pin(rules, pinned, genesis_bytes)?;
     let configured = entry_rows(rules.milestones());
@@ -362,6 +477,7 @@ fn restore_state(
         .map_err(|error| StartError::Genesis(error.to_string()))?;
     store.set_rounds_by_slot(first.is_by_slot());
 
+    steps.at(Some("checking the store"));
     let report = db(store.database().integrity())?;
     if !report.is_ok() {
         return Err(StartError::Integrity(report.problems));
@@ -400,6 +516,7 @@ fn restore_state(
     // which the recovery commands keep at or below the tip they leave, are compared first, as the
     // entries are.
     recovery_start::check_restart(store.database(), rules, tip)?;
+    steps.at(Some("verifying the sealed history"));
     let checked = if db(store.database().seal_cursor())?.is_some_and(|c| c > 0) {
         Some(verified_digest(
             store.database(),
@@ -411,6 +528,7 @@ fn restore_state(
     } else {
         None
     };
+    steps.at(Some("reading back the saved state"));
     let forms = crate::milestones::store_forms(rules.milestones(), store.database())?;
     let loaded = load_state(store.database(), tip, &forms);
     match loaded {
@@ -432,16 +550,23 @@ fn restore_state(
             }
             genesis_tip_book(tip, state.rules().map(|part| part.penalties()))
                 .map_err(|error| StartError::Store(StoreError::Records(error)))?;
+            steps.at(Some("putting back the undo records"));
             match put_back_undo(store.database(), &mut state, tip, &forms) {
                 Ok(()) => Ok(Restored {
                     state,
                     path: RestorePath::FromRecords,
                     reason: None,
                 }),
-                Err(reason) => replay(store, rules, pinned, genesis_bytes, tip, reason),
+                Err(reason) => {
+                    steps.at(None);
+                    replay(store, rules, pinned, genesis_bytes, tip, reason)
+                }
             }
         }
-        Err(reason) => replay(store, rules, pinned, genesis_bytes, tip, reason),
+        Err(reason) => {
+            steps.at(None);
+            replay(store, rules, pinned, genesis_bytes, tip, reason)
+        }
     }
 }
 
@@ -836,6 +961,46 @@ mod tests {
                 "Replaying the state: block 2500 of 5000, 61 s so far",
             ]
         );
+    }
+
+    /// The node's own read after the start's check says so at its beginning and its end, and
+    /// repeats no line of the start's.
+    #[test]
+    fn the_nodes_own_read_of_the_store_says_so_and_repeats_no_line_of_the_start() {
+        assert_ne!(begun(Read::Start), begun(Read::Node));
+        assert!(begun(Read::Node).contains("The node's own read"));
+        let paths = [
+            RestorePath::FirstStart,
+            RestorePath::FromRecords,
+            RestorePath::Replayed,
+        ];
+        for path in paths {
+            let node = ended(Read::Node, path, 7, 3);
+            assert_ne!(ended(Read::Start, path, 7, 3), node);
+            assert!(node.contains("The node's own read"), "{node}");
+        }
+    }
+
+    /// While a restore checks or reads back the store, the step it is in is said at each interval
+    /// from a thread of its own; a replay, which says how far it has got itself, is not named, and
+    /// nothing is said once the restore has ended.
+    #[test]
+    fn a_long_restore_says_the_step_it_is_in_at_each_interval() {
+        let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+        let said = Arc::clone(&lines);
+        let steps = Steps::start(Duration::from_millis(20), move |step, _| {
+            said.lock().expect("the lines").push(step.to_owned());
+        });
+        steps.at(Some("checking the store"));
+        std::thread::sleep(Duration::from_millis(150));
+        steps.at(None);
+        std::thread::sleep(Duration::from_millis(40));
+        let named = lines.lock().expect("the lines").clone();
+        assert!(named.len() >= 2, "{named:?}");
+        assert!(named.iter().all(|line| line == "checking the store"));
+        std::thread::sleep(Duration::from_millis(80));
+        assert_eq!(lines.lock().expect("the lines").len(), named.len());
+        drop(steps);
     }
 
     /// A store of a chain with the same id and another genesis names both geneses and the remedy;

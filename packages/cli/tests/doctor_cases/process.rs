@@ -412,6 +412,24 @@ pub fn cases() -> Vec<Case> {
             "api-https",
         ),
         case(
+            "start: the relay keeps restarting, its P2P port in use",
+            "relay.start-errors",
+            {
+                let mut view = failed(
+                    StartError::P2pCannotListen {
+                        port: Some(4001),
+                        in_use: true,
+                    },
+                    true,
+                );
+                view.processes.insert(Role::Relay, Ok(facts(up, 13, 40)));
+                view
+            },
+            RELAY,
+            Status::Fail,
+            "p2p-in-use",
+        ),
+        case(
             "start: a failed start before the last good one",
             "relay.start-errors",
             failed_then_started,

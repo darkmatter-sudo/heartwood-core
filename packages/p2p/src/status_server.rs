@@ -95,7 +95,7 @@ impl StatusServer {
         reach.1 = Some(now);
         let minutes = now.saturating_sub(asked) / 60_000;
         warning!(
-            "No peer has asked this relay for its status for {minutes} minutes, so the attestations of its {linked} linked validators reach no other node: other relays count them offline and refuse their revokes as validator_offline. Make the relay's P2P port reachable so that other nodes hold it as a peer, or link the forgers to a reachable relay as well (docs/operating.md, section 15)"
+            "No peer has asked this relay for its status for {minutes} minutes, so the attestations of its {linked} linked validators reach no other node: other relays count them offline and refuse their revokes as validator_offline. Make the relay's P2P port reachable so that other nodes hold it as a peer, or list a reachable relay first in the forgers' relays, which also moves their block calls to it (docs/operating.md, section 15)"
         );
     }
 

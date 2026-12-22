@@ -828,7 +828,11 @@ CHECKS=(
     # effect header where the verifier reads the effect before it holds the election block final, the successor answer
     # without a point there, and the entrant silent at each of its entries; it measures 12,558, also merged with dev,
     # nothing trimmed.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12600"
+    # heartwood-blockchain goes from 12,550 to 12,650 for the restore's step said every 30 seconds by a thread of its own
+    # and the node's own read of the stored chain told apart from the start's check; it measures 12,629, nothing trimmed.
+    # heartwood-blockchain goes from 12,650 to 12,700 for the combined tree: with the open finality proof change it
+    # measures 12,661, nothing trimmed.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12700"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
@@ -1055,7 +1059,11 @@ CHECKS=(
     # heartwood-core goes from 13,750 to 13,800 for the key of a validator that waited for a seat in the round before,
     # read from the committed view on a chain by slot; it measures 13,731, and 13,751 with the open change to the command
     # line and .env, nothing trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13800"
+    # heartwood-core goes from 13,800 to 13,850 for the start checks: the forger's signing record read by forger start
+    # and core start, core run's --never-signed check before its relay starts, the active key named by the refusal of
+    # a forced key file write and the core role's warning of the forger options it does not read; it measures 13,810,
+    # nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13850"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
@@ -1167,7 +1175,14 @@ CHECKS=(
     # loader for an appended entry, the first-start flag of a core process and of a forger stopped before its first block,
     # the old devnet kept until the addresses are free and the kill of a restart; it measures 18,939 with both, nothing
     # trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18950"
+    # heartwood-cli goes from 18,950 to 19,000 for the supervisor and doctor fixes: the version of the program each
+    # start runs, a failed start tried again after a pause, an empty state file read as none, the error capture of a
+    # restarting role, the attestation check past hidden sockets, a relay off loopback as a fact, the config.json named
+    # by a missing network and the rotated log written last; it measures 18,939 alone and 18,974 with the start and
+    # update fixes, nothing trimmed.
+    # heartwood-cli goes from 19,000 to 19,050 for the combined tree: with the open devnet change it measures 19,011,
+    # nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:19050"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"

@@ -163,6 +163,28 @@ fn config_json_is_found_where_the_reference_looks_for_it() {
     }
 }
 
+/// The refusal of a missing network names the `config.json` that was read, the first that exists,
+/// and the last place looked at only when none does.
+#[test]
+fn a_missing_network_names_the_config_json_that_was_read() {
+    let home = scratch("missing-network-file");
+    let cwd = home.clone();
+    let named = |dir: &Path| {
+        let set = env(&[("HEARTWOOD_PATH_CONFIG", dir.to_str().unwrap())]);
+        match resolve(Role::Relay, &flags(None, None), &set, &home, &cwd) {
+            Err(InstanceError::MissingNetwork { config }) => config,
+            other => panic!("{other:?}"),
+        }
+    };
+    let set = home.join("set");
+    write_config(&set, r#"{"token": "heartwood"}"#);
+    assert_eq!(named(&set), set.join("config.json"));
+    let empty = home.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let own = home.join(".config/heartwood/config.json");
+    assert_eq!(named(&empty), own);
+}
+
 #[test]
 fn a_network_is_discovered_only_when_one_has_a_complete_chain_definition() {
     let home = scratch("discover");

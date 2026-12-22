@@ -192,20 +192,28 @@ fn forced_write_refusal(config_dir: &std::path::Path, addresses: &[String]) -> C
     use heartwood_cli::config_forger as v2;
     let file = v2::path(config_dir);
     let mut dropped = Vec::new();
-    for shown in v2::describe(config_dir).unwrap_or_default() {
+    let shown = v2::describe(config_dir);
+    for shown in shown.as_deref().unwrap_or_default() {
         let kept = addresses
             .iter()
             .any(|a| a.eq_ignore_ascii_case(&shown.address));
-        if !kept {
-            dropped.push(format!("the validator {}", shown.address));
+        match (&shown.enacted, kept) {
+            (_, false) => dropped.push(format!("the validator {}", shown.address)),
+            (Some((id, _)), true) => dropped.push(format!(
+                "the active key {} of {} (unless this command gives that key again)",
+                heartwood_primitives::hex::encode(&id.0),
+                shown.address
+            )),
+            (None, true) => {}
         }
         if shown.pending.is_some() {
             dropped.push(format!("the pending key of {}", shown.address));
         }
     }
-    let drops = match dropped.is_empty() {
-        true => String::new(),
-        false => format!(" It would drop {}.", dropped.join(", ")),
+    let drops = match (shown, dropped.is_empty()) {
+        (Err(error), _) => format!(" It cannot tell what --force would drop: {error}."),
+        (Ok(_), true) => String::new(),
+        (Ok(_), false) => format!(" It would drop {}.", dropped.join(", ")),
     };
     ConfigError::Keys(format!(
         "{} exists. Use --force to replace it: --force writes the whole validator list from this command's --address entries only.{drops} To add a pending key, use `config forger --address ADDRESS --next-consensus-keystore FILE` instead; to rewrite the list, name every validator you keep and re-add pending keys after.",
@@ -518,6 +526,38 @@ mod tests {
         assert_eq!(
             before,
             std::fs::read(config.join("validators.json")).unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The refusal names the active key that a forced write would replace too, and says why it
+    /// cannot name what would go when the key file does not read.
+    #[test]
+    fn a_write_over_the_key_file_without_force_names_the_active_key_or_why_it_cannot_tell() {
+        let dir = dir("force-active");
+        let config = dir.join("config");
+        let one = seed_file(&dir, "1.seed", 5, 0o600);
+        forger(&flags(&[1], vec![one]), &config, "devnet").unwrap();
+        let address = &flags(&[1], vec![]).address[0];
+        let active = MlDsaSeed::from_bytes(Zeroizing::new([5; 32])).public_key();
+        let active = heartwood_primitives::hex::encode(&active.key_id().0);
+        let two = seed_file(&dir, "2.seed", 6, 0o600);
+        let refused = forger(&flags(&[1], vec![two.clone()]), &config, "devnet")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains(&format!("the active key {active} of {address}")),
+            "{refused}"
+        );
+        let file = config.join("validators.json");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let refused = forger(&flags(&[1], vec![two]), &config, "devnet")
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("--force"), "{refused}");
+        assert!(
+            refused.contains("cannot tell what --force would drop"),
+            "{refused}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -214,6 +214,7 @@ pub fn run(command: ForgerCommand) -> ExitCode {
                 }
                 let flag = Some("--passphrase-file");
                 crate::app::forger::check_keys(i, passphrase_file.as_deref(), flag)?;
+                crate::app::forger::check_record(&i.paths.config, &i.paths.data, &i.network)?;
                 Ok(super::start(i, args, start.daemon, start.quiet)?)
             })
         }
