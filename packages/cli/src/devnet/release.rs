@@ -103,18 +103,16 @@ pub fn milestone_append(root: &Path, nodes: &[u32], entry: &Path) -> Result<usiz
     Ok(items.len())
 }
 
-/// Make the releases of an earlier devnet again on the devnet in `root`, node by node in order.
-pub(crate) fn replay(root: &Path, releases: &[Release]) -> Result<Manifest> {
-    let mut manifest = Manifest::read(root)?;
+/// Make the releases of an earlier devnet again on the node files of `manifest`, node by node in
+/// order, and record them in `manifest`, which the caller writes.
+pub(crate) fn replay(manifest: &mut Manifest, releases: &[Release]) -> Result<()> {
     let mut items = Vec::new();
     for release in releases {
         for text in &release.entries {
             items.push((release.node, read_entry(text)?));
         }
     }
-    append_all(&mut manifest, &items)?;
-    manifest.write(root)?;
-    Ok(manifest)
+    append_all(manifest, &items)
 }
 
 impl Manifest {

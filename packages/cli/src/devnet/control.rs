@@ -19,7 +19,7 @@ use crate::devnet::manifest::{crypto_files, hashes, io, remove, write};
 use crate::devnet::release::replay;
 use crate::devnet::report::node_env;
 use crate::devnet::{InitOptions, Manifest, ManifestNode, NodeSelection, Result, Tools, chain};
-use crate::devnet::{epoch_after, init, test_bind};
+use crate::devnet::{epoch_after, init_with, test_bind};
 use crate::errors::{DevnetError, HttpError, ProcessError};
 use crate::seams::{ProcessOps, Role};
 
@@ -169,8 +169,9 @@ pub fn reset(root: &Path, node: u32, tools: &Tools<'_>) -> Result<()> {
 /// `reset --regenerate`: stop every process of the devnet, delete its files and make it again
 /// with the layout its manifest records: the same counts, addresses, failover forgers and
 /// settings, a new chain with its epoch `epoch_delay` seconds after the clock's time, and, with
-/// `seed`, another seed for the ceremony. Every node starts from nothing, so no chain store and
-/// no signing record survives.
+/// `seed`, another seed for the ceremony, and the releases of `milestone-append` made again on
+/// the new files before the manifest is written. Every node starts from nothing, so no chain store
+/// and no signing record survives. A failure (a release refused, say) leaves the old devnet.
 pub fn regenerate(root: &Path, seed: Option<&str>, tools: &Tools<'_>) -> Result<Manifest> {
     let (root, old) = open(root)?;
     let releases = old.releases.clone();
@@ -193,11 +194,7 @@ pub fn regenerate(root: &Path, seed: Option<&str>, tools: &Tools<'_>) -> Result<
         milestone_entries: old.milestone_entries,
         node_options: old.node_options,
     };
-    let made = init(&root, &options, tools.generator, tools)?;
-    match releases.is_empty() {
-        true => Ok(made),
-        false => replay(&root, &releases),
-    }
+    init_with(&root, &options, &releases, tools.generator, tools)
 }
 
 /// Wait until node `node`'s relay, or with `None` every relay whose API answers (one at least),
@@ -521,9 +518,9 @@ fn never_ran(m: &Manifest, ops: &dyn ProcessOps) -> Result<bool> {
 /// Make the chain again with its epoch `epoch_delay` seconds after the clock's time: the
 /// generator writes `genesis/` over the old chain (the keys are the fixture's and stay), the new
 /// crypto files go to every node, every forger's signing record is removed (it is bound to the
-/// old genesis hash), the manifest records the new epoch, genesis hash and file hashes, and the
-/// releases of `milestone-append` are made again on the new files. A crash in the middle leaves
-/// files that differ from the manifest, which `start` refuses.
+/// old genesis hash), the releases of `milestone-append` are made again on the new files, and then
+/// the manifest records the new epoch, genesis hash, file hashes and releases. A crash in the
+/// middle, or a release refused, leaves files that differ from the manifest, which `start` refuses.
 fn restamp(root: &Path, manifest: &mut Manifest, tools: &Tools<'_>) -> Result<()> {
     let epoch = epoch_after(tools.clock.now_ms(), manifest.epoch_delay)?;
     let genesis = root.join("genesis");
@@ -551,11 +548,8 @@ fn restamp(root: &Path, manifest: &mut Manifest, tools: &Tools<'_>) -> Result<()
     manifest.epoch = made.epoch;
     // The new milestones files hold no release: the releases are made again, as `regenerate` does.
     let releases = std::mem::take(&mut manifest.releases);
-    manifest.write(root)?;
-    if !releases.is_empty() {
-        *manifest = replay(root, &releases)?;
-    }
-    Ok(())
+    replay(manifest, &releases)?;
+    manifest.write(root)
 }
 
 #[cfg(test)]

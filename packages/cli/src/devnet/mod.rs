@@ -58,6 +58,7 @@ use heartwood_kernel::timestamp::UtcDateTime;
 use crate::devnet::chain::{Chain, NodeKey, Shape};
 use crate::devnet::files::{Settings, write_node};
 use crate::devnet::manifest::{hashes, io};
+use crate::devnet::release::replay;
 use crate::errors::DevnetError;
 use crate::seams::{ApiBlock, ApiNodeStatus, ChainGenerator};
 use crate::seams::{Instance, NodeApi, ProcessOps, Role, StatusRow};
@@ -532,6 +533,18 @@ pub fn init(
     generator: &dyn ChainGenerator,
     tools: &Tools<'_>,
 ) -> Result<Manifest> {
+    init_with(root, options, &[], generator, tools)
+}
+
+/// [`init`], with the releases `releases` made again on the new files before the manifest is
+/// written once: a release that is refused fails the `init`.
+pub(crate) fn init_with(
+    root: &Path,
+    options: &InitOptions,
+    releases: &[Release],
+    generator: &dyn ChainGenerator,
+    tools: &Tools<'_>,
+) -> Result<Manifest> {
     let root = std::path::absolute(root).map_err(io(root))?;
     let aside = root.join(ASIDE);
     if fs::symlink_metadata(&aside).is_ok() {
@@ -584,7 +597,11 @@ pub fn init(
     let bind = |n: &ManifestNode| [Some(n.p2p()), Some(n.api()), spare(n)];
     test_bind(nodes.iter().flat_map(bind).flatten())?;
     set_aside(&aside, &old)?;
-    let built = build(&root, options, &mut nodes, generator, tools.clock);
+    let built = build(&root, options, &mut nodes, generator, tools.clock).and_then(|mut made| {
+        replay(&mut made, releases)?;
+        made.write(&root)?;
+        Ok(made)
+    });
     if built.is_err() {
         manifest::remove_all(&root);
         put_back(&root, &aside)?;
@@ -623,7 +640,7 @@ fn put_back(root: &Path, aside: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Generate the chain, write the nodes' files, then the manifest.
+/// Generate the chain and write the nodes' files; the caller writes the manifest.
 fn build(
     root: &Path,
     options: &InitOptions,
@@ -714,7 +731,6 @@ fn build(
         crypto_hashes: hashes(&chain.files),
         nodes: nodes.to_vec(),
     };
-    manifest.write(root)?;
     Ok(manifest)
 }
 
