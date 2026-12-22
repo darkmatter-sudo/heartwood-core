@@ -38,6 +38,8 @@
 
 - `heartwood update` reads a unit's lines as systemd does: space around the `=` (`ExecStart = ...`) is dropped, a line that ends in `\` is joined to the next, and a comment line is skipped, inside a folded line too. Before, a drop-in that wrote `ExecStart = ` with spaces was not seen, so the update could accept a unit that went on running the old binary, and a folded command was cut at the fold and a good unit refused.
 
+- `heartwood update --restart-relay` (and the other role flags) on a release that is already installed restarts the running role it names, and says so, as on an install. Before, it printed `up to date`, exited 0 and restarted nothing, so the relay went on with the old binary. `--restart` on the current release still starts only stopped roles.
+
 ## v0.2.0-testnet.1
 
 - Upgrade all testnet nodes before height 36,000. Protocol 3 and a minimum peer version of 0.2.0 take effect at that height.

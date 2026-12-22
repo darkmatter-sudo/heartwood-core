@@ -253,7 +253,10 @@ impl Run {
         let (step, behind) = plain_step(decided, request.to.is_none())?;
         let (from, tag) = match step {
             Step::UpToDate(tag) => {
-                if self.update.restart {
+                let u = &self.update;
+                // A role flag names a running role to restart, on the current release too.
+                let named = u.restart_relay || u.restart_forger || u.restart_core;
+                if u.restart || named || u.restart_indexer {
                     self.restart(&self.target, &|| Ok(()), &|| Ok(()), say)?;
                 }
                 self.print_json(&format!(r#"{{"installed":"{tag}","up_to_date":true}}"#));
@@ -445,7 +448,11 @@ impl Run {
         notes.into_iter().for_each(&mut *say);
         let current = new == self.target;
         if current {
-            chosen.retain(|k| !k.running);
+            // `--restart` on the current release starts only stopped roles; a role flag restarts
+            // the running role it names.
+            if self.update.restart {
+                chosen.retain(|k| !k.running);
+            }
             if chosen.is_empty() {
                 return Ok(Vec::new());
             }
