@@ -1761,8 +1761,8 @@ are the oldest and go first.
 
 **What one client may hold.** The API also gives each client, keyed as the rate limit keys it, a share
 of its work ([api.md](spec/api.md), section 1, Limits): one heavy request in flight among
-`/account/all-balances`, `/asset`, `/asset/list`, `/account/locks`, `/validator/voters` and
-`/finality/proof`; an eighth of `options.edge.maxInFlight` (8 of the default 64) of the requests that
+`/account/all-balances`, `/asset`, `/asset/list`, `/account/locks`, `/validator/voters`,
+`/finality/evidence` and `/finality/proof`; an eighth of `options.edge.maxInFlight` (8 of the default 64) of the requests that
 read the node or the pool at once; and 8 of the 64 submissions the node holds outstanding for the API.
 A request over a share is answered 503 `unavailable` at once, with no wait, so a wallet or explorer
 sends the heavy routes one after another. Everyone whose requests reach the API from one address (or
