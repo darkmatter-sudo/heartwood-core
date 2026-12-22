@@ -142,6 +142,48 @@ async fn two_clients_running_unfiltered_searches_leave_a_read_connection_for_a_t
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn early_refusals_of_one_client_take_its_share_and_leave_the_work_places() {
+    let mut fixture = Fixture::new("early-refusal-share");
+    let producer = actor();
+    fixture.push(&BlockSpec::new(1, *producer.address.as_bytes(), Vec::new()));
+    let context = four_connections(&fixture);
+    let mut config = ServerConfig::new(([127, 0, 0, 1], 0).into());
+    config.clients.exempt = Vec::new();
+    // As many work places as the client's share and one more.
+    config.max_in_flight = 4;
+    let app = router(Arc::clone(&context), &config);
+    let release = hold_connections(&context, 4);
+
+    // A route of the asset release with a content type that is not JSON reads the index before
+    // it is refused: the client's first three wait for a connection, the fourth is over its share.
+    let refused = || {
+        let mut request = request("192.0.2.1", "/api/asset/holders", &network());
+        let text = axum::http::HeaderValue::from_static("text/plain");
+        request.headers_mut().insert("content-type", text);
+        status_of(app.clone(), request)
+    };
+    let waiting: Vec<_> = (0..3).map(|_| tokio::spawn(refused())).collect();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let over = tokio::time::timeout(Duration::from_secs(2), refused()).await;
+    let (status, body) = over.expect("the refusal over the share was left waiting");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["message"], "unavailable");
+
+    // Another client's ordinary request still finds a work place and is served.
+    let light = tokio::spawn(status_of(
+        app.clone(),
+        request("192.0.2.2", "/api/indexer/status", &network()),
+    ));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(release);
+    assert_eq!(light.await.expect("the request ran").0, StatusCode::OK);
+    for waiting in waiting {
+        let (_, body) = waiting.await.expect("the refusal ran");
+        assert_eq!(body["message"], "route_not_found");
+    }
+}
+
 #[test]
 fn a_repeated_search_counts_its_range_once_per_tip() {
     use heartwood_indexer::writer::Tip;
