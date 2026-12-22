@@ -92,6 +92,17 @@ fn an_index_file_of_an_earlier_version_is_refused_and_left_as_it_was() {
             );
             assert!(message.contains("signing record"), "{message}");
             assert!(!message.contains("delete its data directory"), "{message}");
+            // A relay or core of the same token keeps its store in that database directory, as
+            // sections 12 and 19 of the operator guide say: the way out is only for an indexer
+            // whose token is its own.
+            assert!(
+                message.contains("only for an indexer whose token is its own"),
+                "{message}"
+            );
+            assert!(
+                message.contains("a relay or core of the same token keeps its store in"),
+                "{message}"
+            );
         }
         assert_eq!(version_of(&file), i64::from(version));
         assert_eq!(journal_mode(), "delete");

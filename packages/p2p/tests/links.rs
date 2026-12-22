@@ -2328,6 +2328,44 @@ async fn a_linked_relay_a_peer_asks_for_its_status_every_two_minutes_never_warns
     assert_eq!(lines.count(ASKED_AGAIN), 0);
 }
 
+/// The minutes in which the warning came over 50 minutes looked at once a minute, after the wall
+/// clock was stepped by `step_ms` at the start, with a peer asking every two minutes or never.
+async fn warned_in(step_ms: i64, peers_ask: bool) -> Vec<i64> {
+    let (lines, _guard) = Warnings::collect();
+    let relay = reach_relay(true, true).await;
+    relay.clock.step(step_ms);
+    let mut minutes = Vec::new();
+    for minute in 1..=50 {
+        relay.clock.advance(millis(LOOK_EVERY));
+        if peers_ask && minute % 2 == 0 {
+            peer_asks(&relay).await;
+        }
+        let before = lines.count(UNASKED);
+        relay.status.look();
+        if lines.count(UNASKED) > before {
+            minutes.push(minute);
+        }
+    }
+    minutes
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_of_the_wall_clock_neither_brings_nor_hides_the_warning_of_no_status_request() {
+    const HOUR: i64 = 3_600_000;
+    for (step, peers_ask, expected) in [
+        (0, true, vec![]),
+        (0, false, vec![20]),
+        (HOUR, true, vec![]),
+        (-HOUR, false, vec![20]),
+    ] {
+        assert_eq!(
+            warned_in(step, peers_ask).await,
+            expected,
+            "clock stepped {step} ms, peers ask: {peers_ask}"
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_relay_with_no_linked_forger_or_no_peer_of_its_own_does_not_warn() {
     let (lines, _guard) = Warnings::collect();

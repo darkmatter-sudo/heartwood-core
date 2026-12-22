@@ -2240,6 +2240,420 @@ async fn with_one_relay_its_network_state_is_read_in_the_own_slots_alone() {
     );
 }
 
+/// What one relay behind a [`TroubledLink`] is, beside how slow it answers.
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    /// The live chain.
+    Live,
+    /// Cut off from the network, as [`CutOffLink`]'s first relay: its round lists the order of its
+    /// tip turned by 47 places (it names each validator's slot six slots late), it counts no
+    /// validator online, and a block sent to it does not
+    /// reach the network.
+    CutOff,
+    /// [`Kind::CutOff`], and its round names no current forger.
+    Nameless,
+    /// The live chain, but gone (its link down) for this many seconds once a round.
+    Gone(i64),
+    /// The live chain, but its network state does not allow forging for this many seconds once a
+    /// round.
+    SaysNo(i64),
+}
+
+impl Kind {
+    fn cut_off(self) -> bool {
+        matches!(self, Kind::CutOff | Kind::Nameless)
+    }
+}
+
+/// A relay behind a [`TroubledLink`]: what it is, how long each network state read takes and how
+/// long each other call takes, in ms.
+#[derive(Clone, Copy, Debug)]
+struct Plan(Kind, u64, u64);
+
+/// A forger's two relays, as the client holds them, in front of one live chain. A selection takes
+/// the first relay that is up and not passed over, else the first one up; a relay that is down
+/// cannot be selected, and a call on it fails. A failed round or network state read passes the
+/// relay over, as `pass_over` does; a pass-over lasts 30 s. The troubles of a relay start at a
+/// slot's start, once in each round of 53 slots, at a place in the round that changes from round to
+/// round and from run to run.
+struct TroubledLink {
+    live: Arc<ChainRelay>,
+    clock: Arc<dyn Clock>,
+    plans: [Plan; 2],
+    run: u64,
+    using: std::sync::atomic::AtomicUsize,
+    demoted: Mutex<[Option<tokio::time::Instant>; 2]>,
+}
+
+/// The seats of the table's network, and its slot in ms.
+const TABLE_SEATS: u64 = 53;
+const TABLE_SLOT_MS: i64 = 8_000;
+
+impl TroubledLink {
+    /// The window of the trouble of `relay` in `round`, in ms of the clock: from a slot's start.
+    fn window(&self, relay: usize, round: i64) -> Option<(i64, i64)> {
+        let (Kind::Gone(secs) | Kind::SaysNo(secs)) = self.plans[relay].0 else {
+            return None;
+        };
+        let mix =
+            (self.run * 1_000 + u64::try_from(round).unwrap()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let place = 1 + i64::try_from((mix >> 33) % (TABLE_SEATS - 1)).unwrap();
+        let start = (round * i64::try_from(TABLE_SEATS).unwrap() + place) * TABLE_SLOT_MS;
+        Some((start, start + secs * 1_000))
+    }
+
+    /// Whether the trouble of `relay` covers some of `from..to`, in ms of the clock.
+    fn troubled(&self, relay: usize, from: i64, to: i64) -> bool {
+        let round = from / (TABLE_SLOT_MS * i64::try_from(TABLE_SEATS).unwrap());
+        (round - 1..=round)
+            .filter_map(|round| self.window(relay, round.max(0)))
+            .any(|(start, end)| start < to && end > from)
+    }
+
+    fn troubled_now(&self, relay: usize) -> bool {
+        let now = self.clock.now_ms();
+        self.troubled(relay, now, now + 1)
+    }
+
+    fn up(&self, relay: usize) -> bool {
+        !(matches!(self.plans[relay].0, Kind::Gone(_)) && self.troubled_now(relay))
+    }
+
+    fn select(&self) -> Result<usize, RelayError> {
+        let now = tokio::time::Instant::now();
+        let demoted = *self.demoted.lock().unwrap();
+        let up: Vec<usize> = (0..2).filter(|relay| self.up(*relay)).collect();
+        let ready = (up.iter()).find(|relay| demoted[**relay].is_none_or(|until| now >= until));
+        let relay = *ready.or(up.first()).ok_or_else(no_response)?;
+        self.using.store(relay, Ordering::SeqCst);
+        Ok(relay)
+    }
+
+    fn demote(&self, relay: usize) {
+        let until = tokio::time::Instant::now() + Duration::from_secs(30);
+        self.demoted.lock().unwrap()[relay] = Some(until);
+    }
+
+    /// A call on the relay in use that takes `ms`: the relay, or the failure of a relay that went
+    /// down or did not answer before `deadline`.
+    async fn call(&self, ms: u64, deadline: Option<Deadline>) -> Result<usize, RelayError> {
+        let relay = self.using.load(Ordering::SeqCst);
+        let wait = Duration::from_millis(ms);
+        let late = deadline.is_some_and(|deadline| deadline.remaining() < wait);
+        let wait = deadline.map_or(wait, |deadline| wait.min(deadline.remaining()));
+        tokio::time::sleep(wait).await;
+        if late || !self.up(relay) {
+            return Err(no_response());
+        }
+        Ok(relay)
+    }
+}
+
+impl RelayLink for TroubledLink {
+    async fn get_round(&self) -> Result<CurrentRound, RelayError> {
+        let relay = self.select()?;
+        let Ok(relay) = self.call(self.plans[relay].2, None).await else {
+            self.demote(relay);
+            return Err(no_response());
+        };
+        let mut round = self.live.get_round().await?;
+        if self.plans[relay].0.cut_off() {
+            round.validators.rotate_left(47);
+            round.all_validators.clone_from(&round.validators);
+            let slot = u64::try_from(round.timestamp).unwrap() / 8;
+            round.current_forger = scheduled_producer(&round.validators, slot).cloned();
+            round.next_forger = scheduled_producer(&round.validators, slot + 1).cloned();
+        }
+        if matches!(self.plans[relay].0, Kind::Nameless) {
+            round.current_forger = None;
+        }
+        Ok(round)
+    }
+
+    async fn get_slot_number(
+        &self,
+        at: Option<i64>,
+        deadline: Deadline,
+    ) -> Result<i64, RelayError> {
+        self.select()?;
+        self.live.get_slot_number(at, deadline).await
+    }
+
+    async fn get_network_state(
+        &self,
+        log: bool,
+        deadline: Deadline,
+    ) -> Result<NetworkState, RelayError> {
+        let relay = self.using.load(Ordering::SeqCst);
+        let Ok(relay) = self.call(self.plans[relay].1, Some(deadline)).await else {
+            self.demote(relay);
+            return Err(no_response());
+        };
+        let mut state = self.live.get_network_state(log, deadline).await?;
+        let no = match self.plans[relay].0 {
+            Kind::CutOff | Kind::Nameless => true,
+            Kind::SaysNo(_) => self.troubled_now(relay),
+            Kind::Live | Kind::Gone(_) => false,
+        };
+        if no {
+            state.quorum_details = QuorumDetails::default();
+        }
+        Ok(state)
+    }
+
+    async fn get_status(&self, deadline: Deadline) -> Result<StatusReply, RelayError> {
+        self.live.get_status(deadline).await
+    }
+
+    async fn get_transactions(
+        &self,
+        deadline: Deadline,
+    ) -> Result<Option<ForgingTransactions>, RelayError> {
+        let relay = self.using.load(Ordering::SeqCst);
+        self.call(self.plans[relay].2, Some(deadline)).await?;
+        self.live.get_transactions(deadline).await
+    }
+
+    async fn get_own_latest(&self, who: &Address, deadline: Deadline) -> Result<u32, RelayError> {
+        let relay = self.using.load(Ordering::SeqCst);
+        self.call(self.plans[relay].2, Some(deadline)).await?;
+        self.live.get_own_latest(who, deadline).await
+    }
+
+    async fn broadcast_block(&self, bytes: &[u8], deadline: Deadline) {
+        let relay = self.using.load(Ordering::SeqCst);
+        let sent = self.call(self.plans[relay].2, Some(deadline)).await;
+        if sent.is_ok_and(|relay| !self.plans[relay].0.cut_off()) {
+            self.live.broadcast_block(bytes, deadline).await;
+        }
+    }
+
+    async fn sync_with_network(&self) -> Result<(), RelayError> {
+        self.select().map(drop)
+    }
+
+    async fn emit_event(&self, _event: ForgerEvent) {}
+
+    fn pass_over(&self) {
+        self.demote(self.using.load(Ordering::SeqCst));
+    }
+
+    fn relay_name(&self) -> Option<String> {
+        Some(format!(
+            "relay-{}.test:6002",
+            self.using.load(Ordering::SeqCst)
+        ))
+    }
+
+    fn relays(&self) -> usize {
+        2
+    }
+
+    fn dispose(&self) {}
+}
+
+/// The runs of each row of the table and the rounds of each run.
+const TABLE_RUNS: u64 = 10;
+const TABLE_ROUNDS: u64 = 10;
+
+/// One run of a row: the real service holding one of 53 seats (which one changes from run to run)
+/// over a [`TroubledLink`] for ten rounds of 8 s slots. The own slots in which some relay could
+/// take the block (the possible ones: no trouble of the live relay covers any of the slot, where
+/// the other relay is cut off) and the blocks the live chain took.
+async fn table_run(net: &Arc<Net>, plans: [Plan; 2], row: usize, run: u64) -> (usize, usize) {
+    let clock: Arc<dyn Clock> = Arc::new(LoopClock {
+        base_ms: 8_100,
+        start: tokio::time::Instant::now(),
+    });
+    let live = ChainRelay::with_clock(net, clock.clone());
+    let ahead = (run * 23) % TABLE_SEATS;
+    let wallet = live.round_ahead(ahead).current_forger.expect("a forger");
+    let ours = wallet.address(Hrp::Tice).expect("an address");
+    let index = (net.validators.iter())
+        .position(|v| v.account.address == ours)
+        .expect("a seat");
+    let link = Arc::new(TroubledLink {
+        live: live.clone(),
+        clock: clock.clone(),
+        plans,
+        run,
+        using: std::sync::atomic::AtomicUsize::new(0),
+        demoted: Mutex::default(),
+    });
+    let scratch = Scratch::new(&format!("relay-table-{row}-{run}"));
+    let service = ForgerService::new(ForgerParts {
+        link: link.clone(),
+        chain: chain_of(net),
+        validators: vec![ForgeValidator {
+            address: ours,
+            keys: vec![ValidatorKey::new(
+                Arc::new(NetKey {
+                    net: net.clone(),
+                    index,
+                }),
+                Schedule::new(0),
+            )],
+        }],
+        milestones: Arc::new(milestones(53, Limits::default(), 5)),
+        record: Some(open_record(&scratch, net)),
+        clock,
+        epoch_ms: 0,
+        delay: Duration::ZERO,
+    })
+    .expect("a service");
+    let slots = TABLE_ROUNDS * TABLE_SEATS;
+    service.boot().await;
+    let (trigger, shutdown) = ShutdownSignal::new();
+    {
+        let run = service.run(shutdown);
+        tokio::pin!(run);
+        tokio::select! {
+            () = &mut run => panic!("the loop ended by itself"),
+            () = tokio::time::sleep(Duration::from_millis(slots * 8_000 - 200)) => {}
+        }
+        trigger.trigger();
+        run.await;
+    }
+    let order = live.round_now().validators;
+    let own: Vec<i64> = (1..=slots)
+        .filter(|slot| {
+            let producer = scheduled_producer(&order, *slot).expect("a producer");
+            producer.address(Hrp::Tice).ok() == Some(ours)
+        })
+        .map(|slot| i64::try_from(slot).unwrap())
+        .collect();
+    let possible = (own.iter())
+        .filter(|slot| {
+            let (from, to) = (*slot * TABLE_SLOT_MS, (*slot + 1) * TABLE_SLOT_MS);
+            (0..2).any(|relay| !plans[relay].0.cut_off() && !link.troubled(relay, from, to))
+        })
+        .count();
+    let taken: Vec<i64> = (live.blocks.lock().unwrap().values())
+        .map(|bytes| i64::from(decode(bytes).0.timestamp) / 8)
+        .collect();
+    assert!(
+        taken.iter().all(|slot| own.contains(slot)),
+        "{taken:?} {own:?}"
+    );
+    (possible, taken.len())
+}
+
+/// The table of the report of the second relay's short troubles beside a cut-off first relay
+/// (and a relay that reads slowly), over this stand-in: for each row the two relays, the own slots
+/// in which some relay could take the block, and the blocks wanted at the least. Ten runs of ten
+/// rounds with 53 seats each. A trouble once a round is far more often than in practice; it shows
+/// what one costs. A relay that said no stays passed over for 30 s after its last refusal, so an own
+/// slot just after such a trouble may still be lost.
+const RELAY_TABLE: [(&str, [Plan; 2], usize, usize); 8] = [
+    (
+        "good, good",
+        [Plan(Kind::Live, 0, 0), Plan(Kind::Live, 0, 0)],
+        100,
+        100,
+    ),
+    (
+        "cut off, good",
+        [Plan(Kind::CutOff, 0, 0), Plan(Kind::Live, 0, 0)],
+        100,
+        100,
+    ),
+    (
+        "cut off, gone for 40 s once a round",
+        [Plan(Kind::CutOff, 0, 0), Plan(Kind::Gone(40), 0, 0)],
+        88,
+        88,
+    ),
+    (
+        "cut off, gone for 15 s once a round",
+        [Plan(Kind::CutOff, 0, 0), Plan(Kind::Gone(15), 0, 0)],
+        95,
+        95,
+    ),
+    (
+        "cut off, says no for 40 s once a round",
+        [Plan(Kind::CutOff, 0, 0), Plan(Kind::SaysNo(40), 0, 0)],
+        88,
+        83,
+    ),
+    (
+        "cut off, good, each state read 2 s and 100 ms a call",
+        [Plan(Kind::CutOff, 2_000, 100), Plan(Kind::Live, 2_000, 100)],
+        100,
+        100,
+    ),
+    (
+        "good with a state read of 2.5 s and 400 ms a call, good",
+        [Plan(Kind::Live, 2_500, 400), Plan(Kind::Live, 0, 0)],
+        100,
+        100,
+    ),
+    (
+        "cut off and names no forger, good",
+        [Plan(Kind::Nameless, 0, 0), Plan(Kind::Live, 0, 0)],
+        100,
+        100,
+    ),
+];
+
+/// One row of [`RELAY_TABLE`]: its possible slots are the ones counted, and the live chain took
+/// at least the wanted blocks.
+async fn relay_table_row(row: usize) {
+    let (name, plans, possible, wanted) = RELAY_TABLE[row];
+    let net = Arc::new(Net::new(53, 2, Limits::default()));
+    let (mut counted, mut made) = (0, 0);
+    for run in 0..TABLE_RUNS {
+        let (can, did) = table_run(&net, plans, row, run).await;
+        assert!(did <= can, "{name}, run {run}: {did} of {can}");
+        (counted, made) = (counted + can, made + did);
+    }
+    eprintln!("relay table: {name}: possible {counted}, made {made}, wanted {wanted}");
+    assert_eq!(counted, possible, "{name}");
+    assert!(
+        made >= wanted,
+        "{name}: {made} of {possible}, wanted {wanted}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_good_and_good() {
+    relay_table_row(0).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_cut_off_and_good() {
+    relay_table_row(1).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_cut_off_and_gone_for_40_s_once_a_round() {
+    relay_table_row(2).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_cut_off_and_gone_for_15_s_once_a_round() {
+    relay_table_row(3).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_cut_off_and_says_no_for_40_s_once_a_round() {
+    relay_table_row(4).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_cut_off_and_good_with_state_reads_of_2_s() {
+    relay_table_row(5).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_a_slow_good_first_relay_and_good() {
+    relay_table_row(6).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_cut_off_and_names_no_forger_and_good() {
+    relay_table_row(7).await;
+}
+
 /// On a chain whose rounds are counted by height the round is the relay's word, but it cannot be
 /// above what the forger's own clock allows: a relay that names a round far ahead does not open the
 /// window of the keys for it.

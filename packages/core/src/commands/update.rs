@@ -9,10 +9,10 @@
 //! 3. The release's `SHA256SUMS`, its ML-DSA-65 signature and its archive are fetched over HTTPS
 //!    ([`crate::update_fetch`]), or read from `--release-dir`, checked and unpacked under
 //!    `<binary>.d/update/<tag>/`. The unpacked binary is asked what it is (`version --verbose`:
-//!    its release, no features, its store schema).
+//!    its release, no features, its store schema and, since it is stated, its index schema).
 //! 4. Before anything stops: each role to restart must run this file and pass its start checks,
 //!    the new binary must parse its command line (`internal parse-argv`), the version floor in
-//!    force must admit the new version, and a store schema change needs `--yes`.
+//!    force must admit the new version, and a store or index schema change needs `--yes`.
 //! 5. The restart ([`heartwood_cli::update_run`]): forgers stopped first, the binary replaced
 //!    (the old one kept as `heartwood.prev`), relays started and checked to run the new file, their
 //!    sync waited for, forgers started last; a relay that does not come up is rolled back.
@@ -319,7 +319,7 @@ impl Run {
         let facts = facts::check_staged(&text, &staged.tag).map_err(message)?;
         let version = text.lines().next().unwrap_or_default();
         self.floor(version)?;
-        self.schema(Some(facts.store_schema))?;
+        self.schema(Some(facts.store_schema), index_schema(&text))?;
         let tag = &staged.tag;
         let installed = from.map_or("an unstamped binary", ReleaseTag::as_str);
         say(format!(
@@ -413,7 +413,7 @@ impl Run {
         self.floor(text.lines().next().unwrap_or_default())?;
         let facts = facts::parse(&text).unwrap_or_default();
         let schema = facts.get("store_schema").and_then(|s| s.parse().ok());
-        self.schema(schema)?;
+        self.schema(schema, index_schema(&text))?;
         let previous = record.previous_tag.as_deref();
         let back = previous.unwrap_or("an unstamped binary");
         let tag = record.tag.as_deref().unwrap_or("?");
@@ -452,7 +452,7 @@ impl Run {
         let current = new == self.target;
         let (mut chosen, notes) = self.choice(current)?;
         // The roles left as they are, and why: said even when nothing is restarted.
-        notes.into_iter().for_each(&mut *say);
+        notes.iter().cloned().for_each(&mut *say);
         if current {
             // `--restart` on the current release starts only stopped roles; a role flag restarts
             // the running role it names while that role runs an earlier build ([`Run::choice`]).
@@ -496,9 +496,12 @@ impl Run {
         let shown = if list.is_empty() { "nothing" } else { &list };
         say(format!("restart: {shown}"));
         for k in unchanged {
-            if k.instance.role == Role::Forger && !k.running {
-                let name = k.instance.name();
-                say(format!("{name} is not running: update leaves it stopped"));
+            let line = format!(
+                "{} is not running: update leaves it stopped",
+                k.instance.name()
+            );
+            if k.instance.role == Role::Forger && !k.running && !notes.contains(&line) {
+                say(line);
             }
         }
         if !self.yes() {
@@ -519,13 +522,19 @@ impl Run {
                 retire_copies(profile)?;
             }
             // Only the signed candidate knows its milestones. Never infer a height from logs. On
-            // the current release nothing is stopped yet: a running relay or core holds the store.
+            // the current release nothing is stopped yet, and the offer takes the locks of every
+            // role of the token: it is made only when none of them runs.
+            let runs = |p: &Instance| {
+                self.known
+                    .iter()
+                    .any(|k| k.running && k.instance.token == p.token)
+            };
             if let [profile] = self.profiles.as_slice()
                 && !self.update.rollback
                 && !self.yes()
                 && !self.update.json
                 && chosen.iter().any(chain)
-                && !(current && chosen.iter().any(|k| chain(k) && k.running))
+                && !(current && runs(profile))
                 && Settings::in_data_dir(&profile.paths.data).path.is_file()
                 && SEALING_HEIGHT.is_none()
             {
@@ -645,8 +654,9 @@ impl Run {
         }
     }
 
-    /// Warn about, and refuse without `--yes`, a store whose schema is not the new binary's.
-    fn schema(&self, new: Option<u32>) -> Result<(), String> {
+    /// Warn about, and refuse without `--yes`, a store whose schema is not the new binary's, and
+    /// an index whose schema is not the `index` the new binary states (none stated: not judged).
+    fn schema(&self, new: Option<u32>, index: Option<u32>) -> Result<(), String> {
         if SEALING_HEIGHT.is_some()
             && (new != Some(heartwood_database::sealing::PRIMARY_VERSION) || !self.yes())
         {
@@ -671,6 +681,25 @@ impl Run {
                 "{name}: the store has schema {old} and {compatibility}: back up the database first"
             ));
         }
+        let index_path = |i: &Instance| crate::app::indexer::index_path(&i.paths.data);
+        let indexes: std::collections::BTreeSet<_> = self.profiles.iter().map(index_path).collect();
+        for path in indexes.iter().filter(|_| index.is_some()) {
+            let (name, new) = (path.display(), index.unwrap_or_default());
+            let dir = path.parent().unwrap_or(path);
+            let data = dir.parent().unwrap_or(dir);
+            match index_version(path) {
+                Ok(Some(old)) if old != new => warnings.push(format!(
+                    "{name}: the index has schema {old} and the new binary reads index schema {new}, \
+                     and the indexer does not convert it: stop the indexer, delete {} and {} and \
+                     nothing else, and start it again to rebuild it from its relay (operating.md \
+                     section 12, for an indexer whose token is its own)",
+                    dir.display(),
+                    data.join("database").display()
+                )),
+                Ok(_) => {}
+                Err(e) => return Err(format!("{name}: cannot check the index schema: {e}")),
+            }
+        }
         if warnings.is_empty() {
             return Ok(());
         }
@@ -683,6 +712,41 @@ impl Run {
         }
         eprintln!("warning: {why}");
         Ok(())
+    }
+}
+
+/// The index schema that a binary's `version --verbose` states (`index_schema: <n>`); `None` for
+/// a binary that states none, as one from before the check, whose indexes are then not judged.
+fn index_schema(text: &str) -> Option<u32> {
+    facts::parse(text).ok()?.get("index_schema")?.parse().ok()
+}
+
+/// The `user_version` of the index at `path`, read from the SQLite header (4 bytes, big-endian, at
+/// offset 60) without SQLite: no lock is taken and no `-wal` or `-shm` file is opened or made, so an
+/// indexer that holds the file, even under an exclusive lock, is neither waited for nor disturbed,
+/// and nothing is created, recovered or checkpointed. The indexer checkpoints its log as it runs
+/// and as it closes, so the header holds its version. `None` without a file, for an empty one and
+/// for version 0 (a new index, or one whose version is still only in the log); an error for any
+/// other file.
+fn index_version(path: &Path) -> std::io::Result<Option<u32>> {
+    use std::io::{Error, ErrorKind, Read};
+    let not = |what: &str| Error::new(ErrorKind::InvalidData, format!("the file is {what}"));
+    match fs::metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+        Ok(meta) if !meta.is_file() => return Err(not("not a regular file")),
+        Ok(_) => {}
+    }
+    let mut header = Vec::with_capacity(100);
+    fs::File::open(path)?.take(100).read_to_end(&mut header)?;
+    if header.is_empty() {
+        return Ok(None);
+    }
+    match header.get(60..64) {
+        Some(&[a, b, c, d]) if header.len() == 100 && header.starts_with(b"SQLite format 3\0") => {
+            Ok(Some(u32::from_be_bytes([a, b, c, d])).filter(|v| *v != 0))
+        }
+        _ => Err(not("not an SQLite database")),
     }
 }
 
@@ -1047,6 +1111,44 @@ mod tests {
         drop(heartwood_database::Database::open(&settings).unwrap());
         assert_eq!(store_tip(&relay), None);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_index_version_is_read_from_the_header_and_nothing_is_created_beside_it() {
+        let dir = std::env::temp_dir().join(format!("hw-update-index-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("index.sqlite");
+        assert_eq!(index_version(&path).unwrap(), None);
+        assert!(!path.exists());
+        fs::write(&path, b"").unwrap();
+        assert_eq!(index_version(&path).unwrap(), None);
+        fs::write(&path, [0_u8; 100]).unwrap();
+        assert!(index_version(&path).is_err());
+        fs::remove_file(&path).unwrap();
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t (x);")
+            .unwrap();
+        drop(db);
+        // Version 0: a new index, or one whose version is still only in the log.
+        assert_eq!(index_version(&path).unwrap(), None);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.pragma_update(None, "user_version", 6).unwrap();
+        db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        assert_eq!(index_version(&path).unwrap(), Some(6));
+        drop(db);
+        let beside: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(beside, ["index.sqlite"]);
+        assert!(index_version(&dir).is_err());
+        assert_eq!(
+            index_schema("0.2.0\nstore_schema: 4\nindex_schema: 8\n"),
+            Some(8)
+        );
+        assert_eq!(index_schema("0.1.0\nstore_schema: 4\n"), None);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

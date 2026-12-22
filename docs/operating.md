@@ -105,7 +105,7 @@ what you have:
 heartwood version
 ```
 
-```sh expect="features:" expect="store_schema:"
+```sh expect="features:" expect="store_schema:" expect="index_schema:"
 heartwood version --verbose
 ```
 
@@ -125,6 +125,8 @@ release; `v0.1.0-testnet.2` and later report the plain release. `-V` prints the 
   that lists `devnet`, `difftest`, `malicious` or `test-program` is a development or test build and
   does not belong on a validator.
 - `store_schema:` the schema version of the relay's store that this binary reads (section 19).
+- `index_schema:` the schema version of the indexer's index (`<data>/indexer/index.sqlite`) that this
+  binary reads and writes (section 12). Releases up to `v0.2.0-testnet.1` do not print it.
 
 **Verifying a download.** Each release on the release page carries `SHA256SUMS`, the SHA-256 checksum
 of every download, with two signatures of it:
@@ -2321,10 +2323,20 @@ The individual `--restart-<role>` flags and the interactive questions select run
 When the installed release is already current, a role flag restarts its running role only while
 that role still runs an earlier build, by the test of the doctor's `version.installed`: the version
 in its `status` row (the one its supervisor recorded, or `older` for a node started before the file
-was replaced) against the installed one. A role that runs the installed release is left as it is,
-with `not restarted: <name>: it already runs the installed release`, so an update run from a timer
-with a role flag never stops a node that is up to date. A role whose row shows no version is left
-too, and said so.
+was replaced) against the installed one. A role that runs the installed release by this test is
+left as it is, with `not restarted: <name>: it already runs the installed release`, so a second run,
+or one from a timer, has nothing more to do. A role whose row shows no version is left too, and said
+so. The test does not tell which file a node was started from, and it errs both ways. The version a
+supervisor records is the crate version, not the release: a node of an earlier release with the same
+version number reads as up to date and is left running the old binary, so restart such a role
+yourself. A node with no recorded version (one under a service manager, or run by hand) reads as
+`older` when it started before the file's change time, which a change of the file's mode, its user
+or its links also moves, and its start is worked out from the system clock, which may be set back:
+such a node can be stopped and started once although it runs the installed release. A named relay or core covers its own forger there too: a forger that runs an
+earlier build is restarted, after the relay's or core's sync when that one runs, even when the relay
+or core is left, and each role a flag covers that is stopped is named
+(`<name> is not running: update leaves it stopped`), such as a forger that an earlier run left
+stopped because its relay did not sync in time.
 Choosing a relay or core also restarts its own running forger. Unselected stopped forgers stay
 stopped. Without a restart flag, the terminal asks about each running instance separately.
 With `--yes` alone or with `--no-restart`, the updater restarts nothing.
@@ -2772,11 +2784,13 @@ the round or pending for the next, of a validator that has not resigned for good
   "The relay ... does not allow forging now" for each run of such attempts. After two such attempts
   in a row it takes the next relay in its `relays` that is ready, as for a relay out of sync; with no
   other relay ready it stays. With more than one relay it also reads the relay's network state
-  outside its own slots: when it comes to a relay, then once a round, never twice within 30 seconds.
-  A relay that does not allow forging then is passed over as well, with one warning "The relay ...
-  is passed over" for each run, since a relay cut off from the network gives the forging order of
-  its own tip and would name your validator's slots wrongly. With one relay nothing changes. If too
-  few are online, check the relay's peers (as for a
+  outside its own slots: when it comes to a relay, again once 30 seconds have passed since a read at
+  which the relay did not allow forging, then once a round, never twice within 30 seconds. In its own
+  slot it leaves the network state to the attempt, which reads it itself, unless the relay did not
+  allow forging at its last read. A relay that does not allow forging then is passed over as well,
+  with one warning "The relay ... is passed over" for each run, since a relay cut off from the
+  network gives the forging order of its own tip and would name your validator's slots wrongly. With
+  one relay nothing changes. If too few are online, check the relay's peers (as for a
   relay that does not sync, above) and that your own validators' attestations are made (a validator
   that waits for a seat attests through any relay that admits its link, section 8):
   `heartwood doctor` has the `quorum.*` checks.
