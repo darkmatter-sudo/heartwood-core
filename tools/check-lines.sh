@@ -824,6 +824,10 @@ CHECKS=(
     # committed view keeps beside each key table on a chain by slot (an attestation of the round before is verified with
     # them), shared while a commit adds no validator; it measures 12,507, and 12,527 with the open change to the
     # command line and .env, nothing trimmed.
+    # heartwood-blockchain goes from 12,550 to 12,600 for the finality proof's segments that run on to an election's
+    # effect header where the verifier reads the effect before it holds the election block final, the successor answer
+    # without a point there, and the entrant silent at each of its entries; it measures 12,558, also merged with dev,
+    # nothing trimmed.
     # heartwood-blockchain goes from 12,550 to 12,650 for the restore's step said every 30 seconds by a thread of its own
     # and the node's own read of the stored chain told apart from the start's check; it measures 12,629, nothing trimmed.
     # heartwood-blockchain goes from 12,650 to 12,700 for the combined tree: with the open finality proof change it
