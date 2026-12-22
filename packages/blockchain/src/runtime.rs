@@ -37,7 +37,8 @@ use heartwood_database::MilestoneEntryRow;
 use heartwood_database::{ChainRead, StoredBlock};
 use heartwood_kernel::Clock;
 use heartwood_pool::{
-    AddError, BatchResult, Changes, Entry, Pool, PoolContext, PoolFinality, ValidatorVersions,
+    AddError, BatchResult, Changes, Entry, Pool, PoolContext, PoolFinality, Source,
+    ValidatorVersions,
 };
 use heartwood_state::dpos::rank_table;
 use heartwood_state::errors::RevertError;
@@ -690,8 +691,12 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
                 let _ = reply.send(self.pool_read(&query));
                 Ok(())
             }
-            PoolWork::Post { entries, reply } => {
-                let result = self.post(&entries);
+            PoolWork::Post {
+                source,
+                entries,
+                reply,
+            } => {
+                let result = self.post(source, &entries);
                 answer_call(reply, result)
             }
             PoolWork::Collate {
@@ -726,6 +731,7 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
 
     pub(crate) fn post(
         &mut self,
+        source: Source,
         entries: &[Entry],
     ) -> Result<Result<BatchResult, NodeError>, NodeFatal> {
         let Runtime {
@@ -745,7 +751,7 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
         };
         let now = now_secs(clock.as_ref(), *epoch_seconds);
         let result = soft(with_pool(rules, state, online, now, false, |ctx| {
-            pool.add_batch(entries, ctx)
+            pool.add_batch_from(source, entries, ctx)
         })?)?;
         if let Ok(batch) = &result {
             // A transaction the pool takes again is no longer dropped.

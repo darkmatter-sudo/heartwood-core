@@ -40,7 +40,7 @@ use heartwood_p2p_wire::codecs::blocks::ListedBlock;
 use heartwood_p2p_wire::internal::CurrentRound;
 use heartwood_p2p_wire::internal::finality_view::FinalityView;
 use heartwood_p2p_wire::replies::PeerAddress;
-use heartwood_pool::{BatchResult, Entry};
+use heartwood_pool::{BatchResult, Entry, Source as PoolSource};
 use heartwood_primitives::Address;
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, watch};
@@ -75,6 +75,17 @@ pub trait NodeCalls: Send + Sync {
         entries: Vec<Entry>,
     ) -> BoxFuture<'_, Result<BatchResult, NodeError>>;
 
+    /// [`NodeCalls::post_transactions`] for entries that came from `source`: the pool bounds the
+    /// checks it runs to refuse a peer's entries for each peer. A node that does not tell sources
+    /// apart (a double) admits them as its own.
+    fn post_transactions_as(
+        &self,
+        _source: PoolSource,
+        entries: Vec<Entry>,
+    ) -> BoxFuture<'_, Result<BatchResult, NodeError>> {
+        self.post_transactions(entries)
+    }
+
     /// The pool's transactions for a block candidate at the tip plus one, without those of
     /// `exclude`: validated for a forger when `validate`, within the limits of a block either
     /// way.
@@ -107,6 +118,14 @@ impl NodeCalls for NodeHandle {
         entries: Vec<Entry>,
     ) -> BoxFuture<'_, Result<BatchResult, NodeError>> {
         Box::pin(NodeHandle::post_transactions(self, entries))
+    }
+
+    fn post_transactions_as(
+        &self,
+        source: PoolSource,
+        entries: Vec<Entry>,
+    ) -> BoxFuture<'_, Result<BatchResult, NodeError>> {
+        Box::pin(NodeHandle::post_transactions_from(self, source, entries))
     }
 
     fn collate(
@@ -436,7 +455,13 @@ impl RelayServices {
                 .into_iter()
                 .map(|bytes| Entry { bytes })
                 .collect();
-            let result = unavailable(self.node.post_transactions(entries.clone()).await)?;
+            // A peer's posts are the pool's per peer; the node's own API and CLI are its own.
+            let source = from.map_or(PoolSource::Local, PoolSource::Peer);
+            let result = unavailable(
+                self.node
+                    .post_transactions_as(source, entries.clone())
+                    .await,
+            )?;
             self.announce.record(from, &entries, &result);
             let failures = (result.refused.iter())
                 .filter(|refused| refused.refusal.attributable)
@@ -981,6 +1006,8 @@ mod tests {
         blocks: Mutex<Vec<Handed>>,
         batch: Mutex<BatchResult>,
         pool: Mutex<Vec<Vec<u8>>>,
+        /// The source each batch was posted as.
+        sources: Mutex<Vec<PoolSource>>,
         collated: Mutex<Vec<(bool, Vec<[u8; 32]>)>>,
         below_anchor: Option<u32>,
         /// Refuse every block handed over, as a full queue does.
@@ -1008,6 +1035,15 @@ mod tests {
             &self,
             _entries: Vec<Entry>,
         ) -> BoxFuture<'_, Result<BatchResult, NodeError>> {
+            Box::pin(async { Ok(self.batch.lock().unwrap().clone()) })
+        }
+
+        fn post_transactions_as(
+            &self,
+            source: PoolSource,
+            _entries: Vec<Entry>,
+        ) -> BoxFuture<'_, Result<BatchResult, NodeError>> {
+            self.sources.lock().unwrap().push(source);
             Box::pin(async { Ok(self.batch.lock().unwrap().clone()) })
         }
 
@@ -1358,6 +1394,30 @@ mod tests {
         assert_eq!(
             services.announce.next_for(ip(7)).map(|batch| batch.len()),
             Some(1)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_peers_posts_reach_the_pool_as_that_peers_and_the_nodes_own_do_not() {
+        let node = node("sources");
+        let calls = Arc::new(FakeNode::default());
+        let services = services(&node, &calls);
+        services
+            .post_transactions_from(ip(7), vec![vec![1]])
+            .await
+            .unwrap();
+        services
+            .post_transactions_charged(vec![vec![2]])
+            .await
+            .unwrap();
+        services.post_transactions(vec![vec![3]]).await.unwrap();
+        assert_eq!(
+            *calls.sources.lock().unwrap(),
+            vec![
+                PoolSource::Peer(ip(7)),
+                PoolSource::Local,
+                PoolSource::Local
+            ]
         );
     }
 
