@@ -331,7 +331,9 @@ fn version_three_file(scratch: &Scratch) {
 fn a_reader_refuses_a_file_of_version_three_without_telling_to_delete_it() {
     let old = Scratch::new("step-read-first");
     version_three_file(&old);
-    let refused = Reader::open(&old.settings()).err().expect("refused");
+    let Err(refused) = Reader::open(&old.settings()) else {
+        panic!("a version-3 file is refused by a reader");
+    };
     assert_eq!(
         refused,
         DatabaseError::SchemaVersion {
