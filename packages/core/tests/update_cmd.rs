@@ -387,7 +387,7 @@ fn ok(out: &Output) -> String {
 }
 
 #[test]
-fn version_verbose_names_the_release_stamp_and_the_store_schema() {
+fn version_verbose_names_the_release_stamp_the_store_schema_and_the_index_schema() {
     let out = Command::new(BIN).args(["version", "--verbose"]).output();
     let stdout = ok(&out.unwrap());
     let lines: Vec<&str> = stdout.lines().collect();
@@ -395,6 +395,7 @@ fn version_verbose_names_the_release_stamp_and_the_store_schema() {
     assert_eq!(lines[1], "release: none (built without a release stamp)");
     assert!(lines[3].starts_with("features: ") && lines[3].contains("test-program"));
     assert!(lines[4].starts_with("store_schema: "), "{stdout}");
+    assert_eq!(lines[5], "index_schema: 8", "{stdout}");
 }
 
 #[test]
@@ -830,6 +831,160 @@ fn a_store_that_cannot_be_checked_stops_installation_even_after_a_valid_profile(
     refused(&out, 1, "cannot check the store schema");
     assert_eq!(home.inode(&home.bin()), old);
     assert!(!home.update_dir().join("installed.json").exists());
+}
+
+/// `binary` (a release's script) that also states index schema `schema`, as a release since the
+/// check of the index does.
+fn stating_index(binary: &str, schema: u32) -> String {
+    let store = "store_schema: 4\\n";
+    binary.replace(store, &format!("{store}index_schema: {schema}\\n"))
+}
+
+/// An index of `version` for `token` on the test network, made by SQLite in WAL mode and closed
+/// (so checkpointed); its path.
+fn index_of(home: &Home, token: &str, version: u32) -> PathBuf {
+    let dir = home.dir.join("data").join(token).join("testnet/indexer");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("index.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE meta (key TEXT PRIMARY KEY);")
+        .unwrap();
+    db.pragma_update(None, "user_version", version).unwrap();
+    drop(db);
+    path
+}
+
+/// The lines of `out`'s standard error that name an index.
+fn index_lines(out: &Output) -> Vec<String> {
+    let stderr = text(&out.stderr);
+    let lines = stderr
+        .lines()
+        .filter(|s| s.contains("the index has schema"));
+    lines.map(str::to_owned).collect()
+}
+
+#[test]
+fn an_index_of_another_schema_is_named_before_anything_stops_and_a_matching_one_or_none_is_not() {
+    let home = Home::new("index-schemas");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&stating_index(&script(TAG, "none"), 8), &home.key);
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    let (pid, old) = (home.pid("relay"), home.inode(&home.bin()));
+    let older = index_of(&home, "heartwood", 6);
+    index_of(&home, "west", 8);
+    let tokens = [
+        "--token",
+        "heartwood",
+        "--token",
+        "west",
+        "--token",
+        "middle",
+    ];
+    let update = |args: &[&str]| {
+        let mut update = home.updater(&[&tokens[..], args].concat());
+        update.env("HEARTWOOD_TEST_INSTALLED_TAG", "v0.1.0-testnet.3");
+        update.env("HEARTWOOD_TEST_FLOOR_REFUSES", "0.0.9");
+        update.output().unwrap()
+    };
+    // Without --yes: refused with the index named and the way out, before anything stops.
+    let out = update(&["--restart"]);
+    let named = format!(
+        "{}: the index has schema 6 and the new binary reads index schema 8",
+        older.display()
+    );
+    refused(&out, 1, &named);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    for words in [
+        "stop the indexer, delete",
+        "section 12",
+        "pass --yes to go on",
+    ] {
+        assert!(lines[0].contains(words), "{lines:?}");
+    }
+    assert!(
+        !text(&out.stdout).contains("stopped"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert_eq!(home.inode(&home.bin()), old);
+    assert!(!home.update_dir().join("installed.json").exists());
+    assert_eq!(
+        (home.status("relay"), home.pid("relay")),
+        ("online".into(), pid)
+    );
+    // With --yes it is named as a warning; the matching index and the missing one give no line.
+    let out = update(&["--yes", "--no-restart"]);
+    ok(&out);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with(&format!("warning: {named}")),
+        "{lines:?}"
+    );
+    assert!(!home.dir.join("data/middle/testnet/indexer").exists());
+}
+
+#[test]
+fn an_index_held_open_by_another_connection_is_read_without_locking_it() {
+    let home = Home::new("index-held");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&stating_index(&script(TAG, "none"), 8), &home.key);
+    let path = index_of(&home, "heartwood", 6);
+    // Another process's writer holding the file: an exclusive lock and a write transaction open,
+    // so that an SQLite reader of the file waits and then fails with "database is locked".
+    let held = rusqlite::Connection::open(&path).unwrap();
+    held.execute_batch(
+        "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; INSERT INTO meta VALUES ('held');",
+    )
+    .unwrap();
+    let busy =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    assert!(
+        busy.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .is_err()
+    );
+    drop(busy);
+    let out = home.update(&["--yes", "--no-restart"]);
+    ok(&out);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("the index has schema 6"), "{lines:?}");
+    // The writer still holds its transaction and commits it.
+    held.execute_batch("COMMIT;").unwrap();
+    let count: i64 = held
+        .query_row("SELECT COUNT(*) FROM meta", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn a_binary_that_does_not_state_an_index_schema_does_not_judge_the_index() {
+    // The release's binary states no index schema, as one from before the check: an update to it
+    // (as with --to) says nothing of the index; a rollback to this build, which states index
+    // schema 8, names it.
+    let home = Home::new("index-unstated");
+    home.good_release();
+    index_of(&home, "heartwood", 6);
+    let out = home.update(&["--yes", "--no-restart"]);
+    assert_eq!(index_lines(&out), Vec::<String>::new(), "{}", ok(&out));
+    let out = rollback_with(&home, &["--no-restart"]);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?} {}", ok(&out));
+    assert!(lines[0].contains("the index has schema 6 and the new binary reads index schema 8"));
+    // A rollback to a binary that states none says nothing of the index either.
+    let home = Home::new("index-unstated-rollback");
+    home.good_release();
+    let old = script_of("0.1.0", "v0.1.0-testnet.1", "none", "exit 0");
+    fs::remove_file(home.bin()).unwrap();
+    fs::write(home.bin(), old).unwrap();
+    fs::set_permissions(home.bin(), fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&built(&home, &["--yes", "--no-restart"]));
+    index_of(&home, "heartwood", 6);
+    let out = rollback_with(&home, &["--no-restart"]);
+    assert_eq!(index_lines(&out), Vec::<String>::new(), "{}", ok(&out));
 }
 
 #[test]
