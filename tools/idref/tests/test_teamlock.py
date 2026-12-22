@@ -37,7 +37,7 @@ class Constants(unittest.TestCase):
 class TeamPool(unittest.TestCase):
     def test_the_locked_tranches_and_the_liquid_part_equal_the_team_pool(self):
         from idref import genesis as G
-        team = {key: whole for key, _, whole, _, _ in G.POOLS}["team"]
+        team = {key: whole for key, _, whole, _, _ in G.POOLS_V1}["team"]
         liquid_root = 2_000_000  # DRAFT, with the profile
         self.assertEqual(T.TRANCHES * T.TRANCHE_ROOT + liquid_root, team)
 

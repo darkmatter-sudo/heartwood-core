@@ -547,6 +547,7 @@ fn bundle(inputs: &GenesisInputs, plan: &DistributionPlan) -> Value {
         .map(|label| hex::encode(&donation_account(label)))
         .collect();
     json!({
+        "format": plan.profile.format,
         "chainId": inputs.network.chain_id,
         "networkName": inputs.network.name,
         "epoch": inputs.network.epoch_seconds,

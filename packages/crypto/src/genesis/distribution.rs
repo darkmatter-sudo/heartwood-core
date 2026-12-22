@@ -3,8 +3,8 @@
 //! Profiles).
 //!
 //! DRAFT: not approved for a public network. The pool names and amounts below are the profile's
-//! DATA: they are the figures of the plan, kept in this one place (the table of [`Pool`]), and no
-//! address, key or name of a real network is in this crate. A distribution file, the signed
+//! DATA: they are the figures of the plan, kept in this one place (the tables of [`Profile`]), and
+//! no address, key or name of a real network is in this crate. A distribution file, the signed
 //! conversions, the names and the validators' requests are inputs.
 //!
 //! What the profile fixes:
@@ -56,7 +56,7 @@ pub const CONVERSION_THRESHOLD: u8 = 2;
 /// The number of member keys of every conversion.
 pub const CONVERSION_MEMBERS: usize = 3;
 
-/// One of the seven pools. The order is the order of the specification.
+/// A pool. The order is the order of the specification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Pool {
     /// Security and bug bounty.
@@ -76,17 +76,6 @@ pub enum Pool {
 }
 
 impl Pool {
-    /// The seven pools.
-    pub const ALL: [Pool; 7] = [
-        Pool::Security,
-        Pool::Team,
-        Pool::Developer,
-        Pool::Participation,
-        Pool::Campaigns,
-        Pool::Reserve,
-        Pool::Community,
-    ];
-
     /// The pool's key in a distribution file.
     pub const fn key(self) -> &'static str {
         match self {
@@ -100,50 +89,60 @@ impl Pool {
         }
     }
 
-    /// The pool's name.
-    pub const fn label(self) -> &'static str {
-        match self {
-            Pool::Security => "Security and bug bounty",
-            Pool::Team => "Team",
-            Pool::Developer => "Developer ecosystem",
-            Pool::Participation => "Testnet and launch participation",
-            Pool::Campaigns => "Ecosystem campaigns",
-            Pool::Reserve => "Long-term reserve",
-            Pool::Community => "Community and ambassadors",
-        }
-    }
-
-    /// The pool's allocation in whole ROOT.
-    pub const fn whole_root(self) -> u128 {
-        match self {
-            Pool::Security => 30_000_000,
-            Pool::Team => 20_000_000,
-            Pool::Developer => 15_000_000,
-            Pool::Participation => 10_000_000,
-            Pool::Campaigns => 10_000_000,
-            Pool::Reserve => 10_000_000,
-            Pool::Community => 5_000_000,
-        }
-    }
-
-    /// Whether an account holds the pool (all but the participation pool).
-    pub const fn holds_account(self) -> bool {
-        !matches!(self, Pool::Participation)
-    }
-
     /// Whether lines are charged to the pool: the participation lines, the earned security
     /// reports and the accepted contributions.
     pub const fn takes_lines(self) -> bool {
         matches!(self, Pool::Participation | Pool::Security | Pool::Developer)
     }
+}
 
-    /// The pool with the file key `key`.
-    pub fn from_key(key: &str) -> Option<Pool> {
-        Pool::ALL.into_iter().find(|pool| pool.key() == key)
+/// A version of the profile, named by the `format` of the distribution file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Profile {
+    /// The `format` member of a distribution file of the version.
+    pub format: &'static str,
+    /// The pools in the order of the specification, each with its name and its allocation in whole
+    /// ROOT. The manifest's `distribution` digest covers the names.
+    pub pools: &'static [(Pool, &'static str, u128)],
+    /// The pool that no account holds. The reserve takes what this pool does not issue.
+    pub no_account: Pool,
+}
+
+impl Profile {
+    /// The format `heartwood-genesis-distribution/1`: seven pools.
+    pub const V1: Profile = Profile {
+        format: "heartwood-genesis-distribution/1",
+        pools: &[
+            (Pool::Security, "Security and bug bounty", 30_000_000),
+            (Pool::Team, "Team", 20_000_000),
+            (Pool::Developer, "Developer ecosystem", 15_000_000),
+            (
+                Pool::Participation,
+                "Testnet and launch participation",
+                10_000_000,
+            ),
+            (Pool::Campaigns, "Ecosystem campaigns", 10_000_000),
+            (Pool::Reserve, "Long-term reserve", 10_000_000),
+            (Pool::Community, "Community and ambassadors", 5_000_000),
+        ],
+        no_account: Pool::Participation,
+    };
+
+    /// The version whose `format` member is `format`.
+    pub fn from_format(format: &str) -> Option<Profile> {
+        let mut versions = [Profile::V1].into_iter();
+        versions.find(|profile| profile.format == format)
     }
 
-    fn base_units(self) -> Option<u128> {
-        self.whole_root().checked_mul(ONE_ROOT.units())
+    /// The pool of the version with the file key `key`.
+    pub fn pool(self, key: &str) -> Option<Pool> {
+        self.pools.iter().map(|row| row.0).find(|p| p.key() == key)
+    }
+
+    /// The name of `pool` and its allocation in whole ROOT.
+    fn row(self, pool: Pool) -> (&'static str, u128) {
+        let row = self.pools.iter().find(|row| row.0 == pool);
+        row.map_or(("", 0), |row| (row.1, row.2))
     }
 }
 
@@ -158,9 +157,12 @@ pub struct PoolLine {
     pub amount: u128,
 }
 
-/// The distribution file's content: the six pool accounts and the lines charged to pools.
+/// The distribution file's content: its version, the six pool accounts and the lines charged to
+/// pools.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DistributionPlan {
+    /// The version of the profile.
+    pub profile: Profile,
     /// The address of each pool account, one per pool that holds an account.
     pub accounts: Vec<(Pool, [u8; 32])>,
     /// The lines.
@@ -185,14 +187,12 @@ impl DistributionPlan {
     /// credits by recipient. Preserve first occurrence order for the manifest. The block
     /// builder sorts all credits together and still rejects duplicate issuance addresses.
     pub fn spec(&self) -> Result<DistributionSpec, GenesisError> {
+        let (profile, no_account) = (self.profile, self.profile.no_account);
         // The accounts are judged in three passes, so that the first refusal does not depend on
-        // the order of the entries: an account for a pool that holds none, then a pool or an
+        // the order of the entries: an account for the pool that has none, then a pool or an
         // address twice, then a missing account.
-        if let Some((pool, _)) = self.accounts.iter().find(|(pool, _)| !pool.holds_account()) {
-            return Err(refuse(
-                "pool_account_unexpected",
-                format!("{} is issued as lines and has no account", pool.key()),
-            ));
+        if self.account(no_account).is_some() {
+            return Err(refuse("pool_account_unexpected", no_account.key()));
         }
         let mut seen: HashSet<Pool> = HashSet::new();
         let mut addresses: HashSet<[u8; 32]> = HashSet::new();
@@ -201,10 +201,8 @@ impl DistributionPlan {
                 return Err(refuse("pool_account_duplicate", pool.key()));
             }
         }
-        if let Some(pool) = Pool::ALL
-            .into_iter()
-            .find(|pool| pool.holds_account() && !seen.contains(pool))
-        {
+        let mut held = profile.pools.iter().map(|row| row.0);
+        if let Some(pool) = held.find(|pool| *pool != no_account && !seen.contains(pool)) {
             return Err(refuse("pool_account_missing", pool.key()));
         }
         let mut charged: HashMap<Pool, u128> = HashMap::new();
@@ -221,14 +219,13 @@ impl DistributionPlan {
                 .ok_or_else(|| refuse("amount_overflow", "the lines of a pool"))?;
         }
         let nominal = |pool: Pool| {
-            pool.base_units()
-                .ok_or_else(|| refuse("amount_overflow", pool.key()))
+            let units = profile.row(pool).1.checked_mul(ONE_ROOT.units());
+            units.ok_or_else(|| refuse("amount_overflow", pool.key()))
         };
         let charged_to = |pool: Pool| charged.get(&pool).copied().unwrap_or(0);
-        let participation = nominal(Pool::Participation)?;
-        let unissued = participation
-            .checked_sub(charged_to(Pool::Participation))
-            .ok_or_else(|| refuse("pool_overdrawn", Pool::Participation.key()))?;
+        let unissued = nominal(no_account)?
+            .checked_sub(charged_to(no_account))
+            .ok_or_else(|| refuse("pool_overdrawn", no_account.key()))?;
         let mut pools = Vec::new();
         for (pool, account) in &self.accounts {
             let mut holds = nominal(*pool)?;
@@ -242,7 +239,7 @@ impl DistributionPlan {
                 .ok_or_else(|| refuse("pool_overdrawn", pool.key()))?;
             if holds > 0 {
                 pools.push(PoolSpec {
-                    name: pool.label().to_owned(),
+                    name: profile.row(*pool).0.to_owned(),
                     account: *account,
                     amount: holds,
                 });
@@ -642,13 +639,20 @@ mod tests {
     use super::*;
 
     fn plan(lines: Vec<PoolLine>) -> DistributionPlan {
-        let accounts = Pool::ALL
-            .into_iter()
-            .filter(|pool| pool.holds_account())
+        let profile = Profile::V1;
+        let accounts = profile
+            .pools
+            .iter()
+            .map(|row| row.0)
+            .filter(|pool| *pool != profile.no_account)
             .enumerate()
             .map(|(at, pool)| (pool, [u8::try_from(at + 1).unwrap_or(0); 32]))
             .collect();
-        DistributionPlan { accounts, lines }
+        DistributionPlan {
+            profile,
+            accounts,
+            lines,
+        }
     }
 
     fn issued(spec: &DistributionSpec) -> u128 {
@@ -659,13 +663,15 @@ mod tests {
 
     #[test]
     fn the_seven_pools_add_up_to_the_supply() {
-        let total: u128 = Pool::ALL.iter().map(|pool| pool.whole_root()).sum();
+        let profile = Profile::V1;
+        let total: u128 = profile.pools.iter().map(|row| row.2).sum();
         assert_eq!(total, 100_000_000);
-        assert_eq!(Pool::ALL.len(), 7);
+        assert_eq!(profile.pools.len(), 7);
         let spec = plan(Vec::new()).spec().expect("a plan with no lines");
         assert_eq!(issued(&spec), 10u128.pow(26));
         // Participation holds no account: its 10,000,000 go to the reserve when nothing is bound.
-        let reserve = spec.pools.iter().find(|p| p.name == Pool::Reserve.label());
+        let (label, _) = profile.row(Pool::Reserve);
+        let reserve = spec.pools.iter().find(|p| p.name == label);
         assert_eq!(reserve.map(|p| p.amount), Some(20_000_000 * 10u128.pow(18)));
     }
 
@@ -689,7 +695,7 @@ mod tests {
         let held = |pool: Pool| {
             spec.pools
                 .iter()
-                .find(|p| p.name == pool.label())
+                .find(|p| p.name == Profile::V1.row(pool).0)
                 .map(|p| p.amount)
         };
         assert_eq!(held(Pool::Security), Some((30_000_000 - 1_000) * one));

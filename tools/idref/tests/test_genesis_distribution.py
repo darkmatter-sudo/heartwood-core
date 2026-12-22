@@ -24,6 +24,7 @@ from idref import model as M  # noqa: E402
 from idref.model import Entry, Refusal, Tx  # noqa: E402
 
 ONE = 10**18
+FMT = G.DISTRIBUTION_V1
 ACCOUNT_POOLS = ("security", "team", "developer", "campaigns", "reserve", "community")
 
 
@@ -65,15 +66,15 @@ FIXTURE = (set(), set())
 
 class PoolsTest(unittest.TestCase):
     def test_the_figures_are_the_seven_pools_of_the_specification(self):
-        self.assertEqual([p[0] for p in G.POOLS],
+        self.assertEqual([p[0] for p in G.POOLS_V1],
                          ["security", "team", "developer", "participation", "campaigns", "reserve", "community"])
-        self.assertEqual(sum(p[2] for p in G.POOLS), 100_000_000)
-        self.assertEqual(sum(p[2] for p in G.POOLS) * ONE, 10**26)
+        self.assertEqual(sum(p[2] for p in G.POOLS_V1), 100_000_000)
+        self.assertEqual(sum(p[2] for p in G.POOLS_V1) * ONE, 10**26)
         self.assertTrue(G.DRAFT.startswith("DRAFT"))
 
     def test_nothing_bound_sends_the_whole_participation_pool_to_the_reserve(self):
         acc = accounts()
-        lines = G.distribution_issuance(acc, [])
+        lines = G.distribution_issuance(acc, [], FMT)
         self.assertEqual(sum(a for _, a in lines), 10**26)
         self.assertEqual(dict(lines)[acc["reserve"]], 20_000_000 * ONE)
 
@@ -81,7 +82,7 @@ class PoolsTest(unittest.TestCase):
         acc = accounts()
         bound = [("participation", addr("p0"), 1_000_000 * ONE), ("participation", addr("p1"), 2_000_000 * ONE),
                  ("security", addr("h0"), 25_000 * ONE), ("developer", addr("c0"), 10_000 * ONE)]
-        out = dict(G.distribution_issuance(acc, bound))
+        out = dict(G.distribution_issuance(acc, bound, FMT))
         self.assertEqual(sum(out.values()), 10**26)
         self.assertEqual(out[acc["security"]], (30_000_000 - 25_000) * ONE)
         self.assertEqual(out[acc["developer"]], (15_000_000 - 10_000) * ONE)
@@ -106,13 +107,13 @@ class PoolsTest(unittest.TestCase):
         ]
         for code, plan, lines in cases:
             with self.assertRaises(Refusal, msg=code) as raised:
-                G.distribution_issuance(plan, lines)
+                G.distribution_issuance(plan, lines, FMT)
             self.assertEqual(raised.exception.code, code)
 
 
 class PolicyTest(unittest.TestCase):
     def check(self, acc, donations, conv, vals, issuance=None, names=(), seats=53, fixture=FIXTURE, exclusion=None):
-        issuance = issuance if issuance is not None else G.distribution_issuance(acc, [])
+        issuance = issuance if issuance is not None else G.distribution_issuance(acc, [], FMT)
         G.distribution_policy(donations, acc, issuance, seats, conv, list(names), vals, fixture, exclusion)
 
     def refused(self, code, *args, **kw):
@@ -136,7 +137,7 @@ class PolicyTest(unittest.TestCase):
         acc, don, conv, vals = world()
         self.refused("distribution_donations", acc, don[:1], conv, vals)
         self.refused("donation_not_distinct", dict(acc, team=don[0]), don, conv, vals)
-        paid = G.distribution_issuance(acc, [("security", don[1], ONE)])
+        paid = G.distribution_issuance(acc, [("security", don[1], ONE)], FMT)
         self.refused("donation_allocated", acc, don, conv, vals, issuance=paid)
 
     def test_a_pool_or_donation_account_does_not_register(self):
@@ -174,14 +175,15 @@ class PolicyTest(unittest.TestCase):
             fixture = json.load(f)
         for role in ("consensusKey", "nodeKey"):
             address = M.address_of(bytes.fromhex(fixture["validators"][0][role]))
-            paid = G.distribution_issuance(acc, [("participation", address, ONE)])
+            paid = G.distribution_issuance(acc, [("participation", address, ONE)], FMT)
             self.refused("devnet_fixture_key", acc, don, conv, vals, issuance=paid, fixture=banned)
 
     def test_a_validator_key_that_is_an_account_key(self):
         acc, don, conv, vals = world()
         own = vals[:3] + [validator(3, consensus=M.example_key("val-3-account"))] + vals[4:]
         self.refused("key_equals_account_key", acc, don, conv, own)
-        paid = G.distribution_issuance(acc, [("participation", M.address_of(M.example_key("val-4-node")), ONE)])
+        node = M.address_of(M.example_key("val-4-node"))
+        paid = G.distribution_issuance(acc, [("participation", node, ONE)], FMT)
         self.refused("key_equals_account_key", acc, don, conv, vals, issuance=paid)
 
     def test_the_exclusion_list(self):
@@ -294,7 +296,7 @@ class PoolVotesTest(unittest.TestCase):
         cls.acc = acc
         cls.donations = donations
         bundle = {
-            "chainId": 27668, "networkName": "rehearsal", "epoch": 0, "nonce": "01" * 32,
+            "format": FMT, "chainId": 27668, "networkName": "rehearsal", "epoch": 0, "nonce": "01" * 32,
             "donations": [d.hex() for d in donations],
             "pools": {k: v.hex() for k, v in acc.items()},
             "lines": [],

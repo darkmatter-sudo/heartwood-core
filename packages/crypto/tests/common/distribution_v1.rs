@@ -7,7 +7,7 @@
 //! `distribution_world`; none is a real one.
 
 use heartwood_crypto::Network;
-use heartwood_crypto::genesis::distribution::{DistributionPlan, Pool, request_context};
+use heartwood_crypto::genesis::distribution::{DistributionPlan, Pool, Profile, request_context};
 use heartwood_crypto::genesis::{
     GenesisInputs, GenesisProfile, SignedRegistration, SignedTransaction, build,
 };
@@ -44,6 +44,7 @@ pub fn network_of(chain_id: u64) -> Network {
 /// The plan: six pool accounts and five bound lines.
 pub fn plan() -> DistributionPlan {
     DistributionPlan {
+        profile: Profile::V1,
         accounts: ACCOUNTS
             .iter()
             .map(|pool| (*pool, address(&format!("pool/{}/account", pool.key()))))

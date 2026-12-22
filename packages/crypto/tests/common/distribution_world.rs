@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 
 use heartwood_crypto::genesis::devnet::{self, DevnetSeeds};
 use heartwood_crypto::genesis::distribution::{
-    DistributionPlan, Pool, PoolLine, build_distribution, request_context,
+    DistributionPlan, Pool, PoolLine, Profile, build_distribution, request_context,
 };
 use heartwood_crypto::genesis::{
     GenesisInputs, GenesisOutput, GenesisProfile, SignedRegistration, SignedTransaction,
@@ -247,6 +247,7 @@ impl Desk {
 /// The synthetic plan: six pool accounts, five bound lines.
 pub fn plan() -> DistributionPlan {
     DistributionPlan {
+        profile: Profile::V1,
         accounts: POOL_ACCOUNTS
             .iter()
             .map(|pool| (*pool, address(&format!("pool/{}/account", pool.key()))))

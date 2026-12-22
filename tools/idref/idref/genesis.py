@@ -294,7 +294,7 @@ def verify_block(raw: bytes, inp: GenesisInputs, cfg: Optional[Config] = None,
 DRAFT = "DRAFT: not approved for a public network"
 ONE_ROOT = 10**18
 # key in a distribution file, label, whole ROOT, held by an account, takes bound lines
-POOLS = (
+POOLS_V1 = (
     ("security", "Security and bug bounty", 30_000_000, True, True),
     ("team", "Team", 20_000_000, True, False),
     ("developer", "Developer ecosystem", 15_000_000, True, True),
@@ -303,26 +303,39 @@ POOLS = (
     ("reserve", "Long-term reserve", 10_000_000, True, False),
     ("community", "Community and ambassadors", 5_000_000, True, False),
 )
+DISTRIBUTION_V1 = "heartwood-genesis-distribution/1"
+# the `format` of a distribution file, which names the version of the profile -> the pools of the version
+PROFILES = {DISTRIBUTION_V1: POOLS_V1}
 DISTRIBUTION_VALIDATORS = 53
 CONVERSION = (2, 3)  # threshold, members
 DONATION_ACCOUNTS = 2
 DEVNET_KEYS_FILE = "vectors/id/genesis-devnet-signatures.json"
 
 
-def distribution_issuance(accounts: Dict[str, bytes], lines: List[Tuple[str, bytes, int]]) -> List[Tuple[bytes, int]]:
-    """The issuance lines of a distribution: for each pool held by an account the pool less the lines
-    charged to it, the reserve also taking what the participation pool does not issue, then one
-    credit per recipient across pools.  An account whose whole pool is charged gets no line."""
-    held = {key for key, _, _, acct, _ in POOLS if acct}
+def distribution_pools(fmt: Optional[str]) -> Tuple[Tuple[str, str, int, bool, bool], ...]:
+    """The pools of the version of the profile that the `format` of a distribution file names."""
+    if not isinstance(fmt, str) or fmt not in PROFILES:
+        raise Refusal("bad_input", "format: not a version of the distribution file")
+    return PROFILES[fmt]
+
+
+def distribution_issuance(accounts: Dict[str, bytes], lines: List[Tuple[str, bytes, int]],
+                          fmt: str) -> List[Tuple[bytes, int]]:
+    """The issuance lines of a distribution of the version `fmt`: for each pool held by an account the
+    pool less the lines charged to it, the reserve also taking what the participation pool does not
+    issue, then one credit per recipient across pools.  An account whose whole pool is charged gets no
+    line."""
+    pools = distribution_pools(fmt)
+    held = {key for key, _, _, acct, _ in pools if acct}
     if set(accounts) - held:
         raise Refusal("pool_account_unexpected", ", ".join(sorted(set(accounts) - held)))
     if len(set(accounts.values())) != len(accounts):
         raise Refusal("pool_account_duplicate")
-    for key in (k for k, *_ in POOLS if k in held):
+    for key in (k for k, *_ in pools if k in held):
         if key not in accounts:
             raise Refusal("pool_account_missing", key)
-    charged = {key: 0 for key, *_ in POOLS}
-    allowed = {key for key, _, _, _, takes in POOLS if takes}
+    charged = {key: 0 for key, *_ in pools}
+    allowed = {key for key, _, _, _, takes in pools if takes}
     for pool, _, amount in lines:
         if pool not in allowed:
             raise Refusal("pool_not_chargeable", pool)
@@ -331,12 +344,12 @@ def distribution_issuance(accounts: Dict[str, bytes], lines: List[Tuple[str, byt
         charged[pool] += amount
         if charged[pool] > U128_MAX:
             raise Refusal("amount_overflow", pool)
-    whole = {key: w * ONE_ROOT for key, _, w, _, _ in POOLS}
+    whole = {key: w * ONE_ROOT for key, _, w, _, _ in pools}
     unissued = whole["participation"] - charged["participation"]
     if unissued < 0:
         raise Refusal("pool_overdrawn", "participation")
     out: List[Tuple[bytes, int]] = []
-    for key, _, _, acct, _ in POOLS:
+    for key, _, _, acct, _ in pools:
         if not acct:
             continue
         amount = whole[key] + (unissued if key == "reserve" else 0) - charged[key]
@@ -501,8 +514,9 @@ def config_from_entry(chain_id: int, entry: Dict) -> Config:
 
 
 def rebuild_distribution(bundle: Dict, fixture_keys: Optional[Tuple[set, set]] = None) -> GenesisResult:
-    """Rebuild the distribution genesis of a bundle (the inputs the Rust builder reads: the chain, the
-    nonce, the donations, the pool accounts, the lines and the signed transactions as hex).
+    """Rebuild the distribution genesis of a bundle (the inputs the Rust builder reads: the `format` of the
+    distribution file, the chain, the nonce, the donations, the pool accounts, the lines and the signed
+    transactions as hex).
 
     A bundle may carry `"config"`: either {"milestone": the entry at height 1 as `parse_milestones`
     returns it, donations as [address hex, basis points]}, read whole by `config_from_entry`, or the
@@ -514,7 +528,7 @@ def rebuild_distribution(bundle: Dict, fixture_keys: Optional[Tuple[set, set]] =
     donations = sorted(bytes.fromhex(x) for x in bundle["donations"])
     accounts = {k: bytes.fromhex(v) for k, v in bundle["pools"].items()}
     lines = [(ln["pool"], bytes.fromhex(ln["recipient"]), parse_amount_text(ln["amount"])) for ln in bundle["lines"]]
-    issuance = distribution_issuance(accounts, lines)
+    issuance = distribution_issuance(accounts, lines, bundle["format"])
     given = bundle.get("config")
     if given and "milestone" in given:
         cfg = config_from_entry(chain_id, given["milestone"])
@@ -542,7 +556,6 @@ def rebuild_distribution(bundle: Dict, fixture_keys: Optional[Tuple[set, set]] =
 # distribution.json, optionally exclusion.json, and the request files under requests/.  This reader takes
 # the same files and so lets anyone rebuild from the published inputs alone.
 
-DISTRIBUTION_FILE_FORMAT = "heartwood-genesis-distribution/1"
 EXCLUSION_FILE_FORMAT = "heartwood-genesis-exclusion/1"
 CEREMONY_FILE_FORMAT = "heartwood-genesis-ceremony/1"
 REQUEST_FILE_FORMAT = "heartwood-genesis-request/1"
@@ -553,7 +566,7 @@ def _read_json(path: str, fmt: Optional[str] = None) -> Dict:
     with open(path, encoding="utf-8") as f:
         doc = json.load(f)
     if not isinstance(doc, dict) or (fmt is not None and doc.get("format") != fmt):
-        raise Refusal("bad_input", "%s: not a %s file" % (os.path.basename(path), fmt))
+        raise Refusal("bad_input", "%s: not a %s" % (os.path.basename(path), fmt + " file" if fmt else "JSON object"))
     return doc
 
 
@@ -589,13 +602,15 @@ def bundle_from_dir(path: str) -> Dict:
     milestone = {k: v for k, v in entry.items() if k != "donations"}
     milestone["donations"] = [[a.hex(), bp] for a, bp in entry.get("donations", [])]
     config = {"milestone": milestone, "donations": milestone["donations"]}
-    distribution = _read_json(os.path.join(path, "distribution.json"), DISTRIBUTION_FILE_FORMAT)
+    distribution = _read_json(os.path.join(path, "distribution.json"))
+    pools = {pool for pool, *_ in distribution_pools(distribution.get("format"))}
     for key in distribution["pools"]:
-        if key not in {pool for pool, *_ in POOLS}:
+        if key not in pools:
             # A key that names no pool: the file does not describe what it says (PROVISIONAL
             # pool-key-unknown).  `participation` is a pool, and stays `pool_account_unexpected`.
             raise Refusal("bad_input", "pools.%s: not a pool" % key)
     bundle: Dict = {
+        "format": distribution["format"],
         "chainId": network["chainId"], "networkName": network["name"], "epoch": epoch, "nonce": nonce.hex(),
         "donations": [a for a, _ in config["donations"]],
         "pools": {k: _address_input(v, hrp).hex() for k, v in distribution["pools"].items()},

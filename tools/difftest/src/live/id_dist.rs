@@ -28,7 +28,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use heartwood_crypto::genesis::distribution::Pool;
+use heartwood_crypto::genesis::distribution::{Pool, Profile};
 use heartwood_primitives::asset::ONE_ROOT;
 use heartwood_primitives::hash::sha256;
 use heartwood_primitives::keyid::node_id;
@@ -169,9 +169,10 @@ pub fn validator_index(name: &str) -> Option<usize> {
 
 /// The pools that hold an account, in the order of the specification.
 pub fn pool_keys() -> Vec<&'static str> {
-    Pool::ALL
-        .into_iter()
-        .filter(|pool| pool.holds_account())
+    let profile = Profile::V1;
+    let pools = profile.pools.iter().map(|row| row.0);
+    pools
+        .filter(|pool| *pool != profile.no_account)
         .map(Pool::key)
         .collect()
 }

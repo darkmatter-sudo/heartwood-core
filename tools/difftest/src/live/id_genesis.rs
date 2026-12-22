@@ -434,7 +434,7 @@ pub fn pool_balances(reads: &mut dyn Reads) -> Res<Verdict> {
 
 #[cfg(test)]
 mod tests {
-    use heartwood_crypto::genesis::distribution::Pool;
+    use heartwood_crypto::genesis::distribution::{Pool, Profile};
 
     use super::*;
     use crate::live_id::api::{
@@ -639,8 +639,10 @@ mod tests {
 
     #[test]
     fn the_pool_table_is_the_profiles_and_makes_ten_to_the_26() {
-        for pool in Pool::ALL {
-            assert_eq!(whole(pool.key()), Some(pool.whole_root()), "{}", pool.key());
+        let pools = Profile::V1.pools;
+        assert_eq!(POOL_ROOT.len(), pools.len());
+        for (pool, _, root) in pools {
+            assert_eq!(whole(pool.key()), Some(*root), "{}", pool.key());
         }
         assert_eq!(
             POOL_ROOT.iter().map(|(_, r)| r).sum::<u128>() * ONE_ROOT,

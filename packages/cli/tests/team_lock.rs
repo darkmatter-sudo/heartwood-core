@@ -12,7 +12,7 @@ use clap::Parser;
 use heartwood_cli::genesis::team_lock::{
     DECIMALS, Inputs, Profile, Refusal, STATUS, TeamLockCommand, TeamLockError, build, run, verify,
 };
-use heartwood_crypto::genesis::distribution::Pool;
+use heartwood_crypto::genesis::distribution::{self, Pool};
 use heartwood_crypto::managers::epoch_seconds;
 use serde_json::Value;
 
@@ -467,11 +467,13 @@ const TEAM_LIQUID_ROOT: u128 = 2_000_000;
 #[test]
 fn the_locked_tranches_and_the_liquid_part_equal_the_team_pool() {
     let one = 10_u128.pow(DECIMALS);
+    let mut pools = distribution::Profile::V1.pools.iter();
+    let (_, _, team) = pools.find(|row| row.0 == Pool::Team).expect("a pool");
     let locked = u128::from(Profile::DRAFT.tranches) * Profile::DRAFT.tranche_amount;
     assert_eq!(locked, 18_000_000 * one, "the draft locks 18,000,000 ROOT");
     assert_eq!(
         locked + TEAM_LIQUID_ROOT * one,
-        Pool::Team.whole_root() * one,
+        team * one,
         "locked plus liquid is the team pool's allocation"
     );
     let built = build(&inputs(EPOCH, EPOCH, 8), &Profile::DRAFT).expect("a schedule");
