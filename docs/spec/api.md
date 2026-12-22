@@ -105,9 +105,27 @@ Mesh's balance answer.
 | Request body | 4,194,304 bytes | HTTP 413, `payload_too_large` |
 | Transactions in one submission | 40 (the pool's per-request count) | `invalid_request`, refusal `submission_too_large` |
 | Requests per client address | The edge's rate limit (section 8) | HTTP 429, `rate_limited` |
+| Heavy requests per client, in flight | 1 among `/account/all-balances`, `/asset`, `/asset/list`, `/account/locks`, `/validator/voters` and `/finality/proof` | HTTP 503, `unavailable` |
+| Requests per client that read the node or the pool at once | An eighth of `options.edge.maxInFlight` (`config.md`), rounded down, at least 1: 8 of the default 64 | HTTP 503, `unavailable` |
+| Submissions per client outstanding at the relay's node | 8 of the 64 the node holds outstanding for the API | HTTP 503, `unavailable` |
 
 PROVISIONAL (api-shape): the body limit and the submission count follow the pool's configuration
 and are restated here only for the reader.
+
+The last three rows are the relay's own per-client shares; the indexer has its own (`config.md`,
+heartwood-indexer). The client is the one of the rate limit (section 8): the connection's address, or
+the address a trusted proxy reports for it, with an IPv6 address keyed by its /64 prefix. Nothing
+waits for a share: a request over one is answered `unavailable` at once, and may be sent again once
+the client's earlier request has been answered. A heavy request reads far more than a page of rows (a
+walk over many accounts, the scan of the locks of an asset or an account, the build of a proof). A
+client's second heavy request is refused while its first is in flight, after its body is read and
+before it takes a place among the requests that read the node, so a client sends these routes one
+after another, never side by side. Every request that is served, heavy or not and the cheap routes
+included, holds one of the client's places that read the node or the pool until it is answered. A submission
+(`/transaction/submit`) holds one of the node's submission places from the time it is queued until
+the node has answered it, also when the request has stopped waiting for the answer. The relay's
+buffer of request bodies has a per-client share as well (`config.md`, heartwood-api), over which a
+request is answered `unavailable` the same way.
 
 A request that has only the common fields is
 
@@ -389,7 +407,7 @@ code of the specification without a second table here.
 | 5002 | `method_not_allowed` | 405 | no | A method other than `POST` |
 | 5003 | `not_supported` | 501 | no | The route exists in Mesh or in the other process and is not served here |
 | 6000 | `internal_error` | 500 | no | A fault in the node; the cause is logged, not sent |
-| 6001 | `unavailable` | 503 | yes | The node is starting, stopping or overloaded, or the indexer cannot match its snapshot to the primary (indexer.md, section 2.16) |
+| 6001 | `unavailable` | 503 | yes | The node is starting, stopping or overloaded, the client is over one of its per-client shares (section 1, Limits), or the indexer cannot match its snapshot to the primary (indexer.md, section 2.16) |
 
 `/network/options` lists exactly this table as `allow.errors`. A response never carries an error
 that the table does not list.
@@ -416,6 +434,7 @@ not rules of a block, so no block is refused for them):
 | `verifier_unavailable` | inside `invalid`, code 3000 | The signature verifier is unavailable in this process; send the transaction again later |
 | `view_unavailable` | inside `invalid`, code 3000 | The sender's pending transactions cannot be applied now; send the transaction again later |
 | `evidence_pending` | inside `invalid`, code 3000 | An `EVIDENCE` for the same accused validator is already in the pool |
+| `nonce_reserved` | inside `invalid`, code 3000 | The reservation of an account's next nonce (`assets.md` section 13): a swap whose maker has a transaction of its own in the pool, or whose maker's next nonce a pending name claim or another pending swap reserves (a swap for the same offer at a higher fee replaces that swap instead); a swap that is not the first pending transaction of its taker; a claim of a name while a swap is pending on its holder; or a swap that a later transaction of the same submission took out again (a swap for the same offer at a higher fee, or a transaction of its maker) |
 
 The pool admits an `EVIDENCE` by its accused validator, not by its sender or nonce: the per-sender
 limit and the nonce order do not apply to it, and it holds at most one per accused. It judges stages 1, 3 and 5 of
@@ -861,9 +880,12 @@ operation `status`. Errors: `transaction_not_found`.
 When the pool holds as many transactions as its size allows (15,000 by default; an `EVIDENCE` does not count), a valid
 transaction enters only if its fee per byte (the fee divided by the length of the transaction in bytes, compared without
 rounding) is strictly above the lowest fee per byte of any pooled transaction of another sender. That transaction, the
-newest of those that tie, is evicted together with the later transactions of its sender, which cannot apply without it;
-the evicted ones are reported with the answer. Otherwise the answer is `pool_full`. The pooled transactions of the
-newcomer's own sender, and those that leave the pool with the newcomer, are never the victims.
+newest of those that tie, is evicted together with the later transactions of its sender, which cannot apply without it.
+Otherwise the answer is `pool_full`. The pooled transactions of the newcomer's own sender, and those that leave the
+pool with the newcomer, are never the victims. The answer does not name the evicted ones: their senders learn of it
+when `/mempool/transaction` answers `transaction_not_found` for a transaction that no block holds. The pool keeps no
+record of an evicted transaction, so its sender may submit it again: as it was once the pool has room, or signed anew
+with a higher fee (the fee is part of the signed bytes) if the pool is still full.
 
 Where the asset layer is in force, a transaction the pool took out because the tip moved under it (a time lock
 whose unlock slot passed, a hash lock whose expiry became final, a swap whose maker's nonce moved: `assets.md`

@@ -726,18 +726,80 @@ that do not repeat a seed's address and port, and it needs no `peers.json` of it
 Current public testnet seed entries (address, port `17668`, and pinned 64-hex `nodeId`) are published at
 `https://iceroot.com/seeds.json` and in [Run a testnet node](https://docs.iceroot.com/network/run-a-testnet-node/).
 
-On a second machine of its own, with a separate token so that it does not collide with the first
-machine's instance, the follower's steps are: `config publish --token follower --network devnet-guide`,
-copy the network's `crypto` directory, make its node key (`config node-key`, as in section 6), write its
-`peers.json` with the first machine's address and node id, bind the first machine's relay to a reachable
-address (`HEARTWOOD_P2P_HOST`, default `0.0.0.0` in the template), and start it:
+**A follower on a second machine.** This example adds a follower to the practice network of section 6.
+Two machines take part, and each step below says which one it runs on: the **first machine**, which runs
+that network's relay (`relay-host`, at `10.90.0.1` in the example), and the **follower**, a second machine
+of its own (at `10.90.0.2`). The follower uses a separate token, `follower`, so that its instance does not
+collide with the first machine's.
+
+**1. On the first machine**, read the node id of its relay's node key, and the address its relay listens
+on for peers:
+
+```text
+heartwood config node-key --network devnet-guide --show-node-id
+heartwood env get --network devnet-guide --key HEARTWOOD_P2P_HOST
+```
+
+On a development network the first command prints the node id of the plaintext key that section 6
+made, with no passphrase. The relay must listen on an address the follower can reach:
+`HEARTWOOD_P2P_HOST` is `0.0.0.0` (every address) in the template. Its P2P port is
+`HEARTWOOD_P2P_PORT`, 27668 on a development network, and the first machine's firewall must let the
+follower reach it (section 15).
+
+**2. On the follower**, publish its configuration, copy the network's `crypto` directory from the first
+machine, make its node key (as in section 6) and let it accept a peer at a private address:
 
 ```text
 heartwood config publish --token follower --network devnet-guide
-scp -r ~/.config/heartwood/devnet-guide/crypto forger-host:.config/follower/devnet-guide/
+scp -r relay-host:.config/heartwood/devnet-guide/crypto ~/.config/follower/devnet-guide/
 heartwood config node-key --token follower --network devnet-guide
 heartwood env set --token follower --network devnet-guide --key HEARTWOOD_P2P_ALLOW_PRIVATE_IP_RANGES --value true
+```
+
+Only the `crypto` directory is copied: a follower needs no `validators.json`.
+
+**3. On the follower**, name the first machine's relay as its peer. `config publish` wrote
+`~/.config/follower/devnet-guide/peers.json` with an empty `list`; replace it with the first machine's
+address, its P2P port and the node id that step 1 printed (the form of section 4). An entry with a
+`nodeId` is dialled pinned to that node id:
+
+```json
+{
+    "list": [
+        {"ip": "10.90.0.1", "port": 27668, "nodeId": "<the first relay's node id, 64 hex digits>"}
+    ]
+}
+```
+
+Skip this edit and the follower has no seed: a relay of a development network with no seed starts
+alone, with a warning (section 4), and stays at the genesis block while no peer serves it the chain.
+
+**4. On the follower**, start the relay:
+
+```text
 heartwood relay start --token follower --network devnet-guide
+```
+
+**5. On both machines**, check that the follower follows the first machine's chain. Ask each relay's own
+API for its status (the port is the network's API port, 27669 on a development network):
+
+```text
+curl -fsS -X POST -H 'Content-Type: application/json' \
+    -d '{"network_identifier": {"blockchain": "iceroot", "network": "devnet-guide"}}' \
+    http://127.0.0.1:27669/api/network/status
+```
+
+On the follower, `sync_status` must hold a `target_index`: it is there only while a connected peer
+reports a height ([api.md](spec/api.md), Peer and SyncStatus). `synced: true` alone proves no
+connection: a relay with no peer at all answers it too. Once the follower's `current_block_identifier`
+has reached a height the first machine has, read the block at that height on both machines (here 5)
+and compare `block.block_identifier.hash`; it must be the same, and stay the same at later heights as
+the chain advances:
+
+```text
+curl -fsS -X POST -H 'Content-Type: application/json' \
+    -d '{"network_identifier": {"blockchain": "iceroot", "network": "devnet-guide"}, "block_identifier": {"index": 5}}' \
+    http://127.0.0.1:27669/api/block
 ```
 
 The peer in this example is at a private address, which a relay accepts only with
@@ -1643,7 +1705,16 @@ the relay's profile:
 ```
 
 The relay then opens one port, the P2P port. Nothing else of the node changes: the forger does not use
-the API, and `heartwood doctor` works without it. Use this on the primary relay of a validator.
+the API. Use this on the primary relay of a validator.
+
+`heartwood doctor` still runs on such a relay, but it reads the relay's sync state, tip and peers from
+that API only ([doctor.md](doctor.md)). With the API off, `sync.state`, `peers.count`, `peers.height`,
+`version.peers`, `version.floor` and `onboarding.sync-proof` answer `unknown`, and `disk.space` judges
+the store's growth by its planning figure instead of the measured one. `version.floor` is the check
+the election upgrade asks for (doctor.md, "Check the election upgrade"): on a relay whose API is off,
+compare the version that `heartwood relay status` shows with the announced minimum, or keep the API on
+at its default address, `127.0.0.1` (`server.http.host`), which other machines cannot reach and the
+doctor reads.
 
 **An API-only relay without validators.** A relay that serves the public API holds no consensus keys and
 serves no forger: it has no `validators.json`, no forger runs against it, and its `remoteAccess` is
@@ -1665,6 +1736,17 @@ exempt from the API's per-client connection cap and still use the global connect
 IPv6 address by its /64 prefix, so all the addresses of one /64 share one counter. The table holds at most
 100,000 clients. When it is full, a new client takes the place of the oldest window. Expired windows
 are the oldest and go first.
+
+**What one client may hold.** The API also gives each client, keyed as the rate limit keys it, a share
+of its work ([api.md](spec/api.md), section 1, Limits): one heavy request in flight among
+`/account/all-balances`, `/asset`, `/asset/list`, `/account/locks`, `/validator/voters` and
+`/finality/proof`; an eighth of `options.edge.maxInFlight` (8 of the default 64) of the requests that
+read the node or the pool at once; and 8 of the 64 submissions the node holds outstanding for the API.
+A request over a share is answered 503 `unavailable` at once, with no wait, so a wallet or explorer
+sends the heavy routes one after another. Everyone whose requests reach the API from one address (or
+one IPv6 /64) counts as one client: users behind a proxy that is not listed in `plugins.trustedProxies`
+share that proxy's one heavy request, its 8 places and its 8 submissions, as they share its rate-limit
+window. List the proxy so that the API counts each user by the address the proxy reports.
 
 **Sentries.** A relay that proves a validator's registered node key can stay private behind public
 sentry relays that carry no validator identity: see [hardening.md](hardening.md).
