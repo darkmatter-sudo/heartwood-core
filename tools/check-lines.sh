@@ -1159,6 +1159,10 @@ CHECKS=(
     # and the passphrase file's size refusal; it measures 18,867, nothing trimmed.
     # heartwood-cli goes from 18,900 to 18,950 for the start plan's forger left beside an indexer and the notes of the
     # update's plan, and the unit reader's joined lines and spaced keys; it measures 18,902, nothing trimmed.
+    # heartwood-cli stays at 18,950 with the devnet fixes: the releases made again by a re-stamp, the node's
+    # loader for an appended entry, the first-start flag of a core process and of a forger stopped before its first block,
+    # the old devnet kept until the addresses are free and the kill of a restart; it measures 18,939 with both, nothing
+    # trimmed.
     # heartwood-cli goes from 18,950 to 19,050 for the start plan's relay that a running indexer holds and the update's
     # restart of a named role only on an earlier build; it measures 18,962, and 18,999 on dev with every open change
     # merged, nothing trimmed.

@@ -17,7 +17,7 @@
 //!   new epoch when no node has a chain store, nothing of the devnet runs and the epoch is less
 //!   than 10 s away or past (the epoch is part of the genesis, so the genesis hash changes with
 //!   it), starts every relay, waits for their APIs (30 s at most), then starts the forgers (those
-//!   of a fresh devnet by slot with `--never-signed`, see `start`).
+//!   of a fresh devnet by slot, and its core processes, with `--never-signed`, see `start`).
 //!   **[`stop`]** stops the forgers before the relays; `kill` sends SIGKILL, waits for the exit,
 //!   then records the stop.
 //! - **[`status`]** reads the supervisors and each relay's node status, last block and peers,
@@ -517,7 +517,8 @@ pub struct DevnetStatus {
 
 /// Create the devnet of `options` in `root`: its chain from `generator`, its epoch `epoch_delay`
 /// seconds after the clock's time. With `force`, the devnet the directory holds is replaced, its
-/// processes stopped first. A failed `init` leaves no devnet files behind.
+/// processes stopped first and its files removed once the listeners' addresses are found free. A
+/// failed `init` leaves no files of the new devnet behind.
 pub fn init(
     root: &Path,
     options: &InitOptions,
@@ -563,11 +564,14 @@ pub fn init(
         &options.failover,
         options.core,
     )?;
-    manifest::clear(&root, options.force, tools.ops)?;
+    // The old devnet stops first, so that its listeners are free, and its files go only once the
+    // addresses are found free.
+    let old = manifest::clear(&root, options.force, tools.ops)?;
     let forger = |n: &ManifestNode| n.forger_address.filter(|a| *a != n.address);
     let spare = |n: &ManifestNode| forger(n).map(|a| SocketAddr::new(a, 0));
     let bind = |n: &ManifestNode| [Some(n.p2p()), Some(n.api()), spare(n)];
     test_bind(nodes.iter().flat_map(bind).flatten())?;
+    old.iter().try_for_each(|path| manifest::remove(path))?;
     let built = build(&root, options, &mut nodes, generator, tools.clock);
     if built.is_err() {
         manifest::remove_all(&root);
