@@ -82,6 +82,7 @@ pub fn forger(hosts: &[&str], local: Option<&str>) -> ForgerFacts {
         key_file: PathBuf::from("/nodes/node1/config/validators.json"),
         signing_record: PathBuf::from("/nodes/node1/data/forger/signing-record.json"),
         chain: chain(8),
+        warnings: Vec::new(),
     }
 }
 

@@ -98,7 +98,7 @@ pub fn load(input: &CheckInput<'_>) -> Vec<Finding> {
         let loaded = match subject {
             Subject::Indexer => view.indexer_config().map(<[String]>::to_vec),
             Subject::Relay => view.relay_config().map(|f| f.warnings.clone()),
-            _ => view.forger_config().map(|_| Vec::new()),
+            _ => view.forger_config().map(|f| f.warnings.clone()),
         };
         let role = ("role", Fact::Word(subject.name()));
         let config = |status| (status, Basis::Config);
