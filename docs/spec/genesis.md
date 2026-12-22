@@ -142,7 +142,7 @@ team places the lock in ordinary signed transactions in the first blocks after g
 - The prohibition on names containing `iceroot` or `heartwood` is lifted for `NAME_REGISTER` and
   for the name of a `VALIDATOR_REGISTER`, so the team's own names can be registered. Reserved names
   and the banned-word list still apply (`names.md`).
-- There is no vote: no account votes at genesis, so every genesis validator starts with weight 0.
+- The genesis block carries no votes, so every genesis validator starts with weight 0.
 - Nonces and keys follow the rules of every block (`operations.md`): a transaction's nonce is its
   sender's nonce plus 1, and the account key is carried exactly in the transaction with nonce 1.
   A sender whose first transaction of the block is its registration, conversion or name carries
@@ -255,7 +255,8 @@ is consensus; both are the formats the tools read.
 | Profile | Allocations | Validators | Accounts |
 |---|---|---|---|
 | Development | 34,000,000 / 33,000,000 / 33,000,000 ROOT to three plain accounts | 53, keys from the public seed fixture, named `validatoraa` to `validatorca` | Plain single-key accounts from the same fixture; no groups 2 or 3 |
-| Distribution | Seven pools: Security and bug bounty 30,000,000; Team 20,000,000; Developer ecosystem 15,000,000; Testnet and launch participation 10,000,000, issued as lines bound to participants, with the remainder to the reserve; Ecosystem campaigns 10,000,000; Long-term reserve 10,000,000 plus that remainder; Community and ambassadors 5,000,000. The sum is 10^26 base units | 53, from signed request files; no votes | The six pool accounts that hold their pool and both donation accounts (which hold no allocation) are converted to 2-of-3 multisig in group 2; participant and hunter lines are plain; the team's own names in group 3 |
+| Distribution, version 2 | Six pools: Security and bug bounties 30,000,000; Developer ecosystem 20,000,000; Testnet and launch participation 20,000,000, credited to participants as lines, with the rest in the pool's own account; Ecosystem campaigns 10,000,000; Long-term reserve 10,000,000; Community and ambassadors 10,000,000. There is no pool and no account for founders or a team. The sum is 10^26 base units | 53, from signed request files; no votes | The six pool accounts and both donation accounts (which hold no allocation) are converted to 2-of-3 multisig in group 2; participant and hunter lines are plain; the team's own names in group 3 |
+| Distribution, version 1 (historical) | The seven pools of version 1 (The distribution profile's policy, below). It is kept so that a genesis built with it can be verified | 53, from signed request files; no votes | As version 2, with the accounts of version 1 |
 
 A development network takes its keys from a public seed fixture, and a ceremony's request files carry no
 secret key or phrase. The policy of the distribution profile is in The distribution profile's policy below.
@@ -285,8 +286,31 @@ profile that `heartwood genesis assemble` applies and that `tools/idref` (`idref
 The profile, including its allocation figures, counts and thresholds, is DRAFT, not final. No real
 address, key or name is part of the profile.
 
-**The pools.** The distribution has seven pools. A pool holds its allocation in one account, except the
-participation pool, which is issued as lines bound to participants and has no account.
+**The versions.** The profile has two versions. The `format` member of `distribution.json` names the version, and
+no other file does; another `format` is `bad_input`. Version 2 (`heartwood-genesis-distribution/2`) is the planned
+distribution of mainnet and the only one a new genesis is built with. Version 1 (`heartwood-genesis-distribution/1`)
+is historical: the public test network was started with it, and it stays readable so that a genesis built with it can
+still be rebuilt and compared. `genesis assemble` refuses version 1. `genesis verify` and the reference refuse it for
+mainnet: a network with the chain id 7668 or the address prefix `ice`. The code is `distribution_profile`. The
+reference rebuilds a published genesis and makes no new one, so the refusal of `genesis assemble` has no counterpart
+there.
+
+**The pools of version 2.** The distribution has six pools. Each pool has one account.
+
+| Pool | File key | Allocation (ROOT) | Share | Takes bound lines |
+|---|---|---:|---:|---|
+| Security and bug bounties | `security` | 30,000,000 | 30% | yes |
+| Developer ecosystem | `developer` | 20,000,000 | 20% | yes |
+| Testnet and launch participation | `participation` | 20,000,000 | 20% | yes |
+| Ecosystem campaigns | `campaigns` | 10,000,000 | 10% | no |
+| Long-term reserve | `reserve` | 10,000,000 | 10% | no |
+| Community and ambassadors | `community` | 10,000,000 | 10% | no |
+
+Founders and the team have no pool and no account in this distribution. The figures are planned and provisional
+until the mainnet genesis is sealed.
+
+**The pools of version 1 (historical).** The distribution had seven pools. A pool held its allocation in one account,
+except the participation pool, which was issued as lines bound to participants and had no account.
 
 | Pool | File key | Allocation (ROOT) | Account | Takes bound lines |
 |---|---|---:|---|---|
@@ -301,8 +325,10 @@ participation pool, which is issued as lines bound to participants and has no ac
 **Bound lines.** A bound line is an entitlement of a participant's or a hunter's address that is charged to a
 pool. Only the participation, security and developer pools take bound lines; a line charged to another pool is
 `pool_not_chargeable`. A line of amount 0 is `amount_zero`. The issuance of a pool account is the pool's
-allocation less the lines charged to it; the reserve also takes what the participation pool does not issue
-(the allocation less its lines). Lines charged to one pool whose amounts sum beyond a `u128` are
+allocation less the lines charged to it. In version 2 this holds for every pool: what is not credited to
+participants stays in the participation pool's own account, and the reserve holds exactly 10,000,000 ROOT. In
+version 1 the participation pool had no account, and the reserve also took what that pool did not issue (the
+allocation less its lines). Lines charged to one pool whose amounts sum beyond a `u128` are
 `amount_overflow`. A pool that is charged more than it holds is `pool_overdrawn`. A pool
 charged in full (its allocation less its lines is 0) gets no issuance line for its account, because every
 amount of a record is above 0. Its account is still converted (below).
@@ -320,7 +346,9 @@ existing output.
 
 **The accounts.** The six pools that hold an account name one address each: a missing one is
 `pool_account_missing`, one given twice, or two pools sharing an address, is `pool_account_duplicate`, and an
-account for the participation pool is `pool_account_unexpected`. Two donation accounts are configured in the
+account for a pool that has none in the version is `pool_account_unexpected` (in version 1 the participation pool).
+The two donation accounts are the accounts of the Development Fund and the Ecosystem Fund, and they start empty. The
+milestones and the API call the payments to them `donations`. Two donation accounts are configured in the
 milestones' `donations` at height 1: any other number is `distribution_donations`. A donation account is
 distinct from the other donation account and from every pool account (`donation_not_distinct`) and receives no
 allocation (`donation_allocated`). The profile has 53 genesis validators: another `activeValidators` is
@@ -331,6 +359,14 @@ accounts and one for each of the two donation accounts. A conversion of any othe
 an account converted twice is `conversion_duplicate`; a conversion that is not 2 of 3 member keys is
 `conversion_threshold`; an account that is not converted is `conversion_missing`. Two accounts may name the
 same three member keys.
+
+**Votes of the pool and fund accounts.** The genesis block carries no votes. The voting rules of `votes.md` apply to
+these accounts as to every other account. At genesis, a pool account of version 2 that holds its whole allocation is
+above the supply threshold (`votes.md`, section 3), so a vote from it has no weight. The threshold applies to each
+account: the vote of an account at or below it counts. The two fund accounts start empty. Validators are ranked by vote weight;
+equal weights are ordered by the address of the validator account, lowest first (`votes.md`, section 4). Mono Labs may
+vote with accounts it operates, the pool and fund accounts included, to support the genesis validators at launch or to
+strengthen the security of the network.
 
 **Protocol accounts do not register.** PROVISIONAL (pool-account-registrations): a pool account and a donation
 account are protocol accounts, not operators. A request of group 3 or 4 (a `NAME_REGISTER` or a `VALIDATOR_REGISTER`) whose
@@ -357,7 +393,7 @@ states the right id is a signature that does not verify.
 
 **Order of the policy.** Judged before the generic builder: the plan (`pool_account_unexpected`,
 `pool_account_duplicate`, `pool_account_missing`, then for each line in turn `pool_not_chargeable`,
-`amount_zero` and `amount_overflow`, then `pool_overdrawn`),
+`amount_zero` and `amount_overflow`, then `pool_overdrawn`), the version (`distribution_profile`),
 `distribution_validators`, `distribution_donations`, `donation_not_distinct`, `donation_allocated`, the
 conversions (`conversion_extra`, `conversion_duplicate`, `conversion_threshold`, then `conversion_missing`),
 `protocol_account_registration`, `devnet_fixture_key` and `key_equals_account_key`. Everything else (the types,
@@ -378,7 +414,7 @@ base units (ASCII digits only, no sign, no space or separator, no leading zero e
 | `ceremony.json` | `heartwood-genesis-ceremony/1` | `chainId`, `networkName`, `epoch`, `ceremonyNonce`, `ceremonyId`; the id must be the one the other members make |
 | request file | `heartwood-genesis-request/1` | `kind` (`validator`, `conversion` or `name`), `ceremonyId`, `sender`, `nonce`, `transaction` (the signed transaction, hexadecimal); nothing secret |
 | unsigned registration | `heartwood-genesis-unsigned/1` | `ceremonyId`, `accountKey`, `nonce`, `name`, `consensus` and `node` (`key`, `proof`), `signingMessage` (what the wallet signs) |
-| `distribution.json` | `heartwood-genesis-distribution/1` | `pools` (pool key to account address) and `lines` (each with `pool`, `recipient`, `amount`) |
+| `distribution.json` | `heartwood-genesis-distribution/2`; `/1` only for `genesis verify` | `pools` (pool key to account address) and `lines` (each with `pool`, `recipient`, `amount`) |
 | `exclusion.json` (optional) | `heartwood-genesis-exclusion/1` | `keyIds` and `addresses` |
 | `genesisBlock.json` | `heartwood-genesis/1` | `status` (the DRAFT marking), `id`, `ceremonyId`, `ceremonyNonce`, `chainId`, `networkName`, `epoch`, `block` (the bytes, hexadecimal) and `view` (the header and the transactions, decoded, for people) |
 | `genesis-manifest.json` | the manifest of Reproducibility | one `file/...` SHA-256 for every input read, the builder's commit and the output hashes |
@@ -390,9 +426,10 @@ files, `consensus.seed` and `node.seed` (64 hexadecimal digits and a newline, mo
 mode 0700, never replaced); no command prints a seed or a key or reads a phrase. A command writes nothing
 when it fails and a file it writes is never replaced. `genesisBlock.json` carries the DRAFT marking in its
 `status` member; `genesis verify` compares that file's text, so the marking is
-checked. A key under `pools` in `distribution.json` that is not one of the seven pool keys is `bad_input`.
+checked. A key under `pools` in `distribution.json`, or the `pool` of a line, that is not a pool key of the file's
+version is `bad_input`; `team` is a key of version 1 only.
 PROVISIONAL (pool-key-unknown): a key that names no pool is a file that does not describe what it says;
-`pool_account_unexpected` stays for an account named for the participation pool.
+`pool_account_unexpected` stays for an account named for the participation pool of version 1.
 
 The failures of the commands carry a stable word: the builder's codes, and `bad_input` (a file or flag the
 command cannot read or that does not describe what it says), `io`, `unsafe_file` (a private file that others
@@ -518,6 +555,7 @@ valid block whatever these say. The codes are stable names for tools to compare.
 | Code | When |
 |---|---|
 | `missing_key` | The first milestone entry (height 1) leaves out a consensus key the genesis needs; the first one missing is named (PROVISIONAL, complete-first-entry) |
+| `distribution_profile` | A distribution of version 1 is given to build a new genesis, or for a network with the chain id 7668 or the address prefix `ice` (PROVISIONAL, distribution-policy) |
 | `distribution_validators` | The distribution profile's `activeValidators` is not 53 (PROVISIONAL, distribution-policy) |
 | `distribution_donations` | The milestones configure a number of donation accounts other than two |
 | `donation_not_distinct` | A donation account is the other donation account or a pool account |
@@ -531,7 +569,7 @@ valid block whatever these say. The codes are stable names for tools to compare.
 | `key_equals_account_key` | A validator's consensus or node key has the address of a sender or allocation address of the inputs |
 | `pool_account_missing` | A pool that holds an account names none |
 | `pool_account_duplicate` | A pool names its account twice, or two pools share an address |
-| `pool_account_unexpected` | An account is named for the participation pool |
+| `pool_account_unexpected` | An account is named for a pool that has none in the version (in version 1 the participation pool) |
 | `pool_overdrawn` | The lines charged to a pool exceed what it holds |
 | `pool_not_chargeable` | A line is charged to a pool other than participation, security or developer |
 | `amount_zero` | A line of amount 0 |

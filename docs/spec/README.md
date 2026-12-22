@@ -301,7 +301,7 @@ same way, and this table does not index them. A key is a word or a short phrase.
 | `distribution-policy` | `genesis.md` | The whole policy section of the distribution profile: pools, accounts, counts, thresholds and the refusals of the policy | Draft distribution profile |
 | `pool-account-registrations` | `genesis.md` | A pool account or a donation account sends no name and no validator registration; the request is `protocol_account_registration` | Draft distribution profile |
 | `genesis-files` | `genesis.md` | The layouts of the files the `heartwood genesis` commands read and write | The commands' own formats; other readers may choose others |
-| `pool-key-unknown` | `genesis.md` | A key under `pools` of the distribution file that is not one of the seven pool keys is `bad_input`; an account for the participation pool stays `pool_account_unexpected` | The commands' own file formats; the draft distribution profile |
+| `pool-key-unknown` | `genesis.md` | A key under `pools` of the distribution file, or the `pool` of a line, that is not a pool key of the file's version is `bad_input`; an account for the participation pool of version 1 stays `pool_account_unexpected` | The commands' own file formats; the draft distribution profile |
 | `team-lock-schedule` | `genesis.md` | The team lock schedule: its inputs, constants, file and refusals | Draft distribution profile and team-lock transactions |
 | `calendar-months` | `genesis.md` | Tranche k unlocks at the genesis date plus 3k calendar months, counted from the genesis date, the last day of a shorter month | Draft team-lock schedule |
 | `slot-rounding-up` | `genesis.md` | The unlock slot is the first slot that starts at or after the unlock instant | Draft team-lock schedule |
