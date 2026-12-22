@@ -1864,7 +1864,7 @@ fn a_role_flag_on_the_current_release_restarts_that_running_role_only_on_an_earl
     assert_eq!((home.pid("relay"), home.pid("forger")), before);
     // A relay an earlier release started is restarted, once: the second run has nothing to do.
     ok(&home.run(&["forger", "stop", "--network", "testnet"]));
-    relay_runs(&home, "0.1.0");
+    runs_version(&home, "relay", "0.1.0");
     let before = home.pid("relay");
     let out = update(&["--yes", "--restart-relay"]);
     assert!(out.contains(&format!("restart: {relay}")), "{out}");
@@ -1934,10 +1934,12 @@ fn with_its_indexer_running_start_all_and_restart_leave_a_forger_whose_relay_sta
     assert_eq!(home.status("indexer"), "online");
 }
 
-/// The relay's supervisor says it runs `version`, as one an earlier release started says its own.
-fn relay_runs(home: &Home, version: &str) {
+/// The supervisor of `role` says it runs `version`, as one an earlier release started says its own.
+fn runs_version(home: &Home, role: &str, version: &str) {
     use heartwood_cli::supervisor::state::SupervisorState;
-    let state = home.dir.join("data/heartwood/testnet/run/relay.state.json");
+    let state = home
+        .dir
+        .join(format!("data/heartwood/testnet/run/{role}.state.json"));
     let mut recorded = SupervisorState::read(&state).unwrap().unwrap();
     recorded.version = version.into();
     recorded.write(&state).unwrap();
@@ -1966,14 +1968,10 @@ fn a_role_flag_at_a_terminal_on_the_current_release_restarts_a_running_relay_bes
     let home = Home::new("current-terminal");
     let pass = home.sealed_node_key();
     home.start("relay", &pass);
-    let dir = home.dir.join("data/heartwood/testnet/database");
-    fs::create_dir_all(&dir).unwrap();
-    let db = rusqlite::Connection::open(dir.join("blockchain.db")).unwrap();
-    db.pragma_update(None, "user_version", 4).unwrap();
-    drop(db);
+    store_on_disk(&home);
     home.channel(TAG, -86_400, 180);
     // A relay an earlier release started, so that the flag restarts it.
-    relay_runs(&home, "0.1.0");
+    runs_version(&home, "relay", "0.1.0");
     let before = home.pid("relay");
     let out = at_a_terminal(&home, &["--restart-relay"]);
     let stdout = ok(&out);
@@ -1983,6 +1981,75 @@ fn a_role_flag_at_a_terminal_on_the_current_release_restarts_a_running_relay_bes
     );
     assert_eq!(home.status("relay"), "online");
     assert_ne!(home.pid("relay"), before);
+}
+
+#[test]
+fn a_relay_flag_on_the_current_release_restarts_its_forger_on_an_earlier_build_and_names_it_stopped()
+ {
+    let home = Home::new("up-to-date-relay-old-forger");
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    home.channel(TAG, -86_400, 180);
+    let update = || {
+        let flags = ["--yes", "--restart-relay", "--sync-timeout", "2s"];
+        let mut cmd = home.updater(&[&flags[..], &["--passphrase-file", &pass]].concat());
+        cmd.env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
+            .output()
+            .unwrap()
+    };
+    let (relay, forger) = ("heartwood-testnet-relay", "heartwood-testnet-forger");
+    // The relay runs the installed release and its forger an earlier one: the forger is stopped
+    // and waits for the relay's sync, which the stub relay never reaches; the relay is left.
+    runs_version(&home, "forger", "0.1.0");
+    let before = home.pid("relay");
+    let out = update();
+    refused(&out, 1, &format!("{relay} not synced after 2s"));
+    let stdout = text(&out.stdout);
+    let left = format!("not restarted: {relay}: it already runs the installed release");
+    assert!(stdout.contains(&left), "{stdout}");
+    assert!(stdout.contains(&format!("restart: {forger}")), "{stdout}");
+    assert!(stdout.contains(&format!("stopped {forger}")), "{stdout}");
+    assert_eq!(home.pid("relay"), before);
+    assert_eq!(home.status("forger"), "stopped");
+    // The next run finds the forger that run left stopped, and names it.
+    let out = update();
+    let stdout = ok(&out);
+    assert!(stdout.contains("up to date"), "{stdout}");
+    let stopped = format!("{forger} is not running: update leaves it stopped");
+    assert!(stdout.contains(&stopped), "{stdout}");
+    assert_eq!(home.pid("relay"), before);
+}
+
+/// A store on disk for the test network's relay, core and indexer.
+fn store_on_disk(home: &Home) {
+    let dir = home.dir.join("data/heartwood/testnet/database");
+    fs::create_dir_all(&dir).unwrap();
+    let db = rusqlite::Connection::open(dir.join("blockchain.db")).unwrap();
+    db.pragma_update(None, "user_version", 4).unwrap();
+}
+
+#[test]
+fn restart_at_a_terminal_on_the_current_release_starts_a_stopped_relay_beside_its_running_forger() {
+    let home = Home::new("current-terminal-forger");
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    ok(&home.run(&["relay", "stop", "-q", "--network", "testnet"]));
+    store_on_disk(&home);
+    home.channel(TAG, -86_400, 180);
+    let forger = home.pid("forger");
+    // The forger runs and holds its lock: no question about the store's history is asked.
+    let out = at_a_terminal(&home, &["--restart", "--sync-timeout", "2s"]);
+    let stdout = ok(&out);
+    assert!(
+        stdout.contains("started heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert_eq!(home.status("relay"), "online");
+    assert_eq!(home.pid("forger"), forger);
 }
 
 #[test]

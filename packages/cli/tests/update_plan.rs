@@ -1385,3 +1385,45 @@ fn a_role_flag_on_the_current_release_takes_only_a_role_on_an_earlier_build_and_
             .starts_with("not restarted: node-devnet-forger: which release it runs cannot be read")
     );
 }
+
+#[test]
+fn a_relay_or_core_flag_on_the_current_release_covers_its_forger_and_names_each_stopped_role() {
+    let names = |chosen: &[Known]| chosen.iter().map(|k| k.instance.name()).collect::<Vec<_>>();
+    let up_to_date = "not restarted: node-devnet-relay: it already runs the installed release";
+    // The relay runs the installed release and its forger an earlier build: the forger is taken.
+    // Another token's forger is not covered.
+    let roles = [
+        known("node", Role::Relay, true),
+        known("node", Role::Forger, true),
+        known("other", Role::Forger, true),
+    ];
+    let older = |i: &Instance| Some(i.role == Role::Forger);
+    let (chosen, notes) = chosen_older(&roles, &[Role::Relay], older);
+    assert_eq!(names(&chosen), ["node-devnet-forger"]);
+    assert_eq!(notes, [up_to_date]);
+    // The forger runs the installed release too: it is said, as the relay is.
+    let (chosen, notes) = chosen_older(&roles, &[Role::Relay], |_| Some(false));
+    assert!(chosen.is_empty(), "{chosen:?}");
+    let forger = "not restarted: node-devnet-forger: it already runs the installed release";
+    assert_eq!(notes, [up_to_date, forger]);
+    // A forger an earlier run left stopped is named.
+    let roles = [
+        known("node", Role::Relay, true),
+        known("node", Role::Forger, false),
+    ];
+    let (chosen, notes) = chosen_older(&roles, &[Role::Relay], |_| Some(false));
+    assert!(chosen.is_empty(), "{chosen:?}");
+    let stopped = "node-devnet-forger is not running: update leaves it stopped";
+    assert_eq!(notes, [up_to_date, stopped]);
+    // A named core covers its forger the same way, and a named role that is stopped is named.
+    let roles = [
+        known("node", Role::Core, false),
+        known("node", Role::Forger, true),
+    ];
+    let (chosen, notes) = chosen_older(&roles, &[Role::Core], |_| Some(true));
+    assert_eq!(names(&chosen), ["node-devnet-forger"]);
+    assert_eq!(
+        notes,
+        ["node-devnet-core is not running: update leaves it stopped"]
+    );
+}
