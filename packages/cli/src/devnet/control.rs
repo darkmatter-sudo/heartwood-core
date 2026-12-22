@@ -88,10 +88,12 @@ pub fn start_with(
             return Err(ProcessError::AlreadyRunning { name }.into());
         }
     }
-    if !options.keep_epoch && restamp_due(&root, &manifest, tools.ops, tools.clock)? {
+    // Read before anything starts: whether the devnet never ran, for the flag of its core nodes.
+    let never_ran = never_ran(&manifest, tools.ops)?;
+    if !options.keep_epoch && restamp_due(&root, &manifest, never_ran, tools.clock)? {
         restamp(&root, &mut manifest, tools)?;
     }
-    launch(&manifest, &picked, role, !options.no_wait, tools)
+    launch(&manifest, &picked, role, !options.no_wait, never_ran, tools)
 }
 
 /// Start node `node` (`start-node`): [`start`] of that node alone.
@@ -116,11 +118,17 @@ pub fn stop_node(root: &Path, k: u32, role: Option<Role>, kill: bool, tools: &To
     stop(root, &NodeSelection { nodes, role }, kill, tools)
 }
 
-/// Restart node `node` gracefully (`restart-node`): the forger stops before the relay, the relay
-/// starts before the forger, each with its environment read again. Refused, before anything
-/// stops, when the node does not have the selected role, a selected role does not run or
-/// [`start`]'s checks fail. The chain never changes.
-pub fn restart_node(root: &Path, node: u32, role: Option<Role>, tools: &Tools<'_>) -> Result<()> {
+/// Restart node `node` (`restart-node`): the forger stops before the relay, gracefully or with
+/// `kill` by SIGKILL, and the relay starts before the forger, each with its environment read
+/// again. Refused, before anything stops, when the node does not have the selected role, a
+/// selected role does not run or [`start`]'s checks fail. The chain never changes.
+pub fn restart_node(
+    root: &Path,
+    node: u32,
+    role: Option<Role>,
+    kill: bool,
+    tools: &Tools<'_>,
+) -> Result<()> {
     let (root, manifest) = open(root)?;
     let picked = [manifest.node(node)?.index];
     refuse_missing_role(&manifest, &picked, role)?;
@@ -132,8 +140,8 @@ pub fn restart_node(root: &Path, node: u32, role: Option<Role>, tools: &Tools<'_
             return Err(ProcessError::NotRunning { name }.into());
         }
     }
-    stop_nodes(&manifest, &picked, role, false, tools.ops)?;
-    launch(&manifest, &picked, role, true, tools)
+    stop_nodes(&manifest, &picked, role, kill, tools.ops)?;
+    launch(&manifest, &picked, role, true, false, tools)
 }
 
 /// Stop node `node`, then delete its data, logs, temp and cache. The forger's signing record
@@ -349,12 +357,14 @@ fn listener_hosts(node: &ManifestNode, tools: &Tools<'_>) -> Result<Vec<(String,
 }
 
 /// Start the picked roles: the relays and core processes (their listeners test-bound first),
-/// then, once their APIs answer when `wait` is set, the forgers.
+/// then, once their APIs answer when `wait` is set, the forgers. `never_ran` is whether no node
+/// of the devnet had a chain store and none of its processes ran before the start.
 fn launch(
     manifest: &Manifest,
     picked: &[u32],
     role: Option<Role>,
     wait: bool,
+    never_ran: bool,
     tools: &Tools,
 ) -> Result<()> {
     let all = targets(manifest, picked, role, START)?;
@@ -367,8 +377,19 @@ fn launch(
     };
     let relays = nodes(true)?;
     test_bind(relays.iter().flat_map(|(node, _)| [node.p2p(), node.api()]))?;
+    // A core process is its node's relay and forger: its relay cannot be asked before it starts,
+    // so its chain stands at the genesis block when the devnet never ran (no block anywhere).
     for (node, role) in &relays {
-        begin(tools, node, *role, false)?;
+        let network = node.instance(*role).network;
+        let core = *role == Role::Core;
+        let fresh = core
+            && first_start_flag(
+                &network,
+                manifest.rounds_by_slot,
+                has_record_files(node),
+                || never_ran,
+            );
+        begin(tools, node, *role, fresh)?;
     }
     // Any answer shows that an API listens, a refusal or an unready node's included.
     let answers = |node: &ManifestNode| match tools.api.node_status(node.api()) {
@@ -414,8 +435,9 @@ fn begin(tools: &Tools, node: &ManifestNode, role: Role, first_start: bool) -> R
 }
 
 /// The forgers among `nodes` that start with the first-start flag: those of a development devnet
-/// by slot, started as a `forger` (a `core` process has no such flag and is never one of `nodes`), that hold no signing
-/// record file of any layout and whose relays all stand at the genesis block. That is a validator
+/// by slot, started as a `forger` (a `core` process is never one of `nodes`: [`launch`] decides
+/// its flag), that hold no signing record file of any layout and whose relays all stand at the
+/// genesis block. That is a validator
 /// that has never signed (`docs/finality.md` section 12: no block on the chain and no record
 /// file); the forger itself refuses the flag otherwise. A relay that does not answer counts as
 /// not at the genesis block, so a start that does not wait for the relays' APIs passes no flag.
@@ -503,9 +525,8 @@ pub(crate) fn stop_nodes(
 }
 
 /// Whether a start makes the chain again with a new epoch: the epoch is less than 10 s away or
-/// past, no process of the devnet runs, and no node has a chain store (a node that had one may
-/// hold blocks above height 1, whose slots a new epoch would move).
-fn restamp_due(root: &Path, m: &Manifest, ops: &dyn ProcessOps, clock: &dyn Clock) -> Result<bool> {
+/// past, and the devnet `never_ran` (see [`never_ran`]).
+fn restamp_due(root: &Path, m: &Manifest, never_ran: bool, clock: &dyn Clock) -> Result<bool> {
     let Some(epoch) = epoch_seconds(&m.epoch) else {
         let (root, reason) = (
             root.to_path_buf(),
@@ -517,6 +538,12 @@ fn restamp_due(root: &Path, m: &Manifest, ops: &dyn ProcessOps, clock: &dyn Cloc
     if epoch_ms.saturating_sub(clock.now_ms()) >= RESTAMP_WITHIN_MS {
         return Ok(false);
     }
+    Ok(never_ran)
+}
+
+/// Whether the devnet never ran: no node has a chain store (a node that had one may hold blocks
+/// above height 1) and no process of the devnet runs.
+fn never_ran(m: &Manifest, ops: &dyn ProcessOps) -> Result<bool> {
     for node in &m.nodes {
         if fs::symlink_metadata(node.paths().data.join(STORE)).is_ok() {
             return Ok(false);
@@ -533,8 +560,9 @@ fn restamp_due(root: &Path, m: &Manifest, ops: &dyn ProcessOps, clock: &dyn Cloc
 /// Make the chain again with its epoch `epoch_delay` seconds after the clock's time: the
 /// generator writes `genesis/` over the old chain (the keys are the fixture's and stay), the new
 /// crypto files go to every node, every forger's signing record is removed (it is bound to the
-/// old genesis hash), and the manifest records the new epoch, genesis hash and file hashes. A
-/// crash in the middle leaves files that differ from the manifest, which `start` refuses.
+/// old genesis hash), the manifest records the new epoch, genesis hash and file hashes, and the
+/// releases of `milestone-append` are made again on the new files. A crash in the middle leaves
+/// files that differ from the manifest, which `start` refuses.
 fn restamp(root: &Path, manifest: &mut Manifest, tools: &Tools<'_>) -> Result<()> {
     let epoch = epoch_after(tools.clock.now_ms(), manifest.epoch_delay)?;
     let genesis = root.join("genesis");
@@ -560,7 +588,13 @@ fn restamp(root: &Path, manifest: &mut Manifest, tools: &Tools<'_>) -> Result<()
     manifest.crypto_hashes = hashes(&crypto_files(&genesis.join("crypto"))?);
     manifest.genesis_hash = made.genesis_hash;
     manifest.epoch = made.epoch;
-    manifest.write(root)
+    // The new milestones files hold no release: the releases are made again, as `regenerate` does.
+    let releases = std::mem::take(&mut manifest.releases);
+    manifest.write(root)?;
+    if !releases.is_empty() {
+        *manifest = replay(root, &releases)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

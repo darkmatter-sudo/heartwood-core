@@ -983,7 +983,7 @@ fn a_start_that_does_not_wait_for_the_relays_passes_no_flag() {
 }
 
 #[test]
-fn the_one_process_of_a_core_devnet_by_slot_gets_no_flag() {
+fn the_one_process_of_a_core_devnet_by_slot_that_never_ran_gets_the_flag() {
     let bench = Bench::new("first-start-core");
     bench
         .init(&InitOptions {
@@ -993,12 +993,69 @@ fn the_one_process_of_a_core_devnet_by_slot_gets_no_flag() {
         .unwrap();
     bench.api.every(2, &["genesis"]);
     bench.start(&StartOptions::default()).unwrap();
+    assert_eq!(
+        bench.ops.calls(),
+        [
+            format!("start node1-devnet-core {FIRST_START}"),
+            format!("start node2-devnet-core {FIRST_START}"),
+        ]
+    );
+}
+
+#[test]
+fn a_core_node_with_a_record_or_in_a_devnet_that_ran_gets_no_flag() {
+    let bench = Bench::new("first-start-core-not");
+    bench
+        .init(&InitOptions {
+            rounds_by_slot: true,
+            ..core(3, 0)
+        })
+        .unwrap();
+    bench.api.every(3, &["genesis"]);
+    // A record file of any layout: that node alone starts plain.
+    let record = bench.root.join("node2/data/forger");
+    fs::create_dir_all(&record).unwrap();
+    fs::write(record.join("signing-record.json"), "{}").unwrap();
+    bench.start(&StartOptions::default()).unwrap();
+    assert_eq!(
+        bench.ops.calls(),
+        [
+            format!("start node1-devnet-core {FIRST_START}"),
+            "start node2-devnet-core".to_owned(),
+            format!("start node3-devnet-core {FIRST_START}"),
+        ]
+    );
+    let all = NodeSelection::default();
+    bench
+        .with(|tools| devnet::stop(&bench.root, &all, false, tools))
+        .unwrap();
+    bench.ops.calls();
+    // A node with a chain store may hold blocks of any validator: nobody gets the flag.
+    let store = bench.root.join("node1/data/database");
+    fs::create_dir_all(&store).unwrap();
+    fs::write(store.join("blockchain.db"), "").unwrap();
+    bench.start(&StartOptions::default()).unwrap();
     let calls = bench.ops.calls();
-    assert_eq!(calls.len(), 2);
+    assert_eq!(calls.len(), 3);
     assert!(
         calls.iter().all(|call| !call.contains(FIRST_START)),
         "{calls:?}"
     );
+    bench
+        .with(|tools| devnet::stop(&bench.root, &all, false, tools))
+        .unwrap();
+    bench.ops.calls();
+    // A node of the devnet runs: its chain may have moved, so a node started now gets none.
+    fs::remove_dir_all(&store).unwrap();
+    bench.ops.set("node1-devnet-core", SupervisedStatus::Online);
+    let three = NodeSelection {
+        nodes: vec![3],
+        role: None,
+    };
+    bench
+        .with(|tools| devnet::start_with(&bench.root, &three, &StartOptions::default(), tools))
+        .unwrap();
+    assert_eq!(bench.ops.calls(), ["start node3-devnet-core"]);
 }
 
 /// The options of `node`'s p2p entry in its relay profile.
@@ -1241,7 +1298,7 @@ fn node_commands_refuse_roles_the_node_does_not_have() {
             let result = bench.with(|tools| match verb {
                 "start" => devnet::start_node(&bench.root, node, Some(role), tools),
                 "stop" => devnet::stop_node(&bench.root, node, Some(role), false, tools),
-                _ => devnet::restart_node(&bench.root, node, Some(role), tools),
+                _ => devnet::restart_node(&bench.root, node, Some(role), false, tools),
             });
             let error = result.unwrap_err().to_string();
             assert_eq!(
