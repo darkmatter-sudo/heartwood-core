@@ -1151,7 +1151,10 @@ CHECKS=(
     # heartwood-cli goes from 18,850 to 18,900 for the command-line fixes: env set's refusal of the keys the node's load
     # refuses, skips or never reads from .env, the run commands' read of config.json, the follower's read across a rotation
     # and the passphrase file's size refusal; it measures 18,867, nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18900"
+    # heartwood-cli goes from 18,900 to 18,950 for the devnet fixes: the releases made again by a re-stamp, the node's
+    # loader for an appended entry, the first-start flag of a core process and of a forger stopped before its first block,
+    # the old devnet kept until the addresses are free and the kill of a restart; it measures 18,904, nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18950"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
