@@ -125,6 +125,7 @@ fn doctor_reads_per_validator_records_and_reports_a_named_missing_record() {
                 "unpublished blocks",
                 "no other forger",
                 "heartwood service install --role forger",
+                "heartwood core run",
                 "--never-signed ADDRESS",
                 "If already set, wait for the first signature",
                 "unsure, stop",
