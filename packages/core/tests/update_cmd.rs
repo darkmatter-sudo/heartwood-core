@@ -1811,11 +1811,7 @@ fn a_role_flag_at_a_terminal_on_the_current_release_restarts_a_running_relay_bes
     let home = Home::new("current-terminal");
     let pass = home.sealed_node_key();
     home.start("relay", &pass);
-    let dir = home.dir.join("data/heartwood/testnet/database");
-    fs::create_dir_all(&dir).unwrap();
-    let db = rusqlite::Connection::open(dir.join("blockchain.db")).unwrap();
-    db.pragma_update(None, "user_version", 4).unwrap();
-    drop(db);
+    store_on_disk(&home);
     home.channel(TAG, -86_400, 180);
     // A relay an earlier release started, so that the flag restarts it.
     relay_runs(&home, "0.1.0");
@@ -1828,6 +1824,36 @@ fn a_role_flag_at_a_terminal_on_the_current_release_restarts_a_running_relay_bes
     );
     assert_eq!(home.status("relay"), "online");
     assert_ne!(home.pid("relay"), before);
+}
+
+/// A store on disk for the test network's relay, core and indexer.
+fn store_on_disk(home: &Home) {
+    let dir = home.dir.join("data/heartwood/testnet/database");
+    fs::create_dir_all(&dir).unwrap();
+    let db = rusqlite::Connection::open(dir.join("blockchain.db")).unwrap();
+    db.pragma_update(None, "user_version", 4).unwrap();
+}
+
+#[test]
+fn restart_at_a_terminal_on_the_current_release_starts_a_stopped_relay_beside_its_running_forger() {
+    let home = Home::new("current-terminal-forger");
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    ok(&home.run(&["relay", "stop", "-q", "--network", "testnet"]));
+    store_on_disk(&home);
+    home.channel(TAG, -86_400, 180);
+    let forger = home.pid("forger");
+    // The forger runs and holds its lock: no question about the store's history is asked.
+    let out = at_a_terminal(&home, &["--restart", "--sync-timeout", "2s"]);
+    let stdout = ok(&out);
+    assert!(
+        stdout.contains("started heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert_eq!(home.status("relay"), "online");
+    assert_eq!(home.pid("forger"), forger);
 }
 
 #[test]

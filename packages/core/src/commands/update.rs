@@ -519,13 +519,17 @@ impl Run {
                 retire_copies(profile)?;
             }
             // Only the signed candidate knows its milestones. Never infer a height from logs. On
-            // the current release nothing is stopped yet: a running relay or core holds the store.
+            // the current release nothing is stopped yet, and the offer takes the locks of every
+            // role of the token: it is made only when none of them runs.
+            let runs = |p: &Instance| {
+                self.known.iter().any(|k| k.running && k.instance.token == p.token)
+            };
             if let [profile] = self.profiles.as_slice()
                 && !self.update.rollback
                 && !self.yes()
                 && !self.update.json
                 && chosen.iter().any(chain)
-                && !(current && chosen.iter().any(|k| chain(k) && k.running))
+                && !(current && runs(profile))
                 && Settings::in_data_dir(&profile.paths.data).path.is_file()
                 && SEALING_HEIGHT.is_none()
             {
