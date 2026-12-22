@@ -463,6 +463,7 @@ impl Base {
         let app = app::load(&paths.config, role).map_err(|e| text(&e))?;
         let ignored = app.ignored.iter().map(|what| format!("{what} is not read"));
         let mut warnings: Vec<String> = ignored.collect();
+        warnings.extend(env.unread().iter().cloned());
         // A variable is set as the reference reads it; an environment's name only when `test`.
         let asked = |name: &&str| {
             env.is_set(name) && (!name.ends_with("_ENV") || env.get(name) == Some("test"))
@@ -938,6 +939,22 @@ mod tests {
             warnings,
             ["the heartwood-pool option maxTransactionBytes is not known and is not read"]
         );
+    }
+
+    /// A directory's variable in `.env` is read nowhere: the start says so and where to set it.
+    #[test]
+    fn a_directory_variable_in_the_env_file_is_named_in_a_warning_and_moves_nothing() {
+        let tree = crate::app::testing::Tree::new("env-path-unread");
+        let elsewhere = tree.root.path().join("bigdisk");
+        let line = format!("HEARTWOOD_PATH_DATA={}\nHEARTWOOD_TOKEN=x\n", elsewhere.display());
+        fs::write(tree.config().join(".env"), line).unwrap();
+        let config = tree.load();
+        assert_eq!(config.paths.data, tree.root.path().join("data"));
+        let unread: Vec<_> = config.warnings.iter().filter(|w| w.contains(".env")).collect();
+        assert_eq!(unread.len(), 2, "{:?}", config.warnings);
+        assert!(unread[0].starts_with("HEARTWOOD_PATH_DATA in "), "{}", unread[0]);
+        assert!(unread[0].contains("process's environment"), "{}", unread[0]);
+        assert!(unread[1].contains("--token"), "{}", unread[1]);
     }
 
     #[test]

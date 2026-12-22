@@ -8,9 +8,10 @@
 //! - `set` reads the file so, then writes every variable as `KEY=value`, in the order of a
 //!   JavaScript object's keys (the array indexes first, in numeric order, then the others in the
 //!   order they came), and nothing else: comments and blank lines are dropped, and the text has
-//!   no final line break. A key the node's load refuses or skips, and a file that already holds
-//!   a key its start refuses, are refused ([`heartwood_kernel::config::env::check_file_key`]).
-//!   The file is replaced through a temporary file and a rename in its
+//!   no final line break. A key the node's load refuses or skips, a variable the node sets itself
+//!   before it reads the file ([`heartwood_kernel::config::not_read_from_file`]), and a file that
+//!   already holds a key its start refuses, are refused
+//!   ([`heartwood_kernel::config::env::check_file_key`]). The file is replaced through a temporary file and a rename in its
 //!   directory, held without following a link, with the mode the file had. A link in the file's
 //!   place is refused on a read and replaced, never written through, on a write.
 //! - The reference's argument parser reads a flag's value that looks like a number as a number,
@@ -237,6 +238,9 @@ pub fn set(instance: &Instance, key: &str, value: &str) -> Result<(), EnvError> 
     if env::skipped(key) {
         let why = "no part of a key may be __proto__, prototype or constructor";
         return Err(EnvError::NotRead(format!("{key} is skipped by the node: {why}")));
+    }
+    if let Some(how) = heartwood_kernel::config::not_read_from_file(key) {
+        return Err(EnvError::NotRead(format!("{key} is not read from .env: {how}")));
     }
     let breaks = ['\n', '\r', '\u{2028}', '\u{2029}'];
     if key.contains(breaks) || key.contains(['=', ':', '#']) {

@@ -210,7 +210,10 @@ directory's path. The `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `
 variables are honoured. An override replaces the whole path, network directory included; a leading
 `~` is expanded. `heartwood env paths` prints the five paths of an instance. The earlier node's
 variables (`CORE_PATH_DATA` and the others) and directories (`<token>-core/<network>`) are not read:
-a start that meets an old variable name stops and names the new one.
+a start that meets an old variable name stops and names the new one. The node reads an override from its
+process's environment (under a unit, its `Environment=` lines), never from `.env`: it chooses its directories
+before it reads that file. `env set` refuses these five names, and a start whose `.env` holds one warns
+that the line is not read.
 
 The configuration directory holds:
 
@@ -355,7 +358,9 @@ with a line break, a carriage return or a Unicode line separator, and anything t
 differently from what you gave (a value with white space at its ends, one inside double quotes, or
 digits the node reads as a number that prints otherwise, such as `007`), so that what `env get` shows is what you set.
 It also refuses a key that the node's start refuses or skips (a key with a dot, or with a part named
-`__proto__`, `prototype` or `constructor`), and a file that already holds a key the start refuses (a dotted
+`__proto__`, `prototype` or `constructor`), a variable the node sets itself before it reads the file
+(`HEARTWOOD_PATH_*`, `HEARTWOOD_TOKEN`, `HEARTWOOD_NETWORK_NAME`, `HEARTWOOD_ENV`; the message says where
+to set it instead), and a file that already holds a key the start refuses (a dotted
 key or a name of the earlier node): fix that line by hand first.
 
 The ports of a network come from its name when `config publish` writes `.env`: 27668 for a
@@ -2485,7 +2490,8 @@ By symptom:
 - Run `heartwood <role> status`. If it says `errored`, read `heartwood <role> log --error` and the node's
   own log (section 18).
 - A message that names an old setting ("... is an old name: use HEARTWOOD_..." or "... is no longer
-  read: ..."): rename the variable in `.env`, or delete the setting and do what the message says
+  read: ..."): rename the variable where it is set (a directory's `HEARTWOOD_PATH_*` in the process's
+  environment or the unit, as the message says; any other in `.env`), or delete the setting and do what the message says
   instead (an API setting, for example, is an option of the `heartwood-api` entry in `app.json`).
 - "the store belongs to another chain: the store holds chain N (genesis A, ...), this node runs chain N
   (genesis B, ...)": the data directory holds the chain of another network or of another genesis (a

@@ -164,6 +164,23 @@ fn set_refuses_a_name_of_the_earlier_node_and_names_the_new_one() {
 }
 
 #[test]
+fn set_refuses_a_variable_the_node_sets_before_it_reads_the_file_and_says_where_it_goes() {
+    let instance = with_env("node-set", Some("A=1\n"));
+    for kind in ["DATA", "CONFIG", "CACHE", "LOG", "TEMP"] {
+        let key = format!("HEARTWOOD_PATH_{kind}");
+        let refused = set(&instance, &key, "/bigdisk").unwrap_err().to_string();
+        assert!(refused.starts_with(&format!("{key} is not read from .env: ")), "{refused}");
+        assert!(refused.contains("process's environment"), "{refused}");
+    }
+    for (key, flag) in [("HEARTWOOD_TOKEN", "--token"), ("HEARTWOOD_NETWORK_NAME", "--network")] {
+        let refused = set(&instance, key, "x").unwrap_err().to_string();
+        assert!(refused.contains(flag), "{refused}");
+    }
+    assert!(set(&instance, "HEARTWOOD_ENV", "test").is_err());
+    assert_eq!(fs::read_to_string(file(&instance)).unwrap(), "A=1\n");
+}
+
+#[test]
 fn a_link_in_the_files_place_is_refused_and_never_written_through() {
     let instance = with_env("link", None);
     let target = instance.paths.config.join("real");
