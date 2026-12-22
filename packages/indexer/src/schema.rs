@@ -11,8 +11,10 @@
 //! of an older version with the way out, `writer::way_out`).
 
 /// The schema version, kept in the file's `user_version`. Version 7 is the mark of a version-6
-/// index with sealed history (`sealing::VERSION` was 7), so a plain index goes from 6 to 8.
-pub const SCHEMA_VERSION: u32 = 8;
+/// index with sealed history (`sealing::VERSION` was 7), so a plain index goes from 6 to 8. The
+/// number lives in the database crate (`sealing::INDEX_VERSION`), beside the stopped upgrade that
+/// reads it.
+pub const SCHEMA_VERSION: u32 = heartwood_blockchain::sealing::INDEX_VERSION;
 
 /// The schema of version 8.
 pub const SCHEMA: &str = "

@@ -62,7 +62,7 @@ records, which stay. A file of a newer version is the newer indexer's.
 
 **Transaction history v1.** Sealing is **not active on any network**. A configured indexer
 requires a [stopped upgrade](../sealing.md#stopped-migration) of existing stores, first its own
-primary chain database from v4 to v5, then the index from v6 to v7. This in-place upgrade preserves
+primary chain database from v4 to v5, then the index from v8 to v9. This in-place upgrade preserves
 the stream epoch. A newly built index gets a fresh epoch (section 4).
 
 Read the indexer's own `/network/options` independently of its relay. Only an indexer configured
