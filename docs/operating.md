@@ -105,7 +105,7 @@ what you have:
 heartwood version
 ```
 
-```sh expect="features:" expect="store_schema:"
+```sh expect="features:" expect="store_schema:" expect="index_schema:"
 heartwood version --verbose
 ```
 
@@ -125,6 +125,8 @@ release; `v0.1.0-testnet.2` and later report the plain release. `-V` prints the 
   that lists `devnet`, `difftest`, `malicious` or `test-program` is a development or test build and
   does not belong on a validator.
 - `store_schema:` the schema version of the relay's store that this binary reads (section 19).
+- `index_schema:` the schema version of the indexer's index (`<data>/indexer/index.sqlite`) that this
+  binary reads and writes (section 12). Releases up to `v0.2.0-testnet.1` do not print it.
 
 **Verifying a download.** Each release on the release page carries `SHA256SUMS`, the SHA-256 checksum
 of every download, with two signatures of it:
