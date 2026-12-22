@@ -830,6 +830,32 @@ fn the_wants_lines_are_read_from_the_unit_file_and_its_drop_ins() {
 }
 
 #[test]
+fn a_unit_folded_with_tab_indented_lines_reads_as_the_same_unit_folded_with_spaces() {
+    let dir = Scratch::new("unit-tabs");
+    let file = dir.0.join("heartwood-devnet-relay.service");
+    let run = [
+        "/srv/bin/heartwood",
+        "relay",
+        "run",
+        "--token",
+        "t",
+        "--network",
+        "devnet",
+    ];
+    let spaces =
+        "ExecStart=/srv/bin/heartwood relay run \\\n    --token t \\\n    --network devnet";
+    for spelling in [
+        spaces.to_owned(),
+        spaces.replace("    ", "\t"),
+        "ExecStart=/srv/bin/heartwood\trelay run\t\t--token t --network devnet".to_owned(),
+    ] {
+        fs::write(&file, format!("[Service]\n{spelling}\n")).unwrap();
+        let read = unit_exec_start(&file, &[]);
+        assert_eq!(read, Ok(run.map(String::from).to_vec()), "{spelling:?}");
+    }
+}
+
+#[test]
 fn unit_lines_are_read_as_systemd_reads_them_spaces_around_the_equals_and_folded_lines() {
     let dir = Scratch::new("unit-spellings");
     let file = dir.0.join("heartwood-devnet-relay.service");

@@ -475,7 +475,8 @@ pub fn exec_start(unit: &str) -> Option<Vec<String>> {
         .map(words)
 }
 
-/// The words of an `ExecStart=` value, unquoted as [`exec_start`] says.
+/// The words of an `ExecStart=` value, unquoted as [`exec_start`] says, a space or a tab between
+/// two words, as systemd splits them.
 fn words(line: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut chars = line.trim().chars().peekable();
@@ -488,7 +489,7 @@ fn words(line: &str) -> Vec<String> {
         while let Some(c) = chars.next() {
             match c {
                 '"' if quoted => break,
-                ' ' if !quoted => break,
+                ' ' | '\t' if !quoted => break,
                 '\\' if quoted => word.extend(chars.next()),
                 '%' | '$' if chars.peek() == Some(&c) => {
                     chars.next();
@@ -500,9 +501,7 @@ fn words(line: &str) -> Vec<String> {
         if quoted || !word.is_empty() {
             words.push(word);
         }
-        while chars.peek() == Some(&' ') {
-            chars.next();
-        }
+        while chars.next_if(|c| matches!(c, ' ' | '\t')).is_some() {}
     }
     words
 }
