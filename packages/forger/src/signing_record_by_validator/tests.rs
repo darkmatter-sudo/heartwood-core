@@ -853,3 +853,138 @@ fn an_authenticated_header_is_a_bound_and_never_a_resend() {
     assert_eq!(allowed(41), Decision::Refuse { recorded_slot: 41 });
     assert_eq!(allowed(42), Decision::SignNew);
 }
+
+/// The check of a running forger's record: in every state a start accepts and in each it refuses,
+/// it answers as the start does, and it changes nothing, a temporary file of a write under way
+/// included.
+#[test]
+fn the_check_answers_as_a_start_in_every_state_and_changes_nothing() {
+    use crate::signing_record::tests::checks_as_opens;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
+    let private = |dir: &Path| {
+        let mut made = fs::DirBuilder::new();
+        made.recursive(true).mode(0o700).create(dir).unwrap();
+    };
+    let mode = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    let recorded = |data: &Data, records: &[SigningRecordByValidator]| {
+        let mut opened = data.open().unwrap();
+        records
+            .iter()
+            .for_each(|r| opened.record(r.clone()).unwrap());
+    };
+    let one = |data: &Data| recorded(data, &[of(1, 10, 20)]);
+    /// A state of the record: its name, whether a start accepts it, and how it is made.
+    type State<'a> = (&'a str, bool, Box<dyn Fn(&Data) + 'a>);
+    let states: Vec<State> = vec![
+        ("no data directory", true, Box::new(|_| {})),
+        ("an empty data directory", true, Box::new(|d| private(&d.0))),
+        (
+            "the forger's directory only",
+            true,
+            Box::new(|d| private(&d.0.join(DIRECTORY))),
+        ),
+        ("no record yet", true, Box::new(|d| drop(d.open().unwrap()))),
+        ("one record", true, Box::new(one)),
+        (
+            "records of three validators",
+            true,
+            Box::new(|d| {
+                recorded(d, &[of(1, 10, 20), of(2, 11, 21), of(3, 12, 22)]);
+            }),
+        ),
+        (
+            "a confirmed record",
+            true,
+            Box::new(|d| recorded(d, &[record(Some(41))])),
+        ),
+        (
+            "a write under way",
+            true,
+            Box::new(|d| {
+                one(d);
+                fs::write(common::temporary(&d.file(2)), b"{\"half").unwrap();
+            }),
+        ),
+        (
+            "a record last written two days ago",
+            true,
+            Box::new(|d| {
+                one(d);
+                written_ago(&d.file(1), super::store::STALE_AFTER * 2);
+            }),
+        ),
+        (
+            "the earlier layout beside it",
+            true,
+            Box::new(|d| {
+                one(d);
+                let marker = crate::signing_record_by_key::path(&d.0);
+                fs::write(marker, "kept").unwrap();
+            }),
+        ),
+        (
+            "a record any user may read",
+            false,
+            Box::new(|d| {
+                one(d);
+                mode(&d.file(1), 0o644).unwrap();
+            }),
+        ),
+        (
+            "a directory any user may read",
+            false,
+            Box::new(|d| {
+                one(d);
+                mode(d.file(1).parent().unwrap(), 0o755).unwrap();
+            }),
+        ),
+        (
+            "a record that is not JSON",
+            false,
+            Box::new(|d| {
+                one(d);
+                put(&d.file(1), "{");
+            }),
+        ),
+        (
+            "a record that is a link",
+            false,
+            Box::new(|d| {
+                drop(d.open().unwrap());
+                fs::write(d.0.join("outside.json"), of(1, 10, 20).to_text()).unwrap();
+                symlink(d.0.join("outside.json"), d.file(1)).unwrap();
+            }),
+        ),
+        (
+            "a record under another validator's name",
+            false,
+            Box::new(|d| {
+                drop(d.open().unwrap());
+                put(&d.file(1), &of(2, 10, 20).to_text());
+            }),
+        ),
+        (
+            "a record of another chain",
+            false,
+            Box::new(|d| {
+                drop(d.open().unwrap());
+                put(
+                    &d.file(1),
+                    &SigningRecordByValidator {
+                        chain_id: 8,
+                        ..of(1, 10, 20)
+                    }
+                    .to_text(),
+                );
+            }),
+        ),
+    ];
+    let good = states.iter().filter(|(_, good, _)| *good).count();
+    assert_eq!(good, 10, "the states a start accepts");
+    for (name, good, make) in &states {
+        let data = Data::new("check");
+        make(&data);
+        let (check, open) = (|| ValidatorRecords::check(&data.0, &CHAIN), || data.open());
+        checks_as_opens(name, &data.0, *good, check, open);
+    }
+}

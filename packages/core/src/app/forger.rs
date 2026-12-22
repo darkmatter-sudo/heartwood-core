@@ -606,12 +606,13 @@ pub(crate) fn never_signed(
     Ok(NeverSigned::Only(listed))
 }
 
-/// The signing record in `data_dir`, opened as the forger opens it once its keys are open (on the
-/// chain of the crypto files of `config_dir` for `network`), for a forger that is about to be
-/// started and does not run: a started forger that cannot read it exits after its unlock, which
-/// takes longer than the second its supervisor counts as a failed start, and so would be started
-/// again without end. A record not made yet is left for the forger's first start, and crypto files
-/// that do not load for the forger to name.
+/// The signing record in `data_dir`, checked as the forger checks it when it opens it once its keys
+/// are open (on the chain of the crypto files of `config_dir` for `network`), before a forger or a
+/// core is started, or stopped to be started again: a started forger that cannot read it exits
+/// after its unlock, which takes longer than the second its supervisor counts as a failed start, and
+/// so would be started again without end. The check only reads: the forger may be running, and
+/// writing a temporary file of the record. A record not made yet is left for the forger's first
+/// start, and crypto files that do not load for the forger to name.
 pub(crate) fn check_record(
     config_dir: &Path,
     data_dir: &Path,
@@ -628,11 +629,11 @@ pub(crate) fn check_record(
     let Ok(chain) = chain_of(&files) else {
         return Ok(());
     };
-    let opened = match uses_records_by_validator(&files.milestones) {
-        true => ValidatorRecords::open(data_dir, &chain).map(drop),
-        false => KeyIdRecord::open(&signing_record_by_key::path(data_dir), &chain).map(drop),
+    let checked = match uses_records_by_validator(&files.milestones) {
+        true => ValidatorRecords::check(data_dir, &chain),
+        false => KeyIdRecord::check(&signing_record_by_key::path(data_dir), &chain),
     };
-    opened.map_err(config)
+    checked.map_err(config)
 }
 
 /// Check the validators' key file of `instance` by the rules of the forger's own start, before a
@@ -807,6 +808,11 @@ mod tests {
         assert!(refused.contains(&file.display().to_string()), "{refused}");
         std::fs::remove_file(&file).unwrap();
         check_record(&tree.config(), &data, "devnet").unwrap();
+        // The forger may be running and writing a record: its temporary file is left as it is.
+        let writing = dir.join(format!("{}.tmp", file.file_name().unwrap().display()));
+        std::fs::write(&writing, "{").unwrap();
+        check_record(&tree.config(), &data, "devnet").unwrap();
+        assert!(writing.exists(), "the check only reads");
     }
 
     #[test]

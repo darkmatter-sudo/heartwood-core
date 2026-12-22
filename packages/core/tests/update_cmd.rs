@@ -1383,6 +1383,97 @@ fn a_relay_api_on_a_private_address_is_refused_before_restart_all_or_update_stop
     assert_eq!(home.status("forger"), "online");
 }
 
+/// Give the test network's signing record a file that any user may read, as a copy or a
+/// `chmod -R` leaves it, in the directory of each layout, so that a forger refuses to open it;
+/// with `wide` false, the files go and the empty directories stay: a record a forger opens.
+fn wide_record(home: &Home, wide: bool) {
+    let forger = home.dir.join("data/heartwood/testnet/forger");
+    for layout in ["signing-record-by-validator", "signing-record-by-key"] {
+        let dir = forger.join(layout);
+        let mut made = fs::DirBuilder::new();
+        made.recursive(true).mode(0o700).create(&dir).unwrap();
+        let file = dir.join(format!("{}.json", "00".repeat(32)));
+        let _ = fs::remove_file(&file);
+        if wide {
+            fs::write(&file, "{}").unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_signing_record_that_does_not_read_is_refused_before_a_restart_or_an_update_stops_anything() {
+    let home = Home::new("record-unread");
+    home.good_release();
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    // The network's crypto files load (the test network's own two are stand-ins), so the record's
+    // chain is known.
+    let crypto = home.dir.join("config/heartwood/testnet/crypto");
+    fs::create_dir_all(&crypto).unwrap();
+    for file in ["genesisBlock.json", "exceptions.json"] {
+        fs::write(crypto.join(file), "{}").unwrap();
+    }
+    home.start("forger", &pass);
+    let (forger, inode) = (home.pid("forger"), home.inode(&home.bin()));
+    wide_record(&home, true);
+    let (net, wide) = (["--network", "testnet"], "its mode is 644");
+    let with = |line: &[&'static str]| -> Vec<String> {
+        let flags = [&net[..], &["--passphrase-file"]].concat();
+        let mut all: Vec<String> = line.iter().chain(&flags).map(|w| (*w).to_owned()).collect();
+        all.push(pass.clone());
+        all
+    };
+    let run = |line: Vec<String>| {
+        home.command(&line.iter().map(String::as_str).collect::<Vec<_>>())
+            .output()
+            .unwrap()
+    };
+    refused(
+        &home.run(&["forger", "restart", "--network", "testnet"]),
+        1,
+        wide,
+    );
+    let all = run(with(&["restart", "all"]));
+    refused(&all, 1, wide);
+    refused(&all, 1, "nothing was stopped or started");
+    let update = home.update(&["--yes", "--restart-forger", "--passphrase-file", &pass]);
+    refused(&update, 1, wide);
+    refused(&update, 1, "nothing was stopped or replaced");
+    assert_eq!(
+        (home.pid("forger"), home.inode(&home.bin())),
+        (forger, inode)
+    );
+    assert_eq!(home.status("forger"), "online");
+    // A record that reads is not refused.
+    wide_record(&home, false);
+    ok(&home.run(&["forger", "restart", "-q", "--network", "testnet"]));
+    assert_ne!(home.pid("forger"), forger);
+    // A stopped forger is not started by `start all --forger`, and nothing else is.
+    ok(&home.run(&["forger", "stop", "-q", "--network", "testnet"]));
+    wide_record(&home, true);
+    let start = run(with(&["start", "all", "--forger", "--sync-timeout", "1s"]));
+    refused(&start, 1, wide);
+    refused(&start, 1, "nothing was stopped or started");
+    assert_eq!(
+        (home.status("forger"), home.status("relay")),
+        ("stopped".into(), "stopped".into())
+    );
+    // The core role's forger reads the same record.
+    wide_record(&home, false);
+    home.start("core", &pass);
+    let core = home.pid("core");
+    wide_record(&home, true);
+    refused(
+        &home.run(&["core", "restart", "--network", "testnet"]),
+        1,
+        wide,
+    );
+    refused(&run(with(&["restart", "all"])), 1, wide);
+    assert_eq!(home.pid("core"), core);
+    assert_eq!(home.status("core"), "online");
+}
+
 #[test]
 fn a_forger_stopped_while_the_question_waits_is_not_started_again() {
     let home = Home::new("forger-moved");
