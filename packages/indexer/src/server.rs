@@ -400,11 +400,19 @@ struct Open {
 
 /// The refusal `code` of a request whose body is not read. A route of the asset release that is
 /// not served now answers `route_not_found` instead, which takes a read of the index and so a
-/// place among the requests that work.
-async fn early_refusal(shared: &Shared, spec: &RouteSpec, code: ApiCode) -> ApiError {
+/// place among the requests that work: the client's share first, as for any read.
+async fn early_refusal(
+    shared: &Shared,
+    peer: Option<std::net::IpAddr>,
+    spec: &RouteSpec,
+    code: ApiCode,
+) -> ApiError {
     if !history::gated(spec) {
         return ApiError::new(code);
     }
+    let Ok(client) = take(shared, peer, Kind::Request) else {
+        return ApiError::unavailable();
+    };
     let Ok(permit) = Arc::clone(&shared.work).try_acquire_owned() else {
         return ApiError::unavailable();
     };
@@ -412,6 +420,7 @@ async fn early_refusal(shared: &Shared, spec: &RouteSpec, code: ApiCode) -> ApiE
     let spec = *spec;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
+        let _client = client;
         refuse_early(&context, &spec, ApiError::new(code))
     })
     .await
@@ -437,7 +446,7 @@ async fn answer(
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
     if !content_type.as_deref().is_some_and(is_json_content_type) {
-        return Err(early_refusal(shared, spec, ApiCode::UnsupportedMediaType).await);
+        return Err(early_refusal(shared, peer, spec, ApiCode::UnsupportedMediaType).await);
     }
     let declared = parts
         .headers
@@ -446,7 +455,7 @@ async fn answer(
         .and_then(|value| value.parse::<u64>().ok());
     if declared.is_some_and(|declared| declared > u64::try_from(MAX_BODY_BYTES).unwrap_or(u64::MAX))
     {
-        return Err(early_refusal(shared, spec, ApiCode::PayloadTooLarge).await);
+        return Err(early_refusal(shared, peer, spec, ApiCode::PayloadTooLarge).await);
     }
     // The body has a time of its own, and the permit to work is taken after it: a client that
     // stalls its body holds a connection and never a place among the requests that read the index.
