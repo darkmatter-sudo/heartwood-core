@@ -663,7 +663,10 @@ CHECKS=(
     # it measures 2,502.
     # heartwood-pool goes from 2,550 to 2,600 for the activation tag of the attestation's version text (its form within
     # the 32 bytes, the compact release and the reading of both); it measures 2,563, nothing trimmed.
-    "heartwood-pool:packages/pool/src:2600"
+    # heartwood-pool goes from 2,600 to 2,800 for the bounds on the work a refusal costs (the refusal budget charged only
+    # after a checked witness, the per-peer budgets of evidence and witness checks and of unchecked views, a batch's
+    # source, an IPv6 /64 as one source); it measures 2,750, nothing trimmed.
+    "heartwood-pool:packages/pool/src:2800"
     # heartwood-finality is new (the tally, its undo, the expected prevoted height, the contradiction predicate and the comparison of two branches, the threshold and
     # the seated-set lookup trait at the root); the plan's whole crate is 3,200 (later groups add the evidence, the set change, the stall rule and the proof);
     # the share built here is estimated at 1,210 and gets 1,250.
@@ -834,7 +837,9 @@ CHECKS=(
     # and the node's own read of the stored chain told apart from the start's check; it measures 12,629, nothing trimmed.
     # heartwood-blockchain goes from 12,650 to 12,700 for the combined tree: with the open finality proof change it
     # measures 12,661, nothing trimmed.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12700"
+    # heartwood-blockchain goes from 12,700 to 12,750 for the source of a posted batch (the node's post carries it to the
+    # pool's call); it measures 12,730, nothing trimmed.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12750"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
