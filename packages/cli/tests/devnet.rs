@@ -2772,6 +2772,96 @@ fn a_forced_init_whose_address_is_taken_leaves_the_old_devnet_whole() {
 }
 
 #[test]
+fn a_forced_init_that_fails_to_build_leaves_the_old_devnet_whole() {
+    let (bench, old) = real_devnet("force-build-fails");
+    let before = listing(&bench.root);
+    let init = |options: InitOptions| {
+        let forced = InitOptions {
+            force: true,
+            ..options
+        };
+        bench.with_generator(&NetworkGenerator, |tools| {
+            devnet::init(&bench.root, &forced, &NetworkGenerator, tools)
+        })
+    };
+    // An entry the chain's loader refuses, and an epoch that is no time: both are judged once the
+    // old devnet's files are out of the way.
+    let unknown = InitOptions {
+        milestone_entries: vec!["54:noSuchKey=1".parse().expect("a setting")],
+        ..options(5)
+    };
+    let no_time = InitOptions {
+        epoch: Some("not a time".to_owned()),
+        ..options(5)
+    };
+    for refused in [unknown, no_time] {
+        assert!(init(refused).is_err());
+        assert_eq!(listing(&bench.root), before);
+        assert_eq!(Manifest::read(&bench.root).unwrap(), old);
+    }
+    // The files of an init that did not finish are not guessed about.
+    let left = bench.root.join(".init-aside");
+    fs::create_dir(&left).unwrap();
+    let refused = init(options(5)).unwrap_err();
+    assert!(refused.to_string().contains(".init-aside"), "{refused}");
+    fs::remove_dir(&left).unwrap();
+    assert_eq!(listing(&bench.root), before);
+    assert_eq!(init(options(5)).unwrap().nodes.len(), 5);
+    assert!(fs::symlink_metadata(&left).is_err());
+}
+
+/// A devnet whose recorded release names `entry` in place of the one it made: the node file still
+/// has the digest the manifest records, so a start's checks pass, and making the release again
+/// is refused.
+fn a_release_made_again_is_refused(bench: &Bench, entry: &str) -> Manifest {
+    let good = entry_file(bench, "entry.json", RELEASE_ENTRY);
+    devnet::milestone_append(&bench.root, &[1], &good).unwrap();
+    let path = bench.root.join("devnet.json");
+    let mut manifest: Value = serde_json::from_str(&bench.file("devnet.json")).unwrap();
+    manifest["releases"][0]["entries"] = json!([entry]);
+    fs::write(&path, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+    Manifest::read(&bench.root).unwrap()
+}
+
+#[test]
+fn a_late_first_start_whose_release_is_refused_is_refused_again() {
+    let (bench, _) = real_devnet("append-late-refused");
+    let recorded = a_release_made_again_is_refused(&bench, r#"{"height":54,"noSuchKey":2}"#);
+    bench.api.every(5, &["genesis"]);
+    let start = || {
+        bench.with_generator(&NetworkGenerator, |tools| {
+            devnet::start(&bench.root, &bench.all(), tools)
+        })
+    };
+    bench.clock.set(T0 + 60_000);
+    assert!(start().is_err());
+    // The manifest is the one before the start: the node files it made differ from it.
+    assert_eq!(Manifest::read(&bench.root).unwrap(), recorded);
+    let refused = start().unwrap_err().to_string();
+    assert!(refused.contains("differs from the manifest"), "{refused}");
+    assert!(
+        bench
+            .ops
+            .calls()
+            .iter()
+            .all(|call| !call.starts_with("start"))
+    );
+}
+
+#[test]
+fn a_regeneration_whose_release_is_refused_leaves_the_devnet_whole() {
+    let (bench, _) = real_devnet("append-regenerate-refused");
+    let recorded = a_release_made_again_is_refused(&bench, r#"{"height":54,"noSuchKey":2}"#);
+    let before = listing(&bench.root);
+    let regenerated = bench.with_generator(&NetworkGenerator, |tools| {
+        devnet::regenerate(&bench.root, None, tools)
+    });
+    assert!(regenerated.is_err());
+    assert_eq!(listing(&bench.root), before);
+    assert_eq!(Manifest::read(&bench.root).unwrap(), recorded);
+}
+
+#[test]
 fn a_restart_with_kill_kills() {
     let bench = Bench::new("restart-kill");
     bench.init(&options(2)).unwrap();
