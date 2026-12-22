@@ -609,10 +609,13 @@ below the chain, follow [Raise an existing signing record](#raise-an-existing-si
   You assert that each named validator has never signed on this chain, including blocks that
   never reached it. The relay must report itself synced and show no block for the validator.
   An earlier-layout record blocks this path. Name the intended addresses on a multi-validator
-  forger. With no address, the flag covers every validator it holds. The first signature writes
+  forger. With no address, the flag covers every validator it holds. The install refuses an
+  address that is not one of the forger's validators on its network; before `validators.json`
+  exists it warns that it could not check the addresses. The first signature writes
   the signing record. Once the record exists, reinstall the unit without that validator's
   first-start flag and repeat the reload and restart. Keep the record. For foreground operation,
-  use `heartwood forger run --never-signed [ADDRESS,...]` for the first start only.
+  use `heartwood forger run --never-signed [ADDRESS,...]` for the first start only, or, on the
+  core role (section 11), `heartwood core run --never-signed [ADDRESS,...]`.
 
   On v0.1.0-testnet.4 and earlier, start with the installed service stopped.
   Keep `heartwood forger run --never-signed <address>` running until the validator forges its first block.
@@ -998,8 +1001,10 @@ addresses: `--consensus-keystore FILE` (an encrypted key file of the configurati
 `key new` or `key encrypt`), or, on a development network only, `--consensus-seed SEED` or
 `--consensus-seed-file FILE` (the file must be private to its user and not a link). With none of the
 three, the command generates a seed for each address (also a development network only). `--force`
-replaces a file that is there. The pending key of a validator is added with `--address ADDRESS` and
-`--next-consensus-keystore FILE` or `--next-consensus-seed [SEED]`, and made the enacted key with
+replaces a file that is there: the new file lists only the validators of the command, with no
+pending key, and the refusal without `--force` names what it would drop. The pending key of a
+validator is added with `--address ADDRESS` and `--next-consensus-keystore FILE` (or, on a
+development network only, `--next-consensus-seed [SEED]`), and made the enacted key with
 `--address ADDRESS --promote-consensus-seed` when the chain has enacted it. The command writes the
 file at mode 0600 through a temporary file and a rename and refuses a symbolic link where the file
 should be. With an encrypted key, `validators.json` records the file name and key id. The command
@@ -1073,7 +1078,10 @@ passphrase, the key derived from it and the opened seed are held in pages of the
 is asked to keep out of swap, left out of core files and wiped when the command ends; if the system
 refuses the lock the command goes on and says so once on its error output. A passphrase file is held to
 the rule the key files are: a symbolic link, or a file that its group or others have any permission
-over, is refused. One trailing line end is not part of the passphrase. A new passphrase is at least 8
+over, is refused. One form is accepted for a passphrase file only, never for a key file: the credential
+systemd gives a system unit with `User=` (root's file, mode 0400 with an access control list entry for
+the service's user, shown as 0440). It must be owned by root and group root, have no group write or
+execute bit and no bit for others, and lie directly in the directory `$CREDENTIALS_DIRECTORY` names. One trailing line end is not part of the passphrase. A new passphrase is at least 8
 bytes.
 
 For a service that must start without a person, put the passphrase where the service manager keeps
@@ -1690,7 +1698,8 @@ forger takes `--skip-prompts` (accepted and ignored) and `--passphrase-file`; th
 `--passphrase-file`. Flags are written in kebab case; the earlier camelCase spellings
 (`--networkStart`, `--skipPrompts`, `--chainOnly` and the others) are still accepted, so that older
 scripts keep working, and are not shown in the help. The forger's one-time record flags
-(`--never-signed`, `--first-start-without-record`, section 7) belong to `forger run`, not to `start`.
+(`--never-signed`, `--first-start-without-record`, section 7) belong to `forger run` and `core run`,
+not to `start`.
 `--yes` (`-y`) confirms without a question wherever a command asks one; `--force` means "overwrite"
 (`config publish`, `network generate`, `config forger`), and on `pool clear` and `state clear` it is
 still accepted as the earlier spelling of `--yes`.

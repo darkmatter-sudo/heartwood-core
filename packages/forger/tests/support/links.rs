@@ -79,6 +79,8 @@ enum Hold {
     Nothing,
     /// The answer to the hello.
     Hello(watch::Receiver<bool>),
+    /// The answer to the hello of the links of these client keys only.
+    HelloOf(watch::Receiver<bool>, Vec<NodeId>),
     /// Everything after the handshake: the WebSocket does not open.
     Open(watch::Receiver<bool>),
 }
@@ -103,6 +105,7 @@ pub struct Relay {
     /// Where the relay listens.
     pub address: SocketAddr,
     peer: MockPeer,
+    held_peer: Option<MockPeer>,
     clients: Arc<Mutex<Vec<NodeId>>>,
     tasks: Arc<Mutex<Vec<AbortHandle>>>,
     live: Arc<AtomicUsize>,
@@ -144,6 +147,16 @@ impl Relay {
         relay
     }
 
+    /// [`Relay::start_held`] for the links of the client keys `held` only: the hellos of the other
+    /// keys' links are answered at once.
+    pub async fn start_held_for(seed: u8, answer: Answer, held: Vec<NodeId>) -> Relay {
+        let (gate, receiver) = watch::channel(false);
+        let hold = Hold::HelloOf(receiver, held);
+        let mut relay = Relay::launch(seed, None, answer, FACTS.chain.chain_id, hold).await;
+        relay.gate = Some(gate);
+        relay
+    }
+
     /// [`Relay::start`], a relay that completes the handshake but does not let the WebSocket open
     /// until [`Relay::release`]: a relay whose open takes longer than the forger waits. The bytes
     /// the client sends meanwhile are kept, and a client that closes is seen at once.
@@ -181,10 +194,11 @@ impl Relay {
         chain_id: u64,
         hold: Hold,
     ) -> Relay {
-        let (held, stall) = match hold {
-            Hold::Nothing => (None, None),
-            Hold::Hello(gate) => (Some(gate), None),
-            Hold::Open(gate) => (None, Some(gate)),
+        let (held, stall, held_keys) = match hold {
+            Hold::Nothing => (None, None, None),
+            Hold::Hello(gate) => (Some(gate), None, None),
+            Hold::Open(gate) => (None, Some(gate), None),
+            Hold::HelloOf(gate, keys) => (Some(gate), None, Some(keys)),
         };
         ready();
         let identity = identity(seed);
@@ -207,12 +221,29 @@ impl Relay {
         };
         let hello = heartwood_p2p_wire::hello::encode(&hello).expect("a hello");
         let behind = (Ipv4Addr::LOCALHOST, 0).into();
-        let peer = match held {
-            Some(gate) => MockPeer::answering_with_held_hello(behind, answer, hello, gate).await,
-            None => MockPeer::answering_with_hello(behind, answer, hello).await,
-        }
-        .expect("a mock peer");
-        let behind = peer.address();
+        // With keys named, a second peer answers the other keys' hellos at once.
+        let (peer, held_peer) = match (held, &held_keys) {
+            (Some(gate), Some(_)) => {
+                let held = MockPeer::answering_with_held_hello(
+                    behind,
+                    answer.clone(),
+                    hello.clone(),
+                    gate,
+                );
+                let open = MockPeer::answering_with_hello(behind, answer, hello);
+                (open.await, Some(held.await.expect("a mock peer")))
+            }
+            (Some(gate), None) => (
+                MockPeer::answering_with_held_hello(behind, answer, hello, gate).await,
+                None,
+            ),
+            (None, _) => (
+                MockPeer::answering_with_hello(behind, answer, hello).await,
+                None,
+            ),
+        };
+        let peer = peer.expect("a mock peer");
+        let (open, held_at) = (peer.address(), held_peer.as_ref().map(MockPeer::address));
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .expect("a listener");
@@ -225,12 +256,17 @@ impl Relay {
             while let Ok((stream, _)) = listener.accept().await {
                 let (config, seen) = (config.clone(), seen.clone());
                 let (stall, counted) = (stall.clone(), counted.clone());
+                let held_keys = held_keys.clone();
                 let serving = tokio::spawn(async move {
                     let Ok((mut tls, client)) = accept(config, stream, HANDSHAKE_LIMIT).await
                     else {
                         return;
                     };
                     lock(&seen).push(client);
+                    let behind = match (&held_keys, held_at) {
+                        (Some(keys), Some(held)) if keys.contains(&client) => held,
+                        _ => open,
+                    };
                     counted.fetch_add(1, Ordering::SeqCst);
                     let _live = Live(counted);
                     let mut kept = Vec::new();
@@ -267,6 +303,7 @@ impl Relay {
             identity,
             address,
             peer,
+            held_peer,
             clients,
             tasks,
             live,
@@ -293,7 +330,13 @@ impl Relay {
 
     /// The requests the relay received, in order.
     pub fn requests(&self) -> Vec<(RouteId, Vec<u8>)> {
-        self.peer.requests()
+        let held = self.held_peer.iter().flat_map(MockPeer::requests);
+        self.peer.requests().into_iter().chain(held).collect()
+    }
+
+    /// The requests the links of the held keys received ([`Relay::start_held_for`]).
+    pub fn held_requests(&self) -> Vec<(RouteId, Vec<u8>)> {
+        self.held_peer.iter().flat_map(MockPeer::requests).collect()
     }
 
     /// How many requests on `route` the relay received.
@@ -305,6 +348,7 @@ impl Relay {
     pub fn stop(self) {
         lock(&self.tasks).iter().for_each(AbortHandle::abort);
         drop(self.peer);
+        drop(self.held_peer);
     }
 }
 

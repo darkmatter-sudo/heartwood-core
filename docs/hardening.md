@@ -73,6 +73,14 @@ each key (the forger holds one copy for signing and one for TLS), so 1 MiB cover
 here, which adds `--passphrase-file`. Under a unit the service manager's variables make `heartwood <role> status` report
 `online (systemd)`.
 
+For a system unit with `User=`, systemd hands the credential over as a file of root's, mode 0400, with an
+access control list entry that lets the service's user read it; `ls` and `stat` show it as 0440. A passphrase
+file of that form is accepted when all of these hold: it is owned by root and group root, it has no group
+write or execute bit and no bit for others, and it lies directly in the directory `$CREDENTIALS_DIRECTORY`
+names (`%d`), compared after both paths are resolved. Every other passphrase file, and every key file, must
+still be owned by the user the node runs as (or by root) with no group or other permission, and none may be
+a symbolic link.
+
 ## 3. Three layouts
 
 **A. One machine, two processes.** The relay and the forger on one host, the forger linked to the relay on

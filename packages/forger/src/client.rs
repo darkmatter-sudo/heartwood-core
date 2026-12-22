@@ -632,8 +632,10 @@ impl Client {
                     r#"Expected value which is "non-null and non-undefined""#,
                 ));
             }
+            // As the choice of the relay: a link whose hello is not yet answered and accepted
+            // refuses every request.
             links
-                .find(|link| link.session.is_ready())
+                .find(|link| link.session.is_ready() && link.accepted.load(Ordering::Acquire))
                 .map(|l| l.session.clone())
         };
         let Some(session) = session else {

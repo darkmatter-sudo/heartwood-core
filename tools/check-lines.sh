@@ -1038,12 +1038,19 @@ CHECKS=(
     # and the rollback's check of the binary in place; it measures 13,595.
     # heartwood-core goes from 13,600 to 13,650 for the per-client share of the API's submission places; it measures
     # 13,615, nothing trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13650"
+    # heartwood-core goes from 13,650 to 13,750 for the forger and validator setup fixes: the install's check of the
+    # --never-signed addresses, core run's first-start statements, the refusal that names what a forced key file write
+    # drops, the forger's configuration warnings and the sealed keys opened once by the start commands; it measures
+    # 13,722, nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13750"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
     "heartwood-memlock unsafe module:packages/memlock/src/map.rs:"
-    "heartwood-keystore:packages/keystore/src:900"
+    # heartwood-keystore goes from 900 to 950 for the passphrase file that is a system unit's systemd credential
+    # (root's, group read shown by its access control list, in $CREDENTIALS_DIRECTORY only); it measures 917, nothing
+    # trimmed.
+    "heartwood-keystore:packages/keystore/src:950"
     # heartwood-update has a 1,250-line ceiling (1,247 measured) for offline release verification,
     # archive staging, replacement, rollback and its lock. It was estimated at 1,100 against 1,200.
     # Checking directory writability before stopping services takes it to 1,265 and a ceiling of 1,300.
@@ -1121,7 +1128,10 @@ CHECKS=(
     # stopped or started; it measures 18,567.
     # heartwood-cli goes from 18,600 to 18,650 for a unit's ExecStart read with its drop-ins (the systemd list of drop-ins,
     # the reset of an empty line and the refusal of more than one); it measures 18,636.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18650"
+    # heartwood-cli goes from 18,650 to 18,700 for the refusal that names the pending key file's flag and the passphrase
+    # file's own refusal; it measures 18,645, and 18,658 together with a unit's Wants= read with its drop-ins, nothing
+    # trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18700"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
