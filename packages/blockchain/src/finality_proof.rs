@@ -4,6 +4,10 @@
 //! - Segments: one from each block between the two that carries a change (one header earlier for
 //!   an election) and one from the target, each running until a tally that starts cold at its
 //!   first header holds its blocks final (the verifier's own count); segments that touch are one.
+//!   A segment the verifier closes before the next also runs on until the effect header of an
+//!   election it shows is final, where that header comes at or before the one that makes the
+//!   election's block final in its count: the verifier reads the effect first, so it never holds
+//!   the block final while the election is pending, and refuses a segment that ends there.
 //! - Changes: a consensus-key update of an account seated at its block or of the entrant of the
 //!   election pending there, and an account-record change of a seated account, from the stored
 //!   transactions; an election from the node-local table of the changes that took effect and from
@@ -21,7 +25,8 @@
 //!   limits hold, else at one without it. A successor proof runs on until the opener of round
 //!   `max(round(F) + 1, round(target) + 2)` is final, or is answered without the extension (where
 //!   that header is not stored yet, where the extended proof passes a limit the proof without it
-//!   holds, and where the state at the target holds a pending entrant's key update, which gives no
+//!   holds, and where the state at the target holds a pending entrant's key update or an election
+//!   whose effect header comes before its block is final in the count, neither of which gives a
 //!   point); a recovery applied above the trusted block and at or below the finalizing header
 //!   refuses it.
 //!
@@ -456,6 +461,49 @@ impl<'a> Run<'a> {
         Ok(true)
     }
 
+    /// Count on until the verifier can close the segment at its finalized height: an election that
+    /// is pending there and whose effect header lies at or below the header that makes its block
+    /// final is read before that, so the verifier never holds the block final and wants the effect
+    /// header final too. The election's height when that passes the header cap.
+    fn settle(&mut self, seg: &mut Seg) -> Result<Option<u32>, Halt> {
+        loop {
+            let fin = seg.tally.finalized_height();
+            let lost = self
+                .lost(seg)?
+                .into_iter()
+                .find(|(e, at)| *e <= fin && fin < *at);
+            let Some((election, effect)) = lost else {
+                return Ok(None);
+            };
+            if !self.advance(seg, effect)? {
+                return Ok(Some(election));
+            }
+        }
+    }
+
+    /// The elections `seg` shows whose effect header it shows at or below the header that makes
+    /// the election's block final in its count: each election's height and its effect header.
+    fn lost(&mut self, seg: &Seg) -> Result<Vec<(u32, u32)>, Halt> {
+        let shown = (self.elections.iter()).map(|e| (e.0.election_height, e.2));
+        let shown: Vec<_> = shown
+            .filter(|(e, _)| seg.first <= *e && *e < seg.end)
+            .collect();
+        let mut lost = Vec::new();
+        for (election, round) in shown {
+            let mut at = election.saturating_add(1);
+            while at <= seg.end && self.round(at)? < round {
+                at = at.saturating_add(1);
+            }
+            // the finalized height before the effect header is counted
+            let i = usize::try_from(at.saturating_sub(seg.first)).unwrap_or(usize::MAX);
+            let before = i.checked_sub(1).and_then(|i| seg.fins.get(i));
+            if at <= seg.end && before.is_some_and(|f| *f < election) {
+                lost.push((election, at));
+            }
+        }
+        Ok(lost)
+    }
+
     /// The seats silent in the segment's count after its last header and the margin `N - T`, when
     /// they are more than the margin and no height can still gain `T` precommits from the seats
     /// that are not silent: a silent seat is released only when the count makes its height final,
@@ -534,6 +582,11 @@ impl<'a> Run<'a> {
         starts.push((target, target));
         let (mut segs, mut stops): (Vec<Seg>, Vec<u32>) = (Vec::new(), Vec::new());
         for (start, need) in starts {
+            if let Some(seg) = segs.last_mut().filter(|s| s.end.saturating_add(1) < start)
+                && let Some(over) = self.settle(seg)?
+            {
+                return Ok((segs, stops, Some(over)));
+            }
             if segs.last().is_none_or(|s| s.end.saturating_add(1) < start) {
                 // the entrants an earlier segment's final state holds
                 let fin = |s: &Seg| s.tally.finalized_height();
@@ -572,6 +625,10 @@ impl<'a> Run<'a> {
             let mut ext = segs.clone();
             let last = ext.last_mut().ok_or_else(|| corrupt("a segment"))?;
             match self.extend(last, f.saturating_add(1).max(t.saturating_add(2))) {
+                // an election pending at the target whose block the verifier never holds final
+                // gives no point
+                Ok(true)
+                    if (self.lost(last)?.iter()).any(|(e, at)| *e <= target && target < *at) => {}
                 Ok(true) => made = (self.assemble(target, &ext)?).map(|b| (finalizing, true, b)),
                 Err(Halt::Tip) if matches!(self.boundary, Some(Built::CrossesMilestone(_))) => {
                     return Err(Halt::Tip);
