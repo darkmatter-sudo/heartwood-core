@@ -824,7 +824,11 @@ CHECKS=(
     # committed view keeps beside each key table on a chain by slot (an attestation of the round before is verified with
     # them), shared while a commit adds no validator; it measures 12,507, and 12,527 with the open change to the
     # command line and .env, nothing trimmed.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12550"
+    # heartwood-blockchain goes from 12,550 to 12,600 for the finality proof's segments that run on to an election's
+    # effect header where the verifier reads the effect before it holds the election block final, the successor answer
+    # without a point there, and the entrant silent at each of its entries; it measures 12,558, also merged with dev,
+    # nothing trimmed.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12600"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
