@@ -118,7 +118,7 @@ pub fn installed(input: &CheckInput<'_>) -> Vec<Finding> {
         let api = (role == Role::Relay).then(|| core_version(view)).flatten();
         let text = api.as_deref().unwrap_or(&process.row.version);
         // A process that started before the installed file was replaced runs an earlier build.
-        let older = text == crate::process_table::OLDER;
+        let older = text == crate::seams::OLDER;
         let running = version(text);
         if running.is_none() && !older {
             if role == Role::Indexer {

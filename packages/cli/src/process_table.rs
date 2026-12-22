@@ -9,7 +9,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use crate::errors::ProcessError;
-use crate::seams::StatusRow;
+use crate::seams::{OLDER, StatusRow};
 use crate::supervisor::{VERSION, at};
 
 /// The unit of the times in `/proc/<pid>/stat`: the kernel's `USER_HZ`, 100 on every
@@ -36,10 +36,6 @@ pub fn sample(pid: u32) -> Result<Sample, ProcessError> {
         from_ps(pid)
     }
 }
-
-/// The version of a process that started from this CLI's executable before the file was
-/// replaced: it runs an earlier build, and a restart is pending.
-pub const OLDER: &str = "older";
 
 /// Check the absolute launch path against this CLI's executable. The node's command line stays
 /// readable when it is undumpable. Use ctime so replacing the executable with a file that
