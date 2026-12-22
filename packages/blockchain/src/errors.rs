@@ -144,7 +144,7 @@ pub enum StartError {
     AnchorUnrecorded(#[from] crate::finality_anchor::Unrecorded),
     /// The stored block at the finality anchor's height is not the anchored block.
     #[error(
-        "The block at height {height} is not the finality anchor's block {id}: the start stops"
+        "The block at height {height} is not the finality anchor's block {id}: the start stops. The store left the chain this relay finalized, and a rollback below the anchor is refused: stop the relay, move <data>/database aside (keep finality-anchor.json) and start it again to sync from its peers, or put back a copy of the store that holds that block"
     )]
     AnchorBlock {
         /// The anchor's height.
@@ -154,7 +154,7 @@ pub enum StartError {
     },
     /// The stored block at the release checkpoint's height is not the checkpoint's block.
     #[error(
-        "the stored chain differs from the release checkpoint at height {height}: the start stops"
+        "the stored chain differs from the release checkpoint at height {height}: the start stops. Roll back below height {height} (`heartwood snapshot rollback --height {height}`) or resync: move <data>/database aside and start again"
     )]
     CheckpointMismatch {
         /// The checkpoint's height.
