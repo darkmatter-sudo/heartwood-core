@@ -16,7 +16,7 @@ use crate::doctor::registry::CheckInput;
 use crate::doctor::report::Basis::{Chain, Config, Log, Socket, System};
 use crate::doctor::report::Status::{Fail, Pass, Warn};
 use crate::doctor::report::{Fact, Finding};
-use crate::doctor::seams::{FileFacts, RoleState};
+use crate::doctor::seams::FileFacts;
 use crate::doctor::sources::logs::{LineKind as K, LogEvent, StartError as E};
 use crate::doctor::sources::procfs::TcpState;
 use crate::doctor::view::{NodeFile, Reason, Source, Unknown, View};
@@ -246,8 +246,8 @@ pub fn start_errors(input: &CheckInput<'_>) -> Vec<Finding> {
         let view = input.view;
         // A forger that keeps restarting fails each start as a stopped one does.
         let facts = view.process(Role::Forger)?;
-        let stopped = matches!(facts.state, RoleState::Stopped | RoleState::Errored);
-        let down = stopped || super::process::restarting(facts);
+        let lines = (K::ForgerStarted, K::ForgerManagerStarted);
+        let down = super::process::failing(view, Role::Forger, facts, lines);
         // Only the built-in supervisor writes the error capture: a forger that runs passes without
         // one, and a forger run by a unit or in a terminal writes its errors to the journal.
         let capture = match view.error_capture(Role::Forger) {

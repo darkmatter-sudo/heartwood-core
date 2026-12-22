@@ -164,6 +164,20 @@ fn failed(error: StartError, configured: bool) -> FakeView {
     view
 }
 
+/// A relay in `status` after `restarts` restarts and 40 s run, whose P2P port was in use at its
+/// earlier starts, with a log of `kinds`.
+fn relay_restarting(status: SupervisedStatus, restarts: u32, kinds: Vec<LineKind>) -> FakeView {
+    let in_use = StartError::P2pCannotListen {
+        port: Some(4001),
+        in_use: true,
+    };
+    let mut view = failed(in_use, true);
+    view.processes
+        .insert(Role::Relay, Ok(facts(status, restarts, 40)));
+    view.logs.insert(Role::Relay, Ok(log(kinds)));
+    view
+}
+
 /// A case of `relay.start-errors` for `error`.
 fn start_error(
     name: &'static str,
@@ -425,6 +439,38 @@ pub fn cases() -> Vec<Case> {
                 view.processes.insert(Role::Relay, Ok(facts(up, 13, 40)));
                 view
             },
+            RELAY,
+            Status::Fail,
+            "p2p-in-use",
+        ),
+        case(
+            "start: the relay keeps failing, waiting to start again",
+            "relay.start-errors",
+            relay_restarting(SupervisedStatus::Launching, 5, Vec::new()),
+            RELAY,
+            Status::Fail,
+            "p2p-in-use",
+        ),
+        case(
+            "start: the relay restarted, its newest start served",
+            "relay.start-errors",
+            relay_restarting(up, 13, vec![LineKind::RelayStarted, LineKind::RelayServing]),
+            RELAY,
+            Status::Pass,
+            "none",
+        ),
+        case(
+            "start: the relay restarted, served before its newest start only",
+            "relay.start-errors",
+            relay_restarting(
+                up,
+                13,
+                vec![
+                    LineKind::RelayStarted,
+                    LineKind::RelayServing,
+                    LineKind::RelayStarted,
+                ],
+            ),
             RELAY,
             Status::Fail,
             "p2p-in-use",
