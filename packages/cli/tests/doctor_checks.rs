@@ -1269,3 +1269,19 @@ fn the_installed_and_relay_advice_says_only_what_the_doctor_can_know() {
         }
     }
 }
+
+/// A forger attests through the first ready relay of its list only, so the advice for a relay
+/// that no other node holds as a peer says to put a reachable relay first, not to add one.
+#[test]
+fn the_advice_for_an_unreached_relay_says_to_put_a_reachable_relay_first() {
+    let docs = heartwood_cli::doctor::docs::docs().unwrap();
+    for id in ["net.reachable", "quorum.attestation"] {
+        let doc = docs.checks.iter().find(|doc| doc.id == id).unwrap();
+        let text = &doc.advice["unreached"];
+        assert!(!text.contains("as well"), "{id}: {text}");
+        assert!(
+            text.contains("first in the forgers' relays"),
+            "{id}: {text}"
+        );
+    }
+}
