@@ -426,10 +426,7 @@ mod tests {
         }
         bytes.extend_from_slice(&[0x80, 1, 9]);
         reader.buffer = bytes;
-        assert_eq!(
-            reader.next(1024).await,
-            Received::Binary(vec![7, 7, 7, 9])
-        );
+        assert_eq!(reader.next(1024).await, Received::Binary(vec![7, 7, 7, 9]));
         assert!(
             reader.drains <= 32,
             "the front of the buffer was drained {} times",
