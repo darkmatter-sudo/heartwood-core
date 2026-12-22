@@ -534,6 +534,19 @@ pub fn cases() -> Vec<Case> {
             &[(F, Status::Fail, "other")],
         ),
         case(
+            "start: the key file is open, the forger keeps restarting",
+            "forger.start-errors",
+            {
+                let mut view = captured(vec![open], RUNNING);
+                if let Some(Ok(facts)) = view.processes.get_mut(&Role::Forger) {
+                    facts.row.restarts = 27;
+                    facts.row.uptime = Some(std::time::Duration::from_secs(0));
+                }
+                view
+            },
+            &[(F, Status::Fail, "key-file-open")],
+        ),
+        case(
             "start: lines the doctor does not read, running now",
             "forger.start-errors",
             unread_capture(RUNNING),

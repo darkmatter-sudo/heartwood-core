@@ -10,7 +10,7 @@ use crate::doctor::report::{Advice, Fact, Finding, keys};
 use crate::doctor::seams::Subject::{self, Host, Relay};
 use crate::doctor::seams::{RoleState, subject_of};
 use crate::doctor::sources::logs::{CaptureWindow, LineKind, StartError};
-use crate::doctor::view::{Reason, Source, Unknown, View};
+use crate::doctor::view::{ProcessFacts, Reason, Source, Unknown, View};
 use crate::seams::Role;
 
 /// The input of a check.
@@ -137,7 +137,6 @@ fn role_finding(input: In<'_>, role: Role) -> Finding {
         Err(cause) => return Finding::unknown(input.id(), subject, &cause),
     };
     let (row, mut all) = (&facts.row, vec![("role", Fact::Word(role.name()))]);
-    let recent = row.uptime.is_some_and(|up| up < RESTART_WINDOW);
     let verdict = match facts.state {
         RoleState::Errored => (Fail, "errored"),
         RoleState::Stopped => (Fail, "not-running"),
@@ -146,7 +145,7 @@ fn role_finding(input: In<'_>, role: Role) -> Finding {
             (Warn, "unsupervised-forger")
         }
         RoleState::Running { supervised: false } => (Warn, "unsupervised"),
-        RoleState::Running { .. } if row.restarts >= RESTARTS && recent => {
+        RoleState::Running { .. } if restarting(facts) => {
             let minutes = row.uptime.map_or(0, |up| up.as_secs() / 60);
             all.extend([("restarts", int(row.restarts)), ("minutes", int(minutes))]);
             (Warn, "restarting")
@@ -154,6 +153,13 @@ fn role_finding(input: In<'_>, role: Role) -> Finding {
         RoleState::Running { .. } => (Pass, "running"),
     };
     fin(input, subject, (Process, verdict, all))
+}
+
+/// Whether the role runs but keeps restarting: [`RESTARTS`] or more, and it has run for less than
+/// [`RESTART_WINDOW`].
+pub(super) fn restarting(facts: &ProcessFacts) -> bool {
+    let recent = facts.row.uptime.is_some_and(|up| up < RESTART_WINDOW);
+    matches!(facts.state, RoleState::Running { .. }) && facts.row.restarts >= RESTARTS && recent
 }
 
 /// `process.core-role`: the role is not in this release.

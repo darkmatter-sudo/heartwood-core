@@ -249,8 +249,10 @@ pub fn signing_record(input: &CheckInput<'_>) -> Vec<Finding> {
 pub fn start_errors(input: &CheckInput<'_>) -> Vec<Finding> {
     about(input, |out| {
         let view = input.view;
-        let state = view.process(Role::Forger)?.state;
-        let down = matches!(state, RoleState::Stopped | RoleState::Errored);
+        // A forger that keeps restarting fails each start as a stopped one does.
+        let facts = view.process(Role::Forger)?;
+        let stopped = matches!(facts.state, RoleState::Stopped | RoleState::Errored);
+        let down = stopped || super::process::restarting(facts);
         // Only the built-in supervisor writes the error capture: a forger that runs passes without
         // one, and a forger run by a unit or in a terminal writes its errors to the journal.
         let capture = match view.error_capture(Role::Forger) {

@@ -140,7 +140,7 @@
       ],
       "rules": {
         "pass": "No start error in the error capture since the forger's last start, or the forger runs.",
-        "fail": "A start error (the key file, the signing record, an option or the configuration) while the forger is stopped or errored; or, while it is stopped or errored, lines in the error capture that the doctor does not read.",
+        "fail": "A start error (the key file, the signing record, an option or the configuration) while the forger is stopped or errored or keeps restarting (3 restarts or more, and less than 10 minutes run); or, then, lines in the error capture that the doctor does not read.",
         "unknown": "The error capture or the process table cannot be read, or the forger does not run and has no error capture: only the built-in supervisor writes one.",
         "skipped": "No forger runs on this host."
       },
