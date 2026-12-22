@@ -139,19 +139,22 @@ impl Ops {
 
 impl Lifecycle for Ops {
     fn check_start(&self, instance: &Instance) -> Result<(), ProcessError> {
-        // The unit's own command line runs, with the passphrase file it names.
+        let refused = |e: super::RoleError| ProcessError::Refused {
+            name: instance.name(),
+            reason: e.to_string(),
+        };
+        // The unit's own command line runs, with the passphrase file it names; the forger's
+        // signing record is read all the same.
         if let Some(unit) = systemctl::unit_of(instance)? {
-            return unit.check(instance, "start");
+            unit.check(instance, "start")?;
+            return super::check_record(instance).map_err(refused);
         }
         let argv = self.argv(instance)?;
         let flag = match instance.role {
             Role::Forger | Role::Core => "--passphrase-file",
             Role::Relay | Role::Indexer => "--relay-passphrase-file",
         };
-        super::start_checks(instance, &argv, Some(flag)).map_err(|e| ProcessError::Refused {
-            name: instance.name(),
-            reason: e.to_string(),
-        })
+        super::start_checks(instance, &argv, Some(flag)).map_err(refused)
     }
 
     fn stop(&self, instance: &Instance) -> Result<Stopped, ProcessError> {
