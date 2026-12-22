@@ -1767,7 +1767,10 @@ start the forger.
   started last (from the start time in its state file), and refuses with
   `both <relay> and <core> have state and neither has a start time: name one` when none has one.
   The others are said and left (`not started: <relay>: it cannot run beside <indexer>, started in
-  its place`).
+  its place`). A forger whose token's relay stays stopped so (an indexer runs or is taken in its
+  place) is left too, with `not started: <forger>: its relay <relay> stays stopped beside
+  <indexer>`; a token with no relay keeps its forger, which links to a relay elsewhere. No start
+  waits for an indexer's sync, which an indexer does not serve.
 - **Passphrases.** `start all` and `restart all` start a role with the command line its supervisor
   recorded, or its unit's. A forger or a core with sealed keys that recorded no `--passphrase-file`
   needs `--passphrase-file PATH`; a relay or an indexer with a sealed node key needs
@@ -2187,7 +2190,9 @@ without `--yes` it changes nothing (`no terminal to confirm on: pass --yes`).
 
 **Which roles it restarts.** For the selected tokens, `--restart` includes stopped roles known
 from a supervisor record or service unit. It uses the same relay and core selection as
-`start all --forger`. If the installed release is already current, it starts only stopped roles.
+`start all --forger`, and prints that plan's notes: each stopped role it leaves so, and why (such as
+`not started: <forger>: its relay <relay> stays stopped beside <indexer>`). If the installed release
+is already current, it starts only stopped roles.
 **Check that no other machine is forging with the same keys before using this flag.**
 
 The individual `--restart-<role>` flags and the interactive questions select running roles only.

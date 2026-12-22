@@ -440,7 +440,9 @@ impl Run {
         swap_back: &dyn Fn() -> Result<(), String>,
         say: &mut dyn FnMut(String),
     ) -> Result<Vec<String>, String> {
-        let mut chosen = self.choice()?;
+        let (mut chosen, notes) = self.choice()?;
+        // The roles `--restart` leaves stopped, and why: said even when nothing is restarted.
+        notes.into_iter().for_each(&mut *say);
         let current = new == self.target;
         if current {
             chosen.retain(|k| !k.running);
@@ -549,8 +551,9 @@ impl Run {
         Ok(names)
     }
 
-    /// The instances chosen by restart flags or individually at the terminal.
-    fn choice(&self) -> Result<Vec<Known>, String> {
+    /// The instances chosen by restart flags or individually at the terminal, and the notes of the
+    /// plan of `--restart`.
+    fn choice(&self) -> Result<(Vec<Known>, Vec<String>), String> {
         let u = &self.update;
         let flags = [
             (u.restart_relay, Role::Relay),
@@ -564,12 +567,13 @@ impl Run {
         if u.restart || !roles.is_empty() || u.no_restart || !ask {
             let all = u.restart;
             let restart = Restart { all, roles };
-            return update_run::chosen(&self.known, &restart).map_err(message);
+            return update_run::chosen_noted(&self.known, &restart).map_err(message);
         }
-        Ok(update_run::chosen_by(&self.known, |instance| {
+        let chosen = update_run::chosen_by(&self.known, |instance| {
             let question = format!("restart {} on the new binary?", instance.name());
             stdin().confirm(&question) == Some(true)
-        }))
+        });
+        Ok((chosen, Vec::new()))
     }
 
     /// Refuse a release whose version the version floor in force on this network refuses; without

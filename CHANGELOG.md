@@ -34,6 +34,8 @@
 - **A milestones file by height that sets a different `activeValidators` in a later entry is now refused at load** (`active_validators_changed`), as a file by slot already was. An operator with such a file sets the first entry's value in every entry that names the key, or removes the key from the later entries, before starting the new release. The published testnet file sets the key once and is not affected.
 - On a chain counted by slot, a relay now counts the attestation of the previous round from a validator that waited for a seat in that round, as it already did for a seated one. Before, a newly seated validator was missing from the forging gate of other relays until its attestation of the new round arrived.
 
+- `start all --forger` and `heartwood update --restart` no longer start a forger whose token's relay stays stopped because an indexer runs, or ran last and is started in its place: the forger is left with `not started: <forger>: its relay <relay> stays stopped beside <indexer>`, as beside a core. A token with no relay keeps its forger. No plan waits for an indexer's sync any more, and `update --restart` now prints the notes of its plan.
+
 ## v0.2.0-testnet.1
 
 - Upgrade all testnet nodes before height 36,000. Protocol 3 and a minimum peer version of 0.2.0 take effect at that height.
