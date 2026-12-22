@@ -479,10 +479,18 @@ pub fn cases() -> Vec<Case> {
 
     // forger.start-errors
     let open = StartError::KeyFileTooOpen { mode: 0o644 };
-    let mut no_capture = view();
-    no_capture.captures.insert(
+    // Only the built-in supervisor writes the error capture: a forger run by a unit or in a
+    // terminal has none.
+    let no_capture = |state| {
+        let mut view = captured(Vec::new(), state);
+        let missing = unknown(Source::ErrorCapture, Reason::Missing);
+        view.captures.insert(Role::Forger, Err(missing));
+        view
+    };
+    let mut unreadable = captured(Vec::new(), RoleState::Stopped);
+    unreadable.captures.insert(
         Role::Forger,
-        Err(unknown(Source::ErrorCapture, Reason::Missing)),
+        Err(unknown(Source::ErrorCapture, Reason::Denied)),
     );
     cases.extend([
         absent("start: no forger on this host", "forger.start-errors"),
@@ -532,9 +540,21 @@ pub fn cases() -> Vec<Case> {
             &[(F, Status::Pass, "none")],
         ),
         case(
+            "start: no capture, the forger runs",
+            "forger.start-errors",
+            no_capture(RUNNING),
+            &[(F, Status::Pass, "none")],
+        ),
+        case(
+            "start: no capture, the forger is down",
+            "forger.start-errors",
+            no_capture(RoleState::Stopped),
+            &[(F, Status::Unknown, "no-capture")],
+        ),
+        case(
             "start: the capture unreadable",
             "forger.start-errors",
-            no_capture,
+            unreadable,
             &[(F, Status::Unknown, "unknown")],
         ),
     ]);
