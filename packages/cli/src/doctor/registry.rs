@@ -210,7 +210,7 @@ pub static ENTRIES: [CheckEntry; 47] = [
     CheckEntry { id: "forger.link-history", area: Area::Forger, subjects: &[FORGER], sources: &[S::ForgerLog, S::Sockets], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::forger::link_history },
     CheckEntry { id: "forger.one-key-one-forger", area: Area::Forger, subjects: &[FORGER], sources: &[S::ForgerLog, S::Config], statuses: &[U, K], profiles: DEFAULT, run: checks::forger::one_key_one_forger },
     CheckEntry { id: "forger.signing-record", area: Area::Forger, subjects: &[FORGER], sources: &[S::SigningRecord, S::Files, S::ForgerLog], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::forger::signing_record },
-    CheckEntry { id: "forger.start-errors", area: Area::Forger, subjects: &[FORGER], sources: &[S::ErrorCapture, S::Process], statuses: &[P, F, U, K], profiles: DEFAULT, run: checks::forger::start_errors },
+    CheckEntry { id: "forger.start-errors", area: Area::Forger, subjects: &[FORGER], sources: &[S::ErrorCapture, S::ForgerLog, S::Process], statuses: &[P, F, U, K], profiles: DEFAULT, run: checks::forger::start_errors },
     // Attestation and quorum.
     CheckEntry { id: "quorum.forging-allowed", area: Area::Quorum, subjects: &[FORGER], sources: &[S::ForgerLog, S::Config, S::Process], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::quorum::forging_allowed },
     CheckEntry { id: "quorum.attestation", area: Area::Quorum, subjects: &[FORGER, RELAY], sources: &[S::ForgerLog, S::RelayLog, S::Sockets, S::Process, S::Config], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::quorum::attestation },

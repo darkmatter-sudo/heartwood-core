@@ -1189,8 +1189,11 @@ when they start, once:
   not in the background; `forger start` (and `core start`) opens each encrypted key file of the
   forger once the same way, and reads its signing record, so that a wrong passphrase or a record that
   does not read is refused by the command and not by a forger the supervisor would start again and
-  again. The supervisor restarts the node with the same flag. A restart without a terminal and
-  without the file fails with a message that names both.
+  again. For a role under the built-in supervisor, `forger restart`, `core restart`, `restart all`,
+  `start all --forger` and `update` make the same checks before they stop anything; the record is
+  only read, never tidied, since the running forger may be writing it. The supervisor restarts the
+  node with the same flag. A restart without a terminal and without the file fails with a message
+  that names both.
 - The core role takes `--passphrase-file` too (`core run`, `core start`) and asks once for the relay's
   node key and the forger's key files.
 - There is no environment variable and no flag that carries the passphrase itself.

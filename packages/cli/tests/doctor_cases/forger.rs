@@ -126,6 +126,20 @@ fn captured(errors: Vec<StartError>, state: RoleState) -> FakeView {
     view
 }
 
+/// A forger in `state` after 4 restarts and 20 s run, whose signing record did not read at its
+/// earlier starts, with a log of `kinds`.
+fn forger_restarting(state: RoleState, kinds: Vec<LineKind>) -> FakeView {
+    let mut view = captured(vec![StartError::SigningRecordInvalid], state);
+    if let Some(Ok(facts)) = view.processes.get_mut(&Role::Forger) {
+        facts.row.restarts = 4;
+        facts.row.uptime = Some(std::time::Duration::from_secs(20));
+    }
+    let mut log = super::process::log(kinds);
+    log.role = Role::Forger;
+    view.logs.insert(Role::Forger, Ok(log));
+    view
+}
+
 /// A forger in `state` whose error capture holds a line the doctor does not read.
 fn unread_capture(state: RoleState) -> FakeView {
     let mut view = captured(Vec::new(), state);
@@ -561,6 +575,50 @@ pub fn cases() -> Vec<Case> {
                 view
             },
             &[(F, Status::Fail, "key-file-open")],
+        ),
+        case(
+            "start: the record does not read, the forger waits to start again",
+            "forger.start-errors",
+            forger_restarting(RoleState::Starting, Vec::new()),
+            &[(F, Status::Fail, "record-invalid")],
+        ),
+        case(
+            "start: the forger restarted, its newest start forges",
+            "forger.start-errors",
+            forger_restarting(
+                RUNNING,
+                vec![LineKind::ForgerStarted, LineKind::ForgerManagerStarted],
+            ),
+            &[(F, Status::Pass, "none")],
+        ),
+        case(
+            "start: the forger restarted, its newest start not yet forging",
+            "forger.start-errors",
+            forger_restarting(
+                RUNNING,
+                vec![
+                    LineKind::ForgerStarted,
+                    LineKind::ForgerManagerStarted,
+                    LineKind::ForgerStarted,
+                ],
+            ),
+            &[(F, Status::Fail, "record-invalid")],
+        ),
+        case(
+            "start: the forger restarted, no line since its newest start",
+            "forger.start-errors",
+            {
+                let mut view = forger_restarting(
+                    RUNNING,
+                    vec![LineKind::ForgerStarted, LineKind::ForgerManagerStarted],
+                );
+                if let Some(Ok(facts)) = view.processes.get_mut(&Role::Forger) {
+                    let supervisor = facts.supervisor.as_mut().unwrap();
+                    supervisor.started_at_ms = Some(NOW_MS - 10_000);
+                }
+                view
+            },
+            &[(F, Status::Fail, "record-invalid")],
         ),
         case(
             "start: lines the doctor does not read, running now",

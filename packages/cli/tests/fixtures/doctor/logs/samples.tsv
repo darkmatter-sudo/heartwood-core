@@ -1,5 +1,6 @@
 # role, level, kind and message (without its trailing emoji) of one sample line each
 relay	info	RelayStarted	Heartwood Core 4.3.1-heartwood.0.1.0: a relay of solar on testnet
+relay	info	RelayServing	The relay is serving at 127.0.0.1:4002 (node id abababababababababababababababababababababababababababababababab)
 relay	info	InSync	Blockchain 100% in sync
 relay	info	ForkRecoveryStarted	Starting fork recovery
 relay	warning	ForkDetected	Fork detected - rolling back 3 blocks to fork at height 1,234 (192.0.2.7: 2, 192.0.2.8: 1)

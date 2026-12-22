@@ -61,7 +61,8 @@ pub fn run_core(run: &CoreRun) -> Result<(), CoreError> {
 }
 
 /// The forger of the core role `relay`, checked by the forger's rules before the relay's side
-/// starts: its key file, opened with `passphrase_file` when one is given.
+/// starts: its key file, opened with `passphrase_file` when one is given, `--never-signed` and its
+/// signing record.
 fn check_forger(
     relay: &crate::config::RelayConfig,
     passphrase_file: Option<&std::path::Path>,
@@ -78,6 +79,8 @@ fn check_forger(
     let held: Vec<_> = loaded.iter().map(|validator| validator.address).collect();
     let hrp = forger.crypto.network.hrp;
     super::forger::never_signed(forger.never_signed.as_deref(), &held, hrp)?;
+    // So is a signing record that does not read, which would end the core once the relay is up.
+    super::forger::check_record(dir, &forger.base.paths.data, network)?;
     Ok(())
 }
 
@@ -90,11 +93,9 @@ mod tests {
     use super::*;
     use crate::app::testing::Tree;
 
-    /// A `--never-signed` address that the core's key file does not hold is refused by the checks
-    /// made before the relay and its API start, as the forger's own start refuses it.
-    #[test]
-    fn a_never_signed_address_the_core_does_not_hold_is_refused_before_the_relay_starts() {
-        let tree = Tree::new("core-never-signed");
+    /// A core role of `name`, with the validator `held` in its forger's key file.
+    fn core(name: &str, held: &str) -> (Tree, crate::config::RelayConfig) {
+        let tree = Tree::new(name);
         let app: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(tree.config().join("app.json")).unwrap())
                 .unwrap();
@@ -108,14 +109,22 @@ mod tests {
             "forger": {"plugins": forger},
         });
         std::fs::write(tree.config().join("app.json"), app.to_string()).unwrap();
-        let held = Address::from_bytes([1; 32]).to_text(Hrp::Tice);
         let flags = config_forger::ValidatorFlags {
-            address: Some(held.clone()),
+            address: Some(held.to_owned()),
             consensus_seed: Some("0b".repeat(32)),
             ..config_forger::ValidatorFlags::default()
         };
         config_forger::write(&tree.config(), &[flags], false).unwrap();
-        let mut relay = tree.load_as(Role::Core);
+        let relay = tree.load_as(Role::Core);
+        (tree, relay)
+    }
+
+    /// A `--never-signed` address that the core's key file does not hold is refused by the checks
+    /// made before the relay and its API start, as the forger's own start refuses it.
+    #[test]
+    fn a_never_signed_address_the_core_does_not_hold_is_refused_before_the_relay_starts() {
+        let held = Address::from_bytes([1; 32]).to_text(Hrp::Tice);
+        let (_tree, mut relay) = core("core-never-signed", &held);
         check_forger(&relay, None).unwrap();
         relay.never_signed = Some(vec![held]);
         check_forger(&relay, None).unwrap();
@@ -124,5 +133,26 @@ mod tests {
         let refused = check_forger(&relay, None).unwrap_err().to_string();
         assert!(refused.contains(&other), "{refused}");
         assert!(refused.contains("does not hold"), "{refused}");
+    }
+
+    /// A signing record that does not read is refused by the checks made before the relay and its
+    /// API start, and not by the core's forger once they are up.
+    #[test]
+    fn a_signing_record_that_does_not_read_is_refused_before_the_relay_starts() {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let held = Address::from_bytes([1; 32]).to_text(Hrp::Tice);
+        let (_tree, relay) = core("core-record", &held);
+        let data = relay.forger().unwrap().base.paths.data.clone();
+        for layout in ["signing-record-by-validator", "signing-record-by-key"] {
+            let dir = data.join("forger").join(layout);
+            let mut made = std::fs::DirBuilder::new();
+            made.recursive(true).mode(0o700).create(&dir).unwrap();
+            check_forger(&relay, None).unwrap();
+            let file = dir.join(format!("{}.json", "00".repeat(32)));
+            std::fs::write(&file, "{}").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let refused = check_forger(&relay, None).unwrap_err().to_string();
+        assert!(refused.contains("its mode is 644"), "{refused}");
     }
 }

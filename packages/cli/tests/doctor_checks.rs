@@ -1239,6 +1239,13 @@ fn the_error_capture_of_a_restarting_role_is_read_from_before_its_last_start() {
     assert_eq!(capture_since(&with(13, 2)), Some(started - 600_000));
     assert_eq!(capture_since(&with(1, 2)), Some(started));
     assert_eq!(capture_since(&with(13, 3_600)), Some(started));
+    // A role that fails at once is starting nearly all the time, between pauses of up to a minute.
+    let mut launching = with(3, 0);
+    launching.state = heartwood_cli::doctor::seams::role_state(SupervisedStatus::Launching);
+    launching.row.uptime = None;
+    assert_eq!(capture_since(&launching), Some(started - 600_000));
+    launching.row.restarts = 2;
+    assert_eq!(capture_since(&launching), Some(started));
     let mut none = with(13, 2);
     none.supervisor = None;
     assert_eq!(capture_since(&none), None);
