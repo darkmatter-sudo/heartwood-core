@@ -792,7 +792,8 @@ impl Drop for Index {
 /// fits an empty index (the start halts as `behind_store`), so both directories go. The data
 /// directory also holds the forger's signing record, which stays: the message names the two
 /// directories (`<data>/indexer`, `<data>/database`) and nothing else. The directories do not depend
-/// on the role, so a relay or core of the same token keeps its store in that `<data>/database`.
+/// on the role, so a relay or core of the same token keeps its store in that `<data>/database`: the
+/// message says that the way out is only for an indexer whose token is its own.
 fn way_out(found: &str, file: &Path, expected: &u32) -> String {
     if *expected == sealing::VERSION {
         return ": stop the indexer and upgrade its primary database before the index".to_owned();
@@ -815,7 +816,9 @@ fn way_out(found: &str, file: &Path, expected: &u32) -> String {
             format!(
                 ": it is not converted; stop the indexer, delete {dirs} and nothing else in the data \
                  directory (the forger's signing record is kept there), and start it again to index \
-                 the chain from its relay"
+                 the chain from its relay. Do this only for an indexer whose token is its own: a \
+                 relay or core of the same token keeps its store in that same database directory, \
+                 and deleting it deletes that store too"
             )
         }
         Ok(_) => ": it was written by a newer indexer".to_owned(),
