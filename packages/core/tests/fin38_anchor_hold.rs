@@ -290,6 +290,44 @@ fn snapshot_rollback_is_refused_on_a_network_that_does_not_enforce_finality_whil
     assert!(!file.exists());
 }
 
+/// The operator's rollback removes at most `databaseRollback.maxBlockRewind` blocks: a plan that
+/// removes more is refused with the bound's words and deletes nothing; at the bound it is made.
+#[test]
+fn snapshot_rollback_removes_no_more_blocks_than_the_configured_bound() {
+    let scratch = Scratch::new("core-rollback-bound");
+    let net = Arc::new(Net::with_milestones(4, 2, milestones(false)));
+    let (blocks, _) = honest_chain(&net, thirteen_slots());
+    let node = start(&net, &scratch);
+    feed(&node.handle(), &node.handle(), &blocks);
+    let tip = node.handle().status().expect("a status").height;
+    node.stop().expect("a clean stop");
+    let request = (Some(i64::from(tip - 3)), None);
+    let plan = {
+        let store = scratch.open();
+        rollback::plan_on(store.database(), request, tip, &net.milestones).expect("a plan")
+    };
+    let removed = tip - plan.target;
+    let chain = (
+        net.chain_scope.chain.chain_id,
+        Some(net.pinned.genesis_hash),
+    );
+    let mut lines = Vec::new();
+    let mut log = |level, line| lines.push((level, line));
+    let mut bounded = |rewind: u32| {
+        let request = (request, rewind);
+        snapshot::guarded(&scratch.dir, chain, &net.milestones, request, &mut log, None)
+    };
+    assert_eq!(bounded(removed - 1), Ok(false));
+    assert_eq!(chain_in(&scratch).0, tip);
+    assert_eq!(bounded(removed), Ok(true));
+    assert_eq!(chain_in(&scratch).0, plan.target);
+    let refusal = format!(
+        "The rollback is refused: it removes {removed} blocks, more than databaseRollback.maxBlockRewind ({}) of the heartwood-blockchain entry in app.json allows; raise it there for a longer rollback",
+        removed - 1
+    );
+    assert_eq!(lines[2], (Level::Error, refusal), "{lines:?}");
+}
+
 /// A relay's node on the store of `scratch` (the anchor file of its data directory read and
 /// written) whose configuration holds `milestones` instead of the ones `net` was forged under.
 fn start_configured(
@@ -664,7 +702,7 @@ fn a_missed_activation_is_offered_only_for_a_safe_plan_and_needs_separate_consen
             &scratch.dir,
             chain,
             entries,
-            (None, None),
+            ((None, None), u32::MAX),
             &mut |_, _| {},
             Some(answer),
         )

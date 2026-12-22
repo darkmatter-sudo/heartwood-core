@@ -2326,7 +2326,10 @@ These are for recovery only, and act on the relay. None of them touches the forg
   makes the command refuse too, naming the file. While a marker of an owed anchor write is there
   (`<data>/finality-anchor.owed` or `<data>/database/finality-anchor.owed`, below), or a marker's place cannot be
   looked at or a marker cannot be read, the command refuses, whatever the target, before it reads the anchor
-  file.
+  file. Last, a rollback that removes more blocks than `databaseRollback.maxBlockRewind` of the relay's
+  `heartwood-blockchain` entry in `app.json` allows (10,000 by default) is refused before anything is deleted:
+  `The rollback is refused: it removes <n> blocks, more than databaseRollback.maxBlockRewind (<max>) ...`;
+  raise the bound there for a longer rollback. The same bound holds for a rollback that `heartwood update` offers.
   Both `snapshot rollback` and `state clear` keep the applied milestone entries at or below the tip they leave. On
   a relay that enforces finality the next start compares them with `crypto/milestones.json` and refuses to start
   when an entry at or below that tip has changed, naming its height; an entry above it may change. Both commands

@@ -298,11 +298,12 @@ fn every_call_that_lowers_the_stored_chain_is_named_with_its_guard() {
 }
 
 /// The operator's command as it judges a request and deletes only a plan that was judged: the
-/// judgement is one call, its verdict is the value matched, and the store's rollback is reached
-/// only on its `Ok`. Both the operator's request and the offer from the verified release enter
+/// judgement is one call, then the bound of `databaseRollback.maxBlockRewind`, its verdict is the
+/// value matched, and the store's rollback is reached only on its `Ok`. Both the operator's request and the offer from the verified release enter
 /// `guarded` with the instance's data directory, chain id and genesis hash. The store must match
 /// both identifiers. An offer also requires confirmation after judgement and before writing.
 const JUDGED: &str = "let guarded = rollback::plan_judged(&snapshot, request, current, milestones, data, chain); \
+    let guarded = guarded.and_then(|plan| rollback::within_bound(plan, rewind)); \
     let refused = match guarded { Ok(plan) => {";
 
 /// That judgement as it is written in the rollback module, in its order: the first milestone
@@ -335,8 +336,10 @@ fn the_operator_rollback_compares_the_first_entry_and_judges_the_anchor_before_i
     assert_eq!(code.matches("rollback::plan_judged(").count(), 1);
     assert!(code.contains("let data = &instance.paths.data;"));
     assert!(code.contains("let chain = (files.network.chain_id, files.network.genesis_hash);"));
-    assert!(code.contains("guarded(data, chain, &files.milestones, request, &mut log, offer)"));
-    assert!(code.contains("guarded(data, chain, milestones, request, log, None)"));
+    assert!(code.contains(
+        "guarded(data, chain, &files.milestones, (request, rewind), &mut log, offer)"
+    ));
+    assert!(code.contains("guarded(data, chain, milestones, (request, rewind), log, None)"));
     assert!(code.contains(
         "let Some(genesis) = genesis_hash .filter(|id| meta.is_some_and(|m| m.chain_id == chain_id && m.genesis_id == *id)) else {"
     ));

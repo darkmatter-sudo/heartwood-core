@@ -176,6 +176,18 @@ pub enum RollbackRefusal {
         /// The system's error.
         reason: String,
     },
+    /// The rollback would remove more blocks than the relay's bound allows.
+    #[error(
+        "The rollback is refused: it removes {blocks} blocks, more than databaseRollback.maxBlockRewind ({max}) of the heartwood-blockchain entry in app.json allows; raise it there for a longer rollback"
+    )]
+    TooFar {
+        /// The stored tip.
+        current: u32,
+        /// The blocks the plan removes.
+        blocks: u32,
+        /// The bound.
+        max: u32,
+    },
     /// The store's applied first milestone entry is not the configured one, or the store holds
     /// none: the start would refuse it too.
     #[error("The rollback is refused: {0}")]
@@ -197,7 +209,8 @@ impl RollbackRefusal {
             RollbackRefusal::BelowAnchor { current, .. }
             | RollbackRefusal::AnchorFile { current, .. }
             | RollbackRefusal::AnchorOwed { current, .. }
-            | RollbackRefusal::AnchorUnknown { current, .. } => vec![
+            | RollbackRefusal::AnchorUnknown { current, .. }
+            | RollbackRefusal::TooFar { current, .. } => vec![
                 (Level::Info, START.to_owned()),
                 (Level::Info, last_height(*current)),
                 (Level::Error, self.to_string()),
@@ -315,6 +328,16 @@ pub fn plan_judged(
     let plan = plan_on(database, request, current, milestones)?;
     let plan = unless_anchor_owed(plan, data)?;
     judge(plan, milestones, data, chain)
+}
+
+/// `plan` within the relay's bound `max` (`databaseRollback.maxBlockRewind`): a rollback that removes
+/// more blocks is refused before anything is deleted.
+pub fn within_bound(plan: RollbackPlan, max: u32) -> Result<RollbackPlan, RollbackRefusal> {
+    let blocks = plan.current.saturating_sub(plan.target);
+    match blocks > max {
+        true => Err(RollbackRefusal::TooFar { current: plan.current, blocks, max }),
+        false => Ok(plan),
+    }
 }
 
 /// The line of the stored tip, logged before the rollback looks up its target.

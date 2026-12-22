@@ -5,7 +5,8 @@
 /// The database rollback's bounds (`databaseRollback`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DatabaseRollback {
-    /// The most blocks a rollback rewinds (`maxBlockRewind`).
+    /// The most blocks a rollback rewinds (`maxBlockRewind`): `snapshot rollback` refuses a
+    /// longer one ([`crate::rollback::within_bound`]).
     pub max_block_rewind: u32,
     /// The blocks removed per step (`steps`).
     pub steps: u32,
