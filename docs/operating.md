@@ -1565,6 +1565,10 @@ attestation. On an earlier release a relay with no list refuses the
 link of a validator that no round seats: put `validators.json` in that relay's configuration directory
 until the relay is upgraded. The refusal is logged once a request as "A forger link from ... was
 refused: the key is not the consensus key of a registered validator that has not resigned for good".
+A relay that refuses the forger's hello itself (a key of no registered validator,
+`validator_key_mismatch`; another network, `chain_id_mismatch` or `genesis_mismatch`) logs it at
+debug level only, as "Refused the hello of ...: <code>". The forger names it: "The relay at ... refused
+the link of validator ...: <code>", a warning at most once in five minutes for each relay and key.
 
 ### Bans, scores and limits by address, by node id and by block of addresses
 
@@ -1658,8 +1662,11 @@ To fix it, do one of these:
   the host firewall, and on a home connection forward the same outside port to it. Test the port from
   another machine, not from the relay's own host. Once the port answers, the nodes the relay sends
   requests to ping it back, hold it as a peer and ask for its status, usually within minutes.
-- Or link the forger to a second relay that is reachable as well (the forger's `relays`, section 9;
-  layout B of [hardening.md](hardening.md)), so that the attestation is served from there.
+- Or list a relay that is reachable first in the forger's `relays` (section 9; layout B of
+  [hardening.md](hardening.md)), so that the attestation is served from there. Each of the forger's
+  attesters serves the first relay of that list that is ready, as the slot loop does: a reachable
+  relay listed after this one serves no attestation while this one is up, and listing it first also
+  moves the forger's block calls to it.
 - A private relay behind sentries (above) is held as a peer by its sentries, which pass its
   attestations on; it does not warn while they ask for its status.
 
@@ -1849,7 +1856,10 @@ start the forger.
   started last (from the start time in its state file), and refuses with
   `both <relay> and <core> have state and neither has a start time: name one` when none has one.
   The others are said and left (`not started: <relay>: it cannot run beside <indexer>, started in
-  its place`).
+  its place`). A forger whose token's relay stays stopped so (an indexer runs or is taken in its
+  place) is left too, with `not started: <forger>: its relay <relay> stays stopped beside
+  <indexer>`; a token with no relay keeps its forger, which links to a relay elsewhere. No start
+  waits for an indexer's sync, which an indexer does not serve.
 - **Passphrases.** `start all` and `restart all` start a role with the command line its supervisor
   recorded, or its unit's. A forger or a core with sealed keys that recorded no `--passphrase-file`
   needs `--passphrase-file PATH`; a relay or an indexer with a sealed node key needs
@@ -2152,8 +2162,9 @@ release it was started from. A forger left on the previous release across an act
 the round: the relay compares the protocol version that the forger's hello states for the block after
 its tip with its own, and from the block before the activation answers the round with
 `incompatible_protocol` ([wire.md](spec/wire.md), "The forger link"). The forger writes one warning,
-"The relay refused the round", for as long as the refusal lasts and signs nothing on a refused round;
-a forger of a release before that check logs the answer as a failed request in every slot. The cure
+"The relay refused the round", for as long as the refusal lasts and signs nothing on a refused round
+(a failed attestation poll, "Attestation: ...", is written at most once a minute for each key while
+its text stays the same); a forger of a release before that check logs the answer as a failed request in every slot. The cure
 is the order above: stop the forger and the relay, replace the binary of both, start the relay, wait
 for sync, start the forger. A forger of the same release as its relay is served at every height: the
 relay judges it by the hello its link was made with, which names the first activation above the tip
@@ -2262,6 +2273,20 @@ heartwood update --network testnet --reinstall             download, check and i
     or replaced since it started, a file in a directory of the system's package manager (`/usr/bin`,
     `/bin` and the like) and a directory you cannot write to are refused.
 
+**An indexer: before the update to index schema 8.** The updater checks each chain store
+(`<data>/database/blockchain.db`), never an indexer's index (`<data>/indexer/index.sqlite`), and the
+updater that installs a release is the one already installed. A release that reads index schema 8 (9
+with sealed history) refuses an index of an earlier version at the indexer's start, and nothing
+names it before. On a host with an indexer, before the update to such a release from one that
+writes an earlier schema (`v0.2.0-testnet.1` writes schema 6): stop the indexer
+(`heartwood indexer stop --token <token> --network <network>`), delete `<data>/indexer` and
+`<data>/database` of the indexer's instance and nothing else, then run `heartwood update`. The
+indexer's next start rebuilds its history from its relay. `<data>` is the data directory of the
+indexer's instance (section 4; `heartwood env paths --token <token> --network <network>` prints
+it). Do this for an indexer whose token is its own, so that no relay, core or forger shares that
+directory: the directories of an instance do not depend on its role, and a relay or core of the
+same token keeps its store in the same `<data>/database`.
+
 Then it prints `update <installed> -> <tag> (signed by the primary release key)`, the processes that
 use the binary and that it will not restart (`also uses this binary, not restarted: pid ...`), and
 `restart: <names>`, and asks `go on?` unless `--yes` or `--force` is given. Without a terminal and
@@ -2269,10 +2294,13 @@ without `--yes` it changes nothing (`no terminal to confirm on: pass --yes`).
 
 **Which roles it restarts.** For the selected tokens, `--restart` includes stopped roles known
 from a supervisor record or service unit. It uses the same relay and core selection as
-`start all --forger`. If the installed release is already current, it starts only stopped roles.
+`start all --forger`, and prints that plan's notes: each stopped role it leaves so, and why (such as
+`not started: <forger>: its relay <relay> stays stopped beside <indexer>`). If the installed release
+is already current, it starts only stopped roles.
 **Check that no other machine is forging with the same keys before using this flag.**
 
 The individual `--restart-<role>` flags and the interactive questions select running roles only.
+A role flag also restarts its running role when the installed release is already current.
 Choosing a relay or core also restarts its own running forger. Unselected stopped forgers stay
 stopped. Without a restart flag, the terminal asks about each running instance separately.
 With `--yes` alone or with `--no-restart`, the updater restarts nothing.
@@ -2296,7 +2324,10 @@ mode 0755) and synced; the old file is kept as `heartwood.prev` in the same dire
 so a process still running from it is untouched, or a copy). All profiles using this binary share
 `<binary>.d/update/installed.json`, which records the installed tag, the previous tag, the SHA-256
 of both files and the time. The updater then renames the new file over the path. If preparation
-fails before that rename, the earlier rollback file and record stay available. Unit files that
+fails before that rename, the earlier rollback file and record stay available; after it, they are
+kept aside (`.heartwood.saved.<pid>`) until the run ends, and a failed restart that puts
+`heartwood.prev` back puts them back too, so `heartwood update --rollback` then still brings back
+the release before. Unit files that
 name the path need no change. An update stopped before its end (a kill, a power loss) can leave
 temporary files named after its process beside the binary (`.heartwood.new.<pid>`,
 `.heartwood.prev.<pid>`, `.heartwood.saved.<pid>` and the like). The next `heartwood update`
@@ -2709,8 +2740,10 @@ the round or pending for the next, of a validator that has not resigned for good
   link to the relay and the relay's load.
 - The forging gate (a local liveness rule, not a consensus rule): a forger forges only when its relay
   counts at least 27 of the 53 seated validators online through valid attestations. The forger
-  writes "The relay's quorum does not allow forging" at debug level only, one line a slot; at a
-  higher log level the line is not there. If too few are online, check the relay's peers (as for a
+  writes "The relay's quorum does not allow forging" at debug level, one line a slot, and one warning
+  "The relay ... does not allow forging now" for each run of such attempts. After two such attempts
+  in a row it takes the next relay in its `relays` that is ready, as for a relay out of sync; with no
+  other relay ready it stays. If too few are online, check the relay's peers (as for a
   relay that does not sync, above) and that your own validators' attestations are made (a validator
   that waits for a seat attests through any relay that admits its link, section 8):
   `heartwood doctor` has the `quorum.*` checks.

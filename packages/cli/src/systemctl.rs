@@ -72,8 +72,9 @@ fn manager(scope: Scope) -> Manager {
 }
 
 /// The values of the `<key>=` lines systemd reads for the unit whose file is `file`, each with its
-/// file, in order: the file, then its drop-ins (`drop_ins`). An empty value is kept, for the
-/// caller to read as systemd does for that key.
+/// file, in order: the file, then its drop-ins (`drop_ins`). As systemd reads them, space around
+/// the key and the value is dropped and folded lines are joined (`joined_lines`). An empty value
+/// is kept, for the caller to read as systemd does for that key.
 pub fn unit_lines(
     file: &Path,
     listed: &[PathBuf],
@@ -82,13 +83,34 @@ pub fn unit_lines(
     let mut lines = Vec::new();
     for path in std::iter::once(file.to_path_buf()).chain(drop_ins(file, listed)) {
         let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let values = text.lines().filter_map(|line| {
-            let value = line.trim_start().strip_prefix(key)?.strip_prefix('=')?;
-            Some((path.clone(), value.to_owned()))
+        let values = joined_lines(&text).into_iter().filter_map(|line| {
+            let (name, value) = line.split_once('=')?;
+            (name.trim() == key).then(|| (path.clone(), value.trim().to_owned()))
         });
         lines.extend(values);
     }
     Ok(lines)
+}
+
+/// The lines of a unit file as systemd reads them: a comment line (`#` or `;` first) is skipped,
+/// inside a folded line too, and its own last `\` folds nothing; a line that ends in a `\` that
+/// is not escaped is joined to the next, the `\` read as a space.
+fn joined_lines(text: &str) -> Vec<String> {
+    let (mut lines, mut folded) = (Vec::new(), None::<String>);
+    for line in text.lines() {
+        if line.trim_start().starts_with(['#', ';']) {
+            continue;
+        }
+        let mut line = folded.take().unwrap_or_default() + line;
+        if (line.len() - line.trim_end_matches('\\').len()) % 2 == 1 {
+            line.pop();
+            folded = Some(line + " ");
+            continue;
+        }
+        lines.push(line);
+    }
+    lines.extend(folded);
+    lines
 }
 
 /// The service units the unit whose file is `file` says it `Wants=`, its drop-ins (`listed` and
