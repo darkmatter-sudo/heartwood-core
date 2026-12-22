@@ -420,7 +420,7 @@ impl P2pServer {
         let ip = ip.to_canonical();
         self.shared
             .ban_hammer
-            .ban(ip, reason, self.shared.clock.now_ms());
+            .ban(ip, reason, self.shared.clock.monotonic_ms());
     }
 
     /// A block that `source` posted was refused by the node for a fault no honest peer makes
@@ -432,7 +432,7 @@ impl P2pServer {
     /// forger's addresses are never scored or banned. The caller need not be a peer the node
     /// holds.
     pub fn offend_refused_body(&self, source: &Source) -> Sanction {
-        let now = self.shared.clock.now_ms();
+        let now = self.shared.clock.monotonic_ms();
         let offence = Offence::Refused;
         let reason = controllers::VALIDATION_FAILED;
         self.shared.ban_hammer.offend(source, offence, reason, now)
@@ -457,14 +457,14 @@ impl P2pServer {
     /// Ban the node `id` for `reason` from now: a connection whose handshake verifies its key is
     /// refused before the HTTP upgrade until the ban ends.
     pub fn ban_node(&self, id: [u8; 32], reason: &str) {
-        let now = self.shared.clock.now_ms();
+        let now = self.shared.clock.monotonic_ms();
         self.shared.ban_hammer.ban_node_id(id, reason, now);
     }
 
     /// Ban the subnet of `ip` (its /24, or its /64 of IPv6) for `reason` from now: its new
     /// connections are refused at accept time until the ban ends.
     pub fn ban_subnet(&self, ip: IpAddr, reason: &str) {
-        let now = self.shared.clock.now_ms();
+        let now = self.shared.clock.monotonic_ms();
         (self.shared.ban_hammer).ban_subnet(ip.to_canonical(), reason, now);
     }
 
@@ -565,7 +565,7 @@ impl Shared {
             Some(wire) => {
                 let standing = |id| {
                     let conflict = self.conflicts.get().is_some_and(|c| c.refuses_session(id));
-                    match self.ban_hammer.node_banned(id, self.clock.now_ms()) {
+                    match self.ban_hammer.node_banned(id, self.clock.monotonic_ms()) {
                         true => Some(Refusal::Banned),
                         false => conflict.then_some(Refusal::FinalityConflict),
                     }
@@ -585,7 +585,7 @@ impl Shared {
                             let source = Source { ip, node_id: None };
                             let reason = code.unwrap_or("handshake_too_slow");
                             let offence = Offence::HandshakeRefused;
-                            let now = self.clock.now_ms();
+                            let now = self.clock.monotonic_ms();
                             self.ban_hammer.offend(&source, offence, reason, now);
                         }
                         return Upgrade::Failed;
@@ -596,7 +596,7 @@ impl Shared {
         };
         if !self.admitted_by_the_sentries(ip, id) {
             let source = Source { ip, node_id: id };
-            let now = self.clock.now_ms();
+            let now = self.clock.monotonic_ms();
             let reason = "Not a sentry of this relay";
             // Scored, not banned at once: the close adds no ban of its own.
             self.ban_hammer.refused(session);
@@ -759,7 +759,7 @@ impl Shared {
     /// handshake has proved the id, the session, and the bans when it closes. A connection that
     /// has not finished its handshake evicts nothing.
     async fn connection(self: Arc<Self>, stream: Box<dyn Stream>, ip: IpAddr) {
-        if self.ban_hammer.is_banned(ip, self.clock.now_ms()) {
+        if self.ban_hammer.is_banned(ip, self.clock.monotonic_ms()) {
             return;
         }
         // A devnet's deny file turns an address away before any work: no score, ban or cap.
@@ -873,7 +873,7 @@ impl Shared {
             Upgrade::NotWebSocket => {
                 let reason = "Not a websocket connection";
                 self.ban_hammer
-                    .ban_session(ip, id, reason, self.clock.now_ms());
+                    .ban_session(ip, id, reason, self.clock.monotonic_ms());
                 SessionEnd::Handshake
             }
             Upgrade::Failed => SessionEnd::Handshake,
@@ -882,7 +882,7 @@ impl Shared {
         lock(&self.evicted).remove(&id);
         self.caps.release(ip);
         self.released.notify_waiters();
-        let (now, synced) = (self.clock.now_ms(), self.node.first_synced_ms());
+        let (now, synced) = (self.clock.monotonic_ms(), self.node.first_synced_ms());
         self.ban_hammer.closed(ip, id, &end, now, synced);
     }
 }

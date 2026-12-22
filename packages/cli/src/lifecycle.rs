@@ -89,6 +89,10 @@ pub struct Known {
     /// Whether it is a role that stands: it runs, has a unit, or its supervisor's last run did not
     /// end `errored`. The relay or core tie-break prefers one that stands.
     pub standing: bool,
+    /// For a running core or indexer: the roles of its token whose locks it holds and that have a
+    /// record of their own (a state file, a service manager's record or a unit; not the lock,
+    /// which it holds too). [`without_held`] takes them out; this keeps that the token has them.
+    pub holds: Vec<Role>,
 }
 
 /// One step of a plan.
@@ -368,11 +372,25 @@ pub fn stop_confirmed(instance: &Instance) -> Result<Stopped, ProcessError> {
 }
 
 /// The known roles of `token` and `network` among `instances` (the four roles of one instance),
-/// read from their run directories: [`known`] of each, [`without_held`].
+/// read from their run directories: [`known`] of each, [`without_held`], each running core or indexer
+/// with the roles it holds that have a record of their own ([`Known::holds`]).
 pub fn known_of(instances: &[Instance]) -> Result<Vec<Known>, ProcessError> {
     let mut found = Vec::new();
     for instance in instances {
         found.extend(known(instance)?);
+    }
+    for holder in found.iter_mut().filter(|k| k.running) {
+        let i = &holder.instance;
+        let held = |h: &&Instance| (&h.token, &h.network) == (&i.token, &i.network);
+        let held = instances.iter().filter(held);
+        let held = held.filter(|h| i.role.also_locks().contains(&h.role));
+        let mut holds = Vec::new();
+        for h in held {
+            if recorded(h)? {
+                holds.push(h.role);
+            }
+        }
+        holder.holds = holds;
     }
     Ok(without_held(&found))
 }
@@ -390,6 +408,13 @@ pub fn without_held(known: &[Known]) -> Vec<Known> {
         })
     };
     known.iter().filter(|k| !held(k)).cloned().collect()
+}
+
+/// Whether `instance` has a state file, a service manager's record or an installed unit.
+fn recorded(instance: &Instance) -> Result<bool, ProcessError> {
+    let state = SupervisorState::read(&instance.state_path())?.is_some();
+    let unit = || crate::service::installed_unit(instance).is_some();
+    Ok(state || instance.manager_path().exists() || unit())
 }
 
 /// `instance` as a known role, when it has a state file, a service manager's record or an
@@ -410,6 +435,7 @@ pub fn known(instance: &Instance) -> Result<Option<Known>, ProcessError> {
         running,
         started_at_ms,
         standing,
+        holds: Vec::new(),
     }))
 }
 
@@ -491,8 +517,16 @@ pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>
         let chain = running.or(picked);
         // A relay that neither runs nor starts here (an indexer or a core holds its place): this
         // token's forger would have nothing to link to on this host, so it is left. A token with no
-        // relay keeps its forger, which drives a relay elsewhere.
+        // relay keeps its forger, which drives a relay elsewhere. A relay whose lock a running
+        // indexer holds is not in `known`: the indexer says that its token has one ([`Known::holds`]).
         let idle_relay = relay.filter(|r| !r.running && started != Some(*r));
+        let idle_relay = idle_relay.map(|r| r.instance.clone()).or_else(|| {
+            let holds = running.filter(|k| k.holds.contains(&Role::Relay));
+            holds.map(|k| Instance {
+                role: Role::Relay,
+                ..k.instance.clone()
+            })
+        });
         let mut forger_starts = false;
         let stopped = |role: Role| {
             let of = move |k: &&Known| k.instance.token == token && k.instance.role == role;
@@ -504,7 +538,10 @@ pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>
             let beside = chain
                 .filter(other)
                 .filter(|c| role == Role::Indexer || c.instance.role == Role::Core);
-            let idle = idle_relay.zip(chain).filter(|_| role == Role::Forger);
+            let idle = idle_relay
+                .as_ref()
+                .zip(chain)
+                .filter(|_| role == Role::Forger);
             match (beside, idle) {
                 (Some(c), _) => {
                     let c = c.instance.name();
@@ -513,7 +550,7 @@ pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>
                     )));
                 }
                 (None, Some((r, c))) => {
-                    let (r, c) = (r.instance.name(), c.instance.name());
+                    let (r, c) = (r.name(), c.instance.name());
                     let why = format!("its relay {r} stays stopped beside {c}");
                     left.push(Step::Note(format!("not started: {name}: {why}")));
                 }

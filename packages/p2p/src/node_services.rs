@@ -135,8 +135,8 @@ pub trait NodeServices: Send + Sync {
     /// Whether the blockchain has started; every route answers 499 "App is not ready" before.
     fn is_booted(&self) -> bool;
 
-    /// When the node first reported itself synced (`blockchain.synced`), in milliseconds since
-    /// the Unix epoch; `None` before. The socket-close bans apply from 60 s after it.
+    /// When the node first reported itself synced (`blockchain.synced`), on the node's monotonic
+    /// clock (`Clock::monotonic_ms`); `None` before. The socket-close bans apply from 60 s after it.
     fn first_synced_ms(&self) -> Option<i64>;
 
     /// The machine's `newBlock` state and the job queue's running state, for AwaitBlock.

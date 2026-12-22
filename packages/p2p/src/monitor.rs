@@ -469,7 +469,8 @@ pub struct MonitorParts<C, A, R> {
     pub events: Arc<dyn PeerEvents>,
     /// The p2p options.
     pub options: Arc<P2pOptions>,
-    /// The wall clock.
+    /// The clock: its monotonic reading times faults, pings, the peers set aside and the memory
+    /// of transactions, its wall time slots and posted blocks.
     pub clock: Arc<dyn Clock>,
     /// The random samples.
     pub sampler: Sampler,
@@ -645,7 +646,7 @@ where
         if self.p.options.frozen {
             return Vec::new();
         }
-        let now = self.p.clock.now_ms();
+        let now = self.p.clock.monotonic_ms();
         let aside = self.state(|s| {
             s.aside.retain(|(_, until)| *until > now);
             s.aside.iter().map(|(ip, _)| *ip).collect::<Vec<_>>()
@@ -803,7 +804,7 @@ where
             return;
         };
         if peer.with(|p| {
-            p.stale && p.sequential_errors == 0 && p.recently_pinged(self.p.clock.now_ms())
+            p.stale && p.sequential_errors == 0 && p.recently_pinged(self.p.clock.monotonic_ms())
         }) {
             let delay = self.p.options.verify_timeout.min(FAST_PING);
             let ping = self.p.client.ping(&peer, delay, true, false, false);
@@ -865,7 +866,7 @@ where
             .collect();
         // Past the delay the pings run on in the background.
         let _ = timeout(delay, join_all(pings)).await;
-        let now = self.p.clock.now_ms();
+        let now = self.p.clock.monotonic_ms();
         let counts = lock(&tally);
         for peer in &counts.pinging {
             peer.with(|p| p.add_infraction(now));
@@ -1195,7 +1196,7 @@ where
         if self.policy.order == PeerOrder::Reference {
             return peers;
         }
-        let now = self.p.clock.now_ms();
+        let now = self.p.clock.monotonic_ms();
         let mut keyed: Vec<((bool, bool, u32), SharedPeer)> = peers
             .into_iter()
             .map(|peer| {
@@ -1246,7 +1247,7 @@ where
     /// Remember an attempt of the peer at `ip` that took `time`: its reply time, or the timeout
     /// it had when it `failed` to give blocks.
     fn remember_attempt(&self, ip: IpAddr, time: Duration, failed: bool) {
-        let failed_at = failed.then(|| self.p.clock.now_ms());
+        let failed_at = failed.then(|| self.p.clock.monotonic_ms());
         self.state(|s| s.attempts.remember(ip, time, failed_at));
     }
 
@@ -1492,7 +1493,11 @@ where
 
     /// The current second, rounded up.
     fn now_s(&self) -> i64 {
-        self.p.clock.now_ms().saturating_add(999).div_euclid(1_000)
+        self.p
+            .clock
+            .monotonic_ms()
+            .saturating_add(999)
+            .div_euclid(1_000)
     }
 
     /// The node did not take the transactions in `bytes` into its pool, for a reason that may
@@ -1523,7 +1528,11 @@ where
     /// transactions, blocks or peers while it is in its window.
     pub fn refused_transaction(&self, ip: IpAddr) {
         if let Some(peer) = self.p.repository.get(ip) {
-            scoring::record(&peer, Violation::BadTransaction, self.p.clock.now_ms());
+            scoring::record(
+                &peer,
+                Violation::BadTransaction,
+                self.p.clock.monotonic_ms(),
+            );
         }
     }
 
@@ -1597,7 +1606,7 @@ where
     /// The configured seeds that no peer is held at and that have no protocol violation in their
     /// window: what `accept_missing_seeds` accepts, and what keeps the status run at 60 s.
     fn missing_seeds(&self) -> impl Iterator<Item = &PeerAddress> {
-        let (now, repo) = (self.p.clock.now_ms(), &self.p.repository);
+        let (now, repo) = (self.p.clock.monotonic_ms(), &self.p.repository);
         (self.p.options.seeds.iter()).filter(move |seed| {
             seed_ip(seed).is_some_and(|ip| !repo.has(ip) && !repo.has_violation(ip, now))
         })
@@ -1642,7 +1651,7 @@ where
     /// A fast forced cleanse without common blocks, at most every 10 s, in the background. The
     /// node calls it after each applied round while synced, and through [`Self::synced`].
     pub fn ping_all(self: &Arc<Self>) {
-        let now = self.p.clock.now_ms();
+        let now = self.p.clock.monotonic_ms();
         let due = self.state(|s| {
             let due = now.saturating_sub(s.last_pinged_ms) > PING_ALL_INTERVAL_MS;
             if due {
@@ -1699,7 +1708,11 @@ where
     /// source of blocks while it is in its window. The reference records nothing.
     pub fn refused_block(&self, ip: IpAddr) {
         if let Some(peer) = self.p.repository.get(ip) {
-            scoring::record(&peer, Violation::DownloadedBlock, self.p.clock.now_ms());
+            scoring::record(
+                &peer,
+                Violation::DownloadedBlock,
+                self.p.clock.monotonic_ms(),
+            );
         }
     }
 
@@ -1793,7 +1806,11 @@ where
     /// peer, so it is no source while it is in its window.
     pub fn refused_candidate_object(&self, ip: IpAddr) {
         if let Some(peer) = self.p.repository.get(ip) {
-            scoring::record(&peer, Violation::CandidateObject, self.p.clock.now_ms());
+            scoring::record(
+                &peer,
+                Violation::CandidateObject,
+                self.p.clock.monotonic_ms(),
+            );
             info!(
                 "Peer {ip} served a block of a candidate branch that does not match its header or its signer: protocol violation"
             );
@@ -1804,7 +1821,11 @@ where
     /// violation of the peer.
     pub fn refused_candidate_branch(&self, ip: IpAddr) {
         if let Some(peer) = self.p.repository.get(ip) {
-            scoring::record(&peer, Violation::CandidateBranch, self.p.clock.now_ms());
+            scoring::record(
+                &peer,
+                Violation::CandidateBranch,
+                self.p.clock.monotonic_ms(),
+            );
             info!("Peer {ip} named a branch that breaks a rule of the chain: protocol violation");
         }
     }
@@ -1814,7 +1835,7 @@ where
     /// from another peer, and it is not yet known whose fault the block was (the node holds no
     /// body that matches the header). A peer set aside again has its time restarted.
     pub fn set_aside(&self, ip: IpAddr) {
-        let until = self.p.clock.now_ms().saturating_add(ASIDE_MS);
+        let until = self.p.clock.monotonic_ms().saturating_add(ASIDE_MS);
         self.state(|s| {
             s.aside.retain(|(held, _)| *held != ip);
             s.aside.push((ip, until));
@@ -1857,7 +1878,7 @@ where
     /// The addresses that are no peer whose hello was refused within the window of faults, oldest
     /// first, with the refusal (a candidate whose acceptance failed, or a caller of the server).
     pub fn refused_hellos(&self) -> Vec<(IpAddr, HelloRefused)> {
-        let now = self.p.clock.now_ms();
+        let now = self.p.clock.monotonic_ms();
         self.p.repository.refused_addresses(now)
     }
 

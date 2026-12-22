@@ -113,7 +113,7 @@ impl HelloGate {
             ip: self.ip,
             node_id: Some(self.peer.0),
         };
-        let now = self.clock.now_ms();
+        let now = self.clock.monotonic_ms();
         (self.bans).offend(&source, Offence::HandshakeRefused, code, now);
         if self.kind == LinkKind::Peer {
             self.peers.record_hello_refusal(self.ip, code);
