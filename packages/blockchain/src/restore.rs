@@ -38,7 +38,7 @@
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use heartwood_crypto::Params;
 use heartwood_crypto::blocks::{BlockHeader, BlockId, header_id};
@@ -293,13 +293,14 @@ impl Steps {
         let step: Arc<Mutex<Option<&'static str>>> = Arc::default();
         let (stop, stopped) = channel::<()>();
         let now = Arc::clone(&step);
-        let started = Instant::now();
+        let started = SystemClock.now_ms();
         let thread = std::thread::spawn(move || {
             let timeout = Err(RecvTimeoutError::Timeout);
             while stopped.recv_timeout(every) == timeout {
                 let at = *now.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(at) = at {
-                    say(at, started.elapsed().as_secs());
+                    let ms = SystemClock.now_ms().saturating_sub(started);
+                    say(at, ms.unsigned_abs() / 1_000);
                 }
             }
         });

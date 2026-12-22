@@ -1397,7 +1397,7 @@ mod tests {
             let line = format!(
                 "the heartwood-forger option {key} is not read by the core role: its forger links to the core's own relay"
             );
-            assert!(core.iter().any(|w| *w == line), "{line}: {core:?}");
+            assert!(core.contains(&line), "{line}: {core:?}");
         }
         assert!(!core.iter().any(|w| w.contains("delay")), "{core:?}");
         let own = forger_config(&tree).unwrap().base.warnings;
