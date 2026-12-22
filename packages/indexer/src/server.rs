@@ -18,7 +18,8 @@
 //! budget of [`crate::budget`]. It has the per-client share of
 //! [`crate::clients`] for connections, event streams and requests in flight (the relay's
 //! per-client connection cap, with the same client key), so one address cannot take the places of
-//! all the others; heavy reads ([`crate::routes::is_heavy`]) have a share of their own, half of the
+//! all the others; heavy reads ([`crate::routes::is_heavy`]: measurements, searches not narrowed by
+//! a key, deep pages and the holders of an asset) have a share of their own, half of the
 //! index's read connections and one per client. It has not the relay's request rate limit: that uses the API crate's connection
 //! layer, which the indexer's dependencies do not include, so a public address is fronted by the
 //! operator's edge, which also sets the proxies the per-client share does not count.

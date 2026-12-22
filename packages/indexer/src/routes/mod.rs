@@ -491,17 +491,31 @@ pub fn run(context: &Context, spec: &RouteSpec, content_type: Option<&str>, body
     (spec.controller)(context, &fields)
 }
 
-/// The offset from which a search is a heavy read whatever it is narrowed by: the page is found by
+/// The offset from which a page is a heavy read whatever it is narrowed by: the page is found by
 /// reading and dropping that many rows.
 pub const HEAVY_OFFSET: u64 = 1_000;
 
-/// The routes that read the registry or measure validator history: every request is a heavy read.
+/// The routes that read the registry, read the whole history of an asset or measure validator
+/// history: every request is a heavy read.
 const ALWAYS_HEAVY: &[&str] = &[
     "/name/list",
+    "/asset/holders",
     "/validator/snapshot",
     "/validator/sharing",
     "/validator/funding",
     "/validator/reliability",
+];
+
+/// The list routes that are cheap while the page is near the start and read (and drop) every row
+/// before it otherwise: a request from [`HEAVY_OFFSET`] on is a heavy read.
+const DEEP_PAGED: &[&str] = &[
+    "/asset/transactions",
+    "/lock/list",
+    "/swap/list",
+    "/finality/rounds",
+    "/validator/penalties",
+    "/validator/rounds",
+    "/account/received",
 ];
 
 /// The search routes and the fields of each that narrow it to one key: a request of the route
@@ -523,19 +537,22 @@ const NARROWED_BY: &[(&str, &[&str])] = &[
     ("/search/votes", &["voter", VALIDATOR]),
 ];
 
-/// Whether the request `body` to `spec` is a heavy read: a request for the name registry or validator
-/// measurements, or to a search route that is not narrowed by a key or asks for a page
-/// from [`HEAVY_OFFSET`] on (or joins its conditions with `or`). A body that is not a JSON
-/// object is not heavy: the request is refused before it reads anything. The server lets a few
-/// heavy reads run at once and a client one, and keeps the other connections of the index for the
-/// rest.
+/// Whether the request `body` to `spec` is a heavy read: a request for the name registry, the
+/// holders of an asset or validator measurements, to a list route for a page from
+/// [`HEAVY_OFFSET`] on, or to a search route that is not narrowed by a key, asks for a page from
+/// [`HEAVY_OFFSET`] on, or joins its conditions with `or`. A body that is not a JSON object is
+/// not heavy unless its route always is: the request is refused before it reads anything. The
+/// server lets a few heavy reads run at once and a client one, and keeps the other connections of
+/// the index for the rest.
 pub fn is_heavy(spec: &RouteSpec, body: &[u8]) -> bool {
     if ALWAYS_HEAVY.contains(&spec.path) {
         return true;
     }
-    let Some((_, narrowing)) = NARROWED_BY.iter().find(|(path, _)| *path == spec.path) else {
+    let paged = DEEP_PAGED.contains(&spec.path);
+    let narrowing = NARROWED_BY.iter().find(|(path, _)| *path == spec.path);
+    if !paged && narrowing.is_none() {
         return false;
-    };
+    }
     let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(body) else {
         return false;
     };
@@ -543,6 +560,9 @@ pub fn is_heavy(spec: &RouteSpec, body: &[u8]) -> bool {
         .get("offset")
         .and_then(Value::as_u64)
         .is_some_and(|offset| offset >= HEAVY_OFFSET);
+    let Some((_, narrowing)) = narrowing else {
+        return deep;
+    };
     let either = map.get("operator").and_then(Value::as_str) == Some("or");
     deep || either || !narrowing.iter().any(|name| map.get(*name).is_some())
 }
@@ -605,6 +625,8 @@ mod heavy_tests {
         ));
         // Other routes, and a body that is no object, are not heavy.
         assert!(!heavy("/block", &id));
+        assert!(!heavy("/account/keys", &id));
+        assert!(!heavy("/account/balance", &id));
         assert!(!heavy("/indexer/status", &id));
         let spec = ROUTES
             .iter()
@@ -612,5 +634,47 @@ mod heavy_tests {
             .expect("a route");
         assert!(!is_heavy(spec, b"[1]"));
         assert!(!is_heavy(spec, b"not json"));
+    }
+
+    #[test]
+    fn asset_holders_are_always_heavy() {
+        let spec = ROUTES
+            .iter()
+            .find(|spec| spec.path == "/asset/holders")
+            .expect("a route");
+        assert!(is_heavy(spec, b"{}"));
+        assert!(is_heavy(
+            spec,
+            json!({ "asset_id": "00" }).to_string().as_bytes()
+        ));
+        assert!(is_heavy(
+            spec,
+            json!({ "asset_id": "00", "limit": 1, "offset": 0, "block_identifier": {} })
+                .to_string()
+                .as_bytes()
+        ));
+        assert!(is_heavy(spec, b"[1]"));
+        assert!(is_heavy(spec, b"not json"));
+    }
+
+    #[test]
+    fn lists_are_heavy_from_the_deep_offset_on() {
+        for path in DEEP_PAGED {
+            assert!(!heavy(path, &json!({})), "{path}");
+            assert!(!heavy(path, &json!({ "limit": 50 })), "{path}");
+            assert!(!heavy(path, &json!({ "offset": 0 })), "{path}");
+            assert!(
+                !heavy(path, &json!({ "offset": HEAVY_OFFSET - 1 })),
+                "{path}"
+            );
+            assert!(heavy(path, &json!({ "offset": HEAVY_OFFSET })), "{path}");
+            assert!(heavy(path, &json!({ "offset": 1_000_000 })), "{path}");
+            let spec = ROUTES
+                .iter()
+                .find(|spec| spec.path == *path)
+                .expect("a route");
+            assert!(!is_heavy(spec, b"[1]"), "{path}");
+            assert!(!is_heavy(spec, b"not json"), "{path}");
+        }
     }
 }
