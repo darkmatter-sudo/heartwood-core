@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The doctor's `sync.state` judges the lag first. A relay that was in sync and is now more than 53 blocks behind fails with `fell-behind` whether or not seated validators announce an activation its software does not know; the announcement is then a second finding (a warning).
 - The relay's record of announced activations is written one snapshot at a time, in the order the record changed, and each write uses a temporary file of its own, so writes from several peers no longer fail with "File exists" or "No such file" or leave an older record in place of a newer one.
 - `env set` refuses a key the node's start refuses or skips (a dotted key, or one with a part named `__proto__`, `prototype` or `constructor`), and a `.env` that already holds a dotted key or a name of the earlier node; the message names the key. Before, it wrote them and `env get` showed them.
 - `HEARTWOOD_PATH_*`, `HEARTWOOD_TOKEN`, `HEARTWOOD_NETWORK_NAME` and `HEARTWOOD_ENV` are never read from `.env` (the node sets them before it reads the file). `env set` now refuses them and says where to set each, a start whose `.env` holds one warns that the line is not read, and the message for `CORE_PATH_*` says to set `HEARTWOOD_PATH_*` in the process's environment or the unit.
