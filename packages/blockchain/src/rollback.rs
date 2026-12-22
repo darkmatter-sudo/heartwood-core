@@ -333,9 +333,13 @@ pub fn plan_judged(
 /// `plan` within the relay's bound `max` (`databaseRollback.maxBlockRewind`): a rollback that removes
 /// more blocks is refused before anything is deleted.
 pub fn within_bound(plan: RollbackPlan, max: u32) -> Result<RollbackPlan, RollbackRefusal> {
-    let blocks = plan.current.saturating_sub(plan.target);
+    let (current, blocks) = (plan.current, plan.current.saturating_sub(plan.target));
     match blocks > max {
-        true => Err(RollbackRefusal::TooFar { current: plan.current, blocks, max }),
+        true => Err(RollbackRefusal::TooFar {
+            current,
+            blocks,
+            max,
+        }),
         false => Ok(plan),
     }
 }

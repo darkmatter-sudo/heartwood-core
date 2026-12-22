@@ -315,7 +315,14 @@ fn snapshot_rollback_removes_no_more_blocks_than_the_configured_bound() {
     let mut log = |level, line| lines.push((level, line));
     let mut bounded = |rewind: u32| {
         let request = (request, rewind);
-        snapshot::guarded(&scratch.dir, chain, &net.milestones, request, &mut log, None)
+        snapshot::guarded(
+            &scratch.dir,
+            chain,
+            &net.milestones,
+            request,
+            &mut log,
+            None,
+        )
     };
     assert_eq!(bounded(removed - 1), Ok(false));
     assert_eq!(chain_in(&scratch).0, tip);

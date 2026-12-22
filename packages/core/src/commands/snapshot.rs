@@ -102,23 +102,19 @@ fn roll_back(flags: &RollbackFlags, offer: Option<&mut dyn Confirm>) -> Result<b
     let names = (Some(&*instance.token), Some(&*instance.network));
     let base = Base::load(Role::Relay, names, None, (&process, &home, &cwd))?;
     let files = crate::config::load_node_crypto(&base.network, &base.paths.config)?;
-    let logger = base
-        .app
-        .plugins
-        .iter()
-        .find(|p| p.package == Package::Logger.name());
-    let logger = logger.map_or_else(|| json!({}), |plugin| plugin.options.clone());
-    let logger = crate::options::logger(&logger, &base.env).map_err(text)?;
-    let plugins = &base.app.plugins;
-    let blockchain = plugins.iter().find(|p| p.package == Package::Blockchain.name());
-    let blockchain = blockchain.map_or_else(|| json!({}), |plugin| plugin.options.clone());
-    let bounds = crate::options::blockchain(&blockchain).map_err(text)?;
-    let rewind = bounds.database_rollback.max_block_rewind;
+    let options = |package: Package| {
+        let mut plugins = base.app.plugins.iter();
+        let plugin = plugins.find(|p| p.package == package.name());
+        plugin.map_or_else(|| json!({}), |plugin| plugin.options.clone())
+    };
+    let logger = crate::options::logger(&options(Package::Logger), &base.env).map_err(text)?;
+    let bounds = crate::options::blockchain(&options(Package::Blockchain)).map_err(text)?;
+    let request = (request, bounds.database_rollback.max_block_rewind);
     let stem = format!("{}-{}-snapshot", instance.token, instance.network);
     let _logs = heartwood_logger::init(&logger, &base.paths.log, &stem).map_err(text)?;
     let data = &instance.paths.data;
     let chain = (files.network.chain_id, files.network.genesis_hash);
-    guarded(data, chain, &files.milestones, (request, rewind), &mut log, offer)
+    guarded(data, chain, &files.milestones, request, &mut log, offer)
 }
 
 /// The rollback `request` asks for on the store of the data directory `data`, which must hold the
@@ -142,8 +138,9 @@ pub fn roll_back_in(
     request: (Option<i64>, Option<i64>),
     log: &mut dyn FnMut(Level, String),
 ) -> Result<bool, String> {
-    let rewind = BlockchainOptions::default().database_rollback.max_block_rewind;
-    guarded(data, chain, milestones, (request, rewind), log, None)
+    let bounds = BlockchainOptions::default().database_rollback;
+    let request = (request, bounds.max_block_rewind);
+    guarded(data, chain, milestones, request, log, None)
 }
 
 /// In offer mode derive the request from the store alone. A clean store needs no action. A plan
