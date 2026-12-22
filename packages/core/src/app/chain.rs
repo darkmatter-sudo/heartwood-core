@@ -482,10 +482,12 @@ impl NodeView {
 /// key tables. A round is asked about by number, and numbers may skip a round no block opened.
 ///
 /// The state's round reads the record's key, which holds for the whole round (a key is enacted
-/// only at a round start). An earlier round reads the record's key when that round's table holds
-/// the id the record's key has now, and has no answer when the id differs (the key was replaced at
-/// a round start since, and the state no longer holds the old one) or when the view holds no table
-/// for the round. A later round is the round a block after the tip would open: the pending key
+/// only at a round start). An earlier round reads the record's key when the id the validator held
+/// in that round is the id the record's key has now: the round's key table for a seated validator,
+/// and the view's registered keys of the round for one that waited for a seat. It has no answer
+/// when the id differs (the key was replaced at a round start since, and the state no longer holds
+/// the old one), when the validator was not registered in the round, or when the view holds no
+/// table for the round. A later round is the round a block after the tip would open: the pending key
 /// its start enacts when one is due ([`pending_key_due`]), else the record's key. The old key stays
 /// attributable for evidence, which is not this question.
 pub fn key_in_force_by_slot(
@@ -514,7 +516,11 @@ pub fn key_in_force_by_slot(
         .key_tables
         .iter()
         .find(|(held, _)| *held == round)?;
-    (table.key_of(&record.account) == Some(key.key_id())).then(|| key.clone())
+    let held = (table.key_of(&record.account)).or_else(|| {
+        let registered = committed.registered_keys_in(round)?;
+        registered.key_of(&record.account)
+    });
+    (held == Some(key.key_id())).then(|| key.clone())
 }
 
 /// The consensus key `record` has for `round`, given that the state is in `current`, whether the
@@ -1194,6 +1200,55 @@ mod tests {
         ));
         assert_eq!(key_in_force_by_slot(&committed, &record, 6), Some(seed(1)));
         assert_eq!(key_in_force_by_slot(&committed, &record, 7), Some(seed(3)));
+    }
+
+    /// `wire.md`: an attestation of round `r` is verified while the node is in `r + 1` with the
+    /// key the state held as active for `r`. A validator that waited for a seat in round 4 held
+    /// its key in round 4 too, though round 4's key table lists the seated validators only.
+    #[test]
+    fn under_rounds_by_slot_a_validator_that_waited_in_the_round_before_has_its_key_there() {
+        use heartwood_state::round_keys::{RoundKeyTable, SeatedKey};
+        use heartwood_state::round_state::RoundState;
+        let seed = |byte: u8| MlDsaSeed::from_bytes(Zeroizing::new([byte; 32])).public_key();
+        heartwood_primitives::mldsa::selftest::run().unwrap();
+        let name = |text: &str| heartwood_primitives::Name::new(text).unwrap();
+        let seated = ValidatorRecord::registered_at(address(1), name("alpha"), seed(1), seed(2), 1);
+        let waiting = ValidatorRecord::registered_at(address(2), name("beta"), seed(5), seed(6), 1);
+        // The state is in round 5, where both are seated; round 4 seated only the first.
+        let mut committed = (*genesis(5).committed).clone();
+        committed.tip.height = 20;
+        let both = vec![address(1), address(2)];
+        committed.round = RoundState::from_parts(5, both.clone(), both, Default::default());
+        let four = vec![SeatedKey {
+            validator: address(1),
+            consensus_key: seed(1).key_id(),
+        }];
+        committed.key_tables = vec![(4, Arc::new(RoundKeyTable::from_seats(4, four).unwrap()))];
+        let registered = |round: u32, pairs: &[(u8, u8)]| {
+            let seats = pairs.iter().map(|(account, key)| SeatedKey {
+                validator: address(*account),
+                consensus_key: seed(*key).key_id(),
+            });
+            (
+                round,
+                Arc::new(RoundKeyTable::from_seats(round, seats.collect()).unwrap()),
+            )
+        };
+        committed.registered_keys = vec![registered(4, &[(1, 1), (2, 5)])];
+        assert_eq!(key_in_force_by_slot(&committed, &seated, 4), Some(seed(1)));
+        assert_eq!(key_in_force_by_slot(&committed, &waiting, 5), Some(seed(5)));
+        assert_eq!(key_in_force_by_slot(&committed, &waiting, 4), Some(seed(5)));
+        // A key enacted at the start of round 5 was not the key of round 4.
+        committed.registered_keys = vec![registered(4, &[(1, 1), (2, 7)])];
+        assert_eq!(key_in_force_by_slot(&committed, &waiting, 4), None);
+        // A validator registered in round 5 held no key in round 4, and a round the view holds no
+        // table for has no answer.
+        committed.registered_keys = vec![registered(4, &[(1, 1)])];
+        assert_eq!(key_in_force_by_slot(&committed, &waiting, 4), None);
+        committed.registered_keys = vec![registered(3, &[(1, 1), (2, 5)])];
+        assert_eq!(key_in_force_by_slot(&committed, &waiting, 3), None);
+        // A seated validator still answers from the table alone.
+        assert_eq!(key_in_force_by_slot(&committed, &seated, 4), Some(seed(1)));
     }
 
     #[test]

@@ -31,6 +31,8 @@
 - `heartwood update` reads a unit's `ExecStart` with its drop-ins, as systemd runs it, for the checks before and after a restart and for the new binary's check of the command line. Before, a drop-in that ran another file left the role on the old binary while the update reported success.
 - `heartwood update --restart` starts compatible stopped roles, forgers included, as `start all --forger` does. The guide's forger rule and the code's notes now say so; `start all` without `--forger` and `restart all` still start no stopped forger.
 - Like `start`, `restart <role>` now checks that the systemd unit stays active for about a second. If the node exits at startup, the command reports the unit's state and shows how to read its journal.
+- **A milestones file by height that sets a different `activeValidators` in a later entry is now refused at load** (`active_validators_changed`), as a file by slot already was. An operator with such a file sets the first entry's value in every entry that names the key, or removes the key from the later entries, before starting the new release. The published testnet file sets the key once and is not affected.
+- On a chain counted by slot, a relay now counts the attestation of the previous round from a validator that waited for a seat in that round, as it already did for a seated one. Before, a newly seated validator was missing from the forging gate of other relays until its attestation of the new round arrived.
 
 ## v0.2.0-testnet.1
 
