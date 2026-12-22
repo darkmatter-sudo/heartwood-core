@@ -36,6 +36,8 @@
 
 - `start all --forger` and `heartwood update --restart` no longer start a forger whose token's relay stays stopped because an indexer runs, or ran last and is started in its place: the forger is left with `not started: <forger>: its relay <relay> stays stopped beside <indexer>`, as beside a core. A token with no relay keeps its forger. No plan waits for an indexer's sync any more, and `update --restart` now prints the notes of its plan.
 
+- `heartwood update` reads a unit's lines as systemd does: space around the `=` (`ExecStart = ...`) is dropped, a line that ends in `\` is joined to the next, and a comment line is skipped, inside a folded line too. Before, a drop-in that wrote `ExecStart = ` with spaces was not seen, so the update could accept a unit that went on running the old binary, and a folded command was cut at the fold and a good unit refused.
+
 ## v0.2.0-testnet.1
 
 - Upgrade all testnet nodes before height 36,000. Protocol 3 and a minimum peer version of 0.2.0 take effect at that height.

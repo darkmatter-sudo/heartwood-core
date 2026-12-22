@@ -825,6 +825,52 @@ fn the_wants_lines_are_read_from_the_unit_file_and_its_drop_ins() {
     );
 }
 
+#[test]
+fn unit_lines_are_read_as_systemd_reads_them_spaces_around_the_equals_and_folded_lines() {
+    let dir = Scratch::new("unit-spellings");
+    let file = dir.0.join("heartwood-devnet-relay.service");
+    let run = ["/srv/bin/heartwood", "relay", "run", "--network", "devnet"];
+    // One command, spelled seven ways: each is the same line to systemd.
+    let spellings = [
+        "ExecStart=/srv/bin/heartwood relay run --network devnet",
+        "ExecStart = /srv/bin/heartwood relay run --network devnet",
+        "  ExecStart\t=\t/srv/bin/heartwood relay run --network devnet  ",
+        "ExecStart=/srv/bin/heartwood relay \\\n  run --network devnet",
+        "ExecStart=/srv/bin/heartwood \\\nrelay \\\nrun --network devnet",
+        "ExecStart=/srv/bin/heartwood relay \\\n# a comment inside the fold\nrun --network devnet",
+        "# a comment that ends in a backslash \\\nExecStart=/srv/bin/heartwood relay run --network devnet",
+    ];
+    for spelling in spellings {
+        fs::write(&file, format!("[Service]\nType=exec\n{spelling}\n")).unwrap();
+        let read = unit_exec_start(&file, &[]);
+        assert_eq!(read, Ok(run.map(String::from).to_vec()), "{spelling:?}");
+    }
+    // A drop-in with spaces around the `=` replaces the command: the old file is seen.
+    fs::write(&file, format!("[Service]\n{}\n", spellings[0])).unwrap();
+    let beside = dir.0.join("heartwood-devnet-relay.service.d");
+    fs::create_dir(&beside).unwrap();
+    let reset = "[Service]\nExecStart =\nExecStart = /opt/old/heartwood relay run\n";
+    fs::write(beside.join("override.conf"), reset).unwrap();
+    let read = unit_exec_start(&file, &[]).unwrap();
+    assert_eq!(read, ["/opt/old/heartwood", "relay", "run"]);
+    // `ExecStartPre` is another key, spaced or not.
+    let pre =
+        "[Service]\nExecStartPre = /bin/true\nExecStart=\nExecStart=/srv/bin/heartwood relay run\n";
+    fs::write(beside.join("override.conf"), pre).unwrap();
+    assert_eq!(
+        unit_exec_start(&file, &[]).unwrap()[0],
+        "/srv/bin/heartwood"
+    );
+    // `Wants=` folded over two lines names both units.
+    let forger = dir.0.join("heartwood-devnet-forger.service");
+    let wants = "[Unit]\nWants = a-devnet-relay.service \\\n  b-devnet-relay.service\n";
+    fs::write(&forger, wants).unwrap();
+    assert_eq!(
+        unit_wants(&forger, &[]),
+        ["a-devnet-relay.service", "b-devnet-relay.service"]
+    );
+}
+
 /// A scratch directory in the target directory, removed when dropped.
 struct Scratch(PathBuf);
 
