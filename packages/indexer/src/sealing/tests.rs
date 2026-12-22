@@ -507,3 +507,27 @@ fn busy_checkpoint_reaches_the_scheduler_without_a_corruption_error() {
     assert_eq!(reclaim.pending, 0);
     assert!(pair.vector());
 }
+
+/// The stopped upgrade of the database crate reads the two versions this indexer stamps: a plain
+/// index beside a primary still to convert is a pair to finish, a sealed one is a reversed upgrade.
+#[test]
+fn the_stopped_upgrade_knows_the_versions_this_indexer_writes() {
+    let fixture = Fixture::new("history-versions");
+    let data = fixture.path.parent().unwrap().join("instance");
+    let path = data.join("indexer/index.sqlite");
+    std::fs::create_dir_all(data.join("database")).unwrap();
+    Connection::open(primary_path(&path).unwrap())
+        .unwrap()
+        .execute_batch("PRAGMA user_version=4")
+        .unwrap();
+    let refused = |reason: &str| {
+        let error = sealing::require_ready(&data, HEIGHT).unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+    };
+    let mut index = Index::open_for(&path, None).unwrap();
+    refused("finish the stopped primary-first upgrade");
+    let tx = index.connection.transaction().unwrap();
+    install(&tx, HEIGHT).unwrap();
+    tx.commit().unwrap();
+    refused("reversed upgrade");
+}
