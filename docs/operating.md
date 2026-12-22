@@ -2317,10 +2317,16 @@ The individual `--restart-<role>` flags and the interactive questions select run
 When the installed release is already current, a role flag restarts its running role only while
 that role still runs an earlier build, by the test of the doctor's `version.installed`: the version
 in its `status` row (the one its supervisor recorded, or `older` for a node started before the file
-was replaced) against the installed one. A role that runs the installed release is left as it is,
-with `not restarted: <name>: it already runs the installed release`, so an update run from a timer
-with a role flag never stops a node that is up to date. A role whose row shows no version is left
-too, and said so. A named relay or core covers its own forger there too: a forger that runs an
+was replaced) against the installed one. A role that runs the installed release by this test is
+left as it is, with `not restarted: <name>: it already runs the installed release`, so a second run,
+or one from a timer, has nothing more to do. A role whose row shows no version is left too, and said
+so. The test does not tell which file a node was started from, and it errs both ways. The version a
+supervisor records is the crate version, not the release: a node of an earlier release with the same
+version number reads as up to date and is left running the old binary, so restart such a role
+yourself. A node with no recorded version (one under a service manager, or run by hand) reads as
+`older` when it started before the file's change time, which a change of the file's mode, its user
+or its links also moves, and its start is worked out from the system clock, which may be set back:
+such a node can be stopped and started once although it runs the installed release. A named relay or core covers its own forger there too: a forger that runs an
 earlier build is restarted, after the relay's or core's sync when that one runs, even when the relay
 or core is left, and each role a flag covers that is stopped is named
 (`<name> is not running: update leaves it stopped`), such as a forger that an earlier run left
