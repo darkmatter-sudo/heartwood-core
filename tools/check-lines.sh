@@ -1071,7 +1071,9 @@ CHECKS=(
     # heartwood-core goes from 13,850 to 13,900 for the update's check of each selected index: the index schema that
     # version --verbose states and the index version read from the file's header; it measures 13,875 (13,828 before),
     # nothing trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13900"
+    # heartwood-core goes from 13,900 to 13,950 for the read of the signing record before a systemd unit restarts a
+    # forger or a core; it measures 13,889 (13,902 merged with the open changes), nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13950"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
