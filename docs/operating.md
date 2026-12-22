@@ -1119,9 +1119,11 @@ when they start, once:
   can reach. A started node (`forger start`, `relay start`) has no terminal, so `start` refuses a
   configuration with encrypted key files without `--passphrase-file`. `relay start` (and `core start`)
   also opens the relay's node key once itself, so that a wrong passphrase is found where you are and
-  not in the background; `forger start` only checks that the file is given, and a wrong passphrase
-  shows in the started forger's log. The supervisor restarts the node with the same flag. A restart
-  without a terminal and without the file fails with a message that names both.
+  not in the background; `forger start` (and `core start`) opens each encrypted key file of the
+  forger once the same way, and reads its signing record, so that a wrong passphrase or a record that
+  does not read is refused by the command and not by a forger the supervisor would start again and
+  again. The supervisor restarts the node with the same flag. A restart without a terminal and
+  without the file fails with a message that names both.
 - The core role takes `--passphrase-file` too (`core run`, `core start`) and asks once for the relay's
   node key and the forger's key files.
 - There is no environment variable and no flag that carries the passphrase itself.

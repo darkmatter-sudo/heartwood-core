@@ -52,20 +52,77 @@ pub fn run_core(run: &CoreRun) -> Result<(), CoreError> {
     // Before any key file or passphrase is read: no core file, no attach, private directories
     // (the relay's launch does it again, which changes nothing).
     super::hardening::seed_holder(&relay.paths, &relay.network).map_err(CoreError::Config)?;
-    // The forger's key file is checked by the forger's rules before the relay's side starts.
-    if let Some(forger) = relay.forger() {
-        let dir = &forger.base.paths.config;
-        let network = &forger.base.network;
-        super::forger::check_keys_in_dir(
-            dir,
-            network,
-            &forger.base.token,
-            run.relay.passphrase_file.as_deref(),
-        )?;
-    }
+    check_forger(&relay, run.relay.passphrase_file.as_deref())?;
     Ok(super::relay::launch(
         heartwood_cli::Role::Core,
         relay,
         &run.relay,
     )?)
+}
+
+/// The forger of the core role `relay`, checked by the forger's rules before the relay's side
+/// starts: its key file, opened with `passphrase_file` when one is given.
+fn check_forger(
+    relay: &crate::config::RelayConfig,
+    passphrase_file: Option<&std::path::Path>,
+) -> Result<(), CoreError> {
+    let Some(forger) = relay.forger() else {
+        return Ok(());
+    };
+    let dir = &forger.base.paths.config;
+    let (network, token) = (&forger.base.network, &forger.base.token);
+    super::forger::check_keys_in_dir(dir, network, token, passphrase_file)?;
+    // A `--never-signed` address the key file does not hold is refused now, as the forger's
+    // start refuses it, and not once the relay and its API are up.
+    let loaded = heartwood_cli::config_forger::load(dir).map_err(super::forger::config)?;
+    let held: Vec<_> = loaded.iter().map(|validator| validator.address).collect();
+    let hrp = forger.crypto.network.hrp;
+    super::forger::never_signed(forger.never_signed.as_deref(), &held, hrp)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use heartwood_cli::config_forger;
+    use heartwood_kernel::config::Role;
+    use heartwood_primitives::{Address, Hrp};
+
+    use super::*;
+    use crate::app::testing::Tree;
+
+    /// A `--never-signed` address that the core's key file does not hold is refused by the checks
+    /// made before the relay and its API start, as the forger's own start refuses it.
+    #[test]
+    fn a_never_signed_address_the_core_does_not_hold_is_refused_before_the_relay_starts() {
+        let tree = Tree::new("core-never-signed");
+        let app: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(tree.config().join("app.json")).unwrap())
+                .unwrap();
+        let relay = app["relay"]["plugins"].as_array().unwrap().clone();
+        let mut plugins = relay.clone();
+        plugins.push(serde_json::json!({"package": "heartwood-forger"}));
+        let forger = [serde_json::json!({"package": "heartwood-forger"})];
+        let app = serde_json::json!({
+            "relay": {"plugins": relay},
+            "core": {"plugins": plugins},
+            "forger": {"plugins": forger},
+        });
+        std::fs::write(tree.config().join("app.json"), app.to_string()).unwrap();
+        let held = Address::from_bytes([1; 32]).to_text(Hrp::Tice);
+        let flags = config_forger::ValidatorFlags {
+            address: Some(held.clone()),
+            consensus_seed: Some("0b".repeat(32)),
+            ..config_forger::ValidatorFlags::default()
+        };
+        config_forger::write(&tree.config(), &[flags], false).unwrap();
+        let mut relay = tree.load_as(Role::Core);
+        check_forger(&relay, None).unwrap();
+        relay.never_signed = Some(vec![held]);
+        check_forger(&relay, None).unwrap();
+        let other = Address::from_bytes([2; 32]).to_text(Hrp::Tice);
+        relay.never_signed = Some(vec![other.clone()]);
+        let refused = check_forger(&relay, None).unwrap_err().to_string();
+        assert!(refused.contains(&other), "{refused}");
+        assert!(refused.contains("does not hold"), "{refused}");
+    }
 }
