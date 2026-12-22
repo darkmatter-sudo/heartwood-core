@@ -34,6 +34,9 @@ const RESTAMP_WITHIN_MS: i64 = 10_000;
 const STORE: &str = "database/blockchain.db";
 /// The forger's signing record directory, under its data directory.
 const RECORD_DIR: &str = "forger";
+/// The directory of the records by validator, under [`RECORD_DIR`]: the forger makes it at its
+/// start, before it signs, so empty it holds no record.
+const BY_VALIDATOR: &str = "signing-record-by-validator";
 /// The statement that lets a validator with no signing record and no block forge: every validator
 /// the forger holds has never signed (`docs/finality.md`, section 12). At the genesis start of a
 /// devnet no validator has a block, which `first_start_flag` checks before it is given.
@@ -489,13 +492,22 @@ fn first_start_flag(
     heartwood_kernel::is_devnet_network(network) && by_slot && !record_files && at_genesis()
 }
 
-/// Whether the forger's record directory of `node` holds anything: a record of any layout, or a
-/// directory or a file that is none (which a start does not guess about). A directory that cannot
-/// be read counts as holding something.
+/// Whether the forger's record directory of `node` holds anything but an empty directory of the
+/// records by validator: a record of any layout, or a directory or a file that is none (which a
+/// start does not guess about). A directory that cannot be read counts as holding something.
 fn has_record_files(node: &ManifestNode) -> bool {
     let dir = node.paths().data.join(RECORD_DIR);
-    match fs::read_dir(&dir) {
+    let holds = |dir: &Path| match fs::read_dir(dir) {
         Ok(mut entries) => entries.next().is_some(),
+        Err(error) => error.kind() != ErrorKind::NotFound,
+    };
+    let by_validator = dir.join(BY_VALIDATOR);
+    let empty = fs::symlink_metadata(&by_validator).is_ok_and(|meta| meta.is_dir())
+        && !holds(&by_validator);
+    match fs::read_dir(&dir) {
+        Ok(entries) => entries
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .any(|name| !(empty && name.is_ok_and(|name| name == BY_VALIDATOR))),
         Err(error) => error.kind() != ErrorKind::NotFound,
     }
 }

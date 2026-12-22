@@ -965,6 +965,31 @@ fn a_forger_with_a_record_file_of_any_layout_starts_plain() {
 }
 
 #[test]
+fn a_forger_stopped_before_its_first_block_gets_the_flag_again() {
+    let bench = Bench::new("first-start-empty-record");
+    bench.init(&by_slot(3)).unwrap();
+    bench.api.every(3, &["genesis"]);
+    // The forger makes its record directory at its start, before it signs: empty, it holds no
+    // record. Another empty directory, or a record directory that holds anything, is not guessed
+    // about.
+    let forger = |k: u32| bench.root.join(format!("node{k}/data/forger"));
+    for k in 1..=3 {
+        fs::create_dir_all(forger(k).join("signing-record-by-validator")).unwrap();
+    }
+    fs::create_dir_all(forger(2).join("other")).unwrap();
+    fs::write(forger(3).join("signing-record-by-validator/.tmp"), "").unwrap();
+    bench.start(&StartOptions::default()).unwrap();
+    assert_eq!(
+        forger_starts(&bench.ops.calls()),
+        [
+            format!("start node1-devnet-forger {FIRST_START}"),
+            "start node2-devnet-forger".to_owned(),
+            "start node3-devnet-forger".to_owned(),
+        ]
+    );
+}
+
+#[test]
 fn a_start_that_does_not_wait_for_the_relays_passes_no_flag() {
     let bench = Bench::new("first-start-no-wait");
     bench.init(&by_slot(2)).unwrap();
