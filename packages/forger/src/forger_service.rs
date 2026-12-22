@@ -1013,7 +1013,7 @@ impl<L: RelayLink + 'static> Inner<L> {
         if round.timestamp < 0 {
             return Ok(self.until_slot_end(&round));
         }
-        let round = self.from_a_relay_that_allows_forging(round).await?;
+        let round = self.round_of_a_relay_that_allows_forging(round).await?;
         let current = self.scheduled(&round, 0)?;
         let Some(index) = self.ours(current) else {
             if self.ours(self.scheduled(&round, 1)?).is_some() {
@@ -1047,7 +1047,7 @@ impl<L: RelayLink + 'static> Inner<L> {
     /// `round`, or, when the network state of the relay in use is due to be read and it does not
     /// allow forging, the round of the next relay the link takes after it is passed over (with
     /// more than one relay; [`Inner::network_check_due`]).
-    async fn from_a_relay_that_allows_forging(
+    async fn round_of_a_relay_that_allows_forging(
         &self,
         mut round: CurrentRound,
     ) -> Result<CurrentRound, Failure> {
