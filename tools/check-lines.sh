@@ -602,7 +602,9 @@ CHECKS=(
     # networks/testnet/ read at build time, their strict check, and the release's seeds listed before the directory's); it measures 2,765.
     # heartwood-kernel goes from 2,800 to 2,850 for the earlier API and instance variables that name the app.json option
     # or the flag that replaces them; it measures 2,806.
-    "heartwood-kernel:packages/kernel/src:2850"
+    # heartwood-kernel goes from 2,850 to 2,900 for the clock's monotonic reading (#225), which a step of the wall clock
+    # does not move, and the test clock's step; it measures 2,866, nothing trimmed.
+    "heartwood-kernel:packages/kernel/src:2900"
     "heartwood-kernel utils:packages/kernel/src/utils:400"
     # heartwood-logger goes from 500 to 600 for the size limit of the live file with its bounded retries of a failed rotation and
     # the discard of a file that cannot be rotated; it measures 578 against 499 before.
@@ -893,7 +895,10 @@ CHECKS=(
     # heartwood-p2p goes from 14,950 to 15,000 for a newcomer that keeps waiting for the socket closed for it, a crossing
     # offence kept out of its block and an IPv6 /64 scored as one address; it measures 14,924, and 14,958 together with
     # the schedule clause of the hello rule, nothing trimmed.
-    "heartwood-p2p:packages/p2p/src !packages/p2p/src/testing:15000"
+    # heartwood-p2p goes from 15,000 to 15,050 for the bans, scores, fault windows, pings and sanctions timed by the
+    # clock's monotonic reading (#225): the same calls, some of them wrapped onto more lines; it measures 15,024, also
+    # on dev with the open pull requests, nothing trimmed.
+    "heartwood-p2p:packages/p2p/src !packages/p2p/src/testing:15050"
     "heartwood-p2p client side:packages/p2p/src/nes packages/p2p/src/transport.rs packages/p2p/src/connector.rs packages/p2p/src/rate_limiter.rs packages/p2p/src/utils packages/p2p/src/peer.rs packages/p2p/src/repository.rs packages/p2p/src/communicator.rs packages/p2p/src/attestation.rs packages/p2p/src/processor.rs packages/p2p/src/scoring.rs packages/p2p/src/verifier.rs packages/p2p/src/nsect.rs packages/p2p/src/monitor.rs packages/p2p/src/chunk_cache.rs packages/p2p/src/download.rs packages/p2p/src/broadcaster.rs packages/p2p/src/seeds.rs packages/p2p/src/diversity.rs packages/p2p/src/options.rs packages/p2p/src/view.rs packages/p2p/src/seams.rs packages/p2p/src/errors.rs packages/p2p/src/lib.rs:"
     "heartwood-p2p TLS profile (wire v2):packages/p2p/src/tls:"
     "heartwood-p2p server transport:packages/p2p/src/server !packages/p2p/src/server/controllers packages/p2p/src/node_services.rs packages/p2p/src/devnet.rs:"
