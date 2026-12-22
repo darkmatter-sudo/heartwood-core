@@ -1075,7 +1075,10 @@ CHECKS=(
     # indexer whose index it does not read is left as it is, an index that cannot be read is a warning, the way out names
     # the store of the relay or core of the token, and `indexer restart` looks before it stops; it measures 13,970
     # (13,888 before), 13,977 merged with the open pull requests, nothing trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14000"
+    # heartwood-core goes from 14,000 to 14,050 for the update's wait, on the installed release, for a running relay
+    # before its forger stops, and the start command of a forger left stopped; it measures 14,004 with dev merged
+    # (13,970 before), 14,011 merged with the open pull requests, nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14050"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
