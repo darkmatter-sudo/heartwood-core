@@ -14,7 +14,7 @@ use super::facts::{Facts, native_currency};
 use super::render::{self, block_identifier, transaction_identifier};
 use super::request::{Fields, PartialBlock, address_field, heights};
 use super::search::{
-    Where, blob, count, finish, height_of, id32, int, page_rows, read_at, start, u128_of,
+    Where, blob, counted, finish, height_of, id32, int, page_rows, read_at, start, u128_of,
 };
 use super::{Answer, Context, RouteSpec, text};
 
@@ -78,11 +78,18 @@ pub fn asset_transactions(context: &Context, fields: &Fields) -> Answer {
         if !known(connection, &asset)? {
             return Err(ApiError::new(ApiCode::AssetNotFound));
         }
+        let indexed = tip;
         let tip = read_at(connection, tip, max)?;
         let mut filter = Where::default();
         filter.and("a.asset = ?", [blob(&asset)]);
         filter.and("a.height >= ? AND a.height <= ?", [int(min), int(max)]);
-        let total = count(connection, "asset_transactions a", &filter)?;
+        let total = counted(
+            context,
+            indexed,
+            connection,
+            "asset_transactions a",
+            &filter,
+        )?;
         let sql = format!(
             "SELECT a.height, b.id, b.timestamp, t.id, t.type_name, t.sender
              FROM asset_transactions a JOIN blocks b ON b.height = a.height
@@ -140,11 +147,17 @@ pub fn asset_holders(context: &Context, fields: &Fields) -> Answer {
             return Err(ApiError::new(ApiCode::AssetNotFound));
         }
         let at = resolve(connection, tip, partial)?.tip();
-        let total: i64 = connection.query_row(
-            &format!("SELECT COUNT(*) FROM balances b WHERE {HOLDERS}"),
-            rusqlite::params![asset.as_slice(), i64::from(at.height)],
-            |row| row.get(0),
-        )?;
+        // The total is a function of the asset and the block it is read at: it is remembered for
+        // the indexed tip, with the height in the key.
+        let key = format!("holders|{}|{}", text::hex_text(&asset), at.height);
+        let total = context.reader.cached_count(tip, key, || {
+            let total: i64 = connection.query_row(
+                &format!("SELECT COUNT(*) FROM balances b WHERE {HOLDERS}"),
+                rusqlite::params![asset.as_slice(), i64::from(at.height)],
+                |row| row.get(0),
+            )?;
+            Ok::<_, ApiError>(total.unsigned_abs())
+        })?;
         let mut statement = connection.prepare(&format!(
             "SELECT b.address, b.balance FROM balances b WHERE {HOLDERS}
              ORDER BY b.balance DESC, b.address LIMIT ?3 OFFSET ?4"
@@ -171,7 +184,7 @@ pub fn asset_holders(context: &Context, fields: &Fields) -> Answer {
         let returned = holders.len();
         answer.insert("asset_id".into(), Value::from(text::hex_text(&asset)));
         answer.insert("holders".into(), Value::Array(holders));
-        finish(&mut answer, &page, returned, total.unsigned_abs());
+        finish(&mut answer, &page, returned, total);
         Ok(answer)
     })
 }
@@ -244,7 +257,7 @@ pub fn lock_list(context: &Context, fields: &Fields) -> Answer {
             None => {}
         }
         let from = "locks l LEFT JOIN lock_closures c ON c.id = l.id";
-        let total = count(connection, from, &filter)?;
+        let total = counted(context, tip, connection, from, &filter)?;
         let sql = format!(
             "SELECT l.id, l.height, l.tx_id, l.kind, l.asset, l.amount, l.sender, l.recipient,
                     l.unlock_slot, l.hash_lock, l.expiry_height,
@@ -405,6 +418,7 @@ pub fn swap_list(context: &Context, fields: &Fields) -> Answer {
         let (min, max) = heights(fields, tip.height)?;
         let connection = snapshot.connection;
         // Read as if `max_block` were the tip, as every search is (`indexer.md` section 1).
+        let indexed = tip;
         let tip = read_at(connection, tip, max)?;
         let mut filter = Where::default();
         filter.and("s.height >= ? AND s.height <= ?", [int(min), int(max)]);
@@ -417,7 +431,7 @@ pub fn swap_list(context: &Context, fields: &Fields) -> Answer {
         if let Some(taker) = &taker {
             filter.and("s.taker = ?", [blob(taker)]);
         }
-        let total = count(connection, "swaps s", &filter)?;
+        let total = counted(context, indexed, connection, "swaps s", &filter)?;
         let sql = format!(
             "SELECT s.offer_id, s.tx_id, s.height, b.id, b.timestamp, s.maker, s.taker,
                     s.give_asset, s.give_amount, s.want_asset, s.want_amount
