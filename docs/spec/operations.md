@@ -130,8 +130,13 @@ code is reported, so it is fixed here.
   has a budget of them at each tip, and beyond it the pool answers `view_unavailable` (the retry code)
   without building the view, whatever the transaction. A refusal of a transaction whose witness was not
   verified before the view (a sender without a record, one with a key change pending) is not counted
-  against the sender it names. The witness order, the budget and its size are rules of the pool, not
-  of a block: a block is judged by the stages above in their order.
+  against the sender it names. A pool also bounds the signature checks it runs to refuse an entry: at
+  each tip it verifies only a bounded number of witnesses of transactions whose nonce is not their
+  sender's next (a limit for all sources and a smaller one for each peer; beyond it such a transaction
+  is refused `bad_nonce` unverified, the answer a used or skipped nonce has in any case), and for each
+  peer it stops verifying evidence once that peer's verifications of the block have failed a bounded
+  number of times (`view_unavailable`, until the next block). The witness order, the budgets and their
+  sizes are rules of the pool, not of a block: a block is judged by the stages above in their order.
 
 ## 4. Effects common to every operation
 

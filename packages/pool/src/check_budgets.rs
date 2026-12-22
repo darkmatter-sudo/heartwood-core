@@ -1,0 +1,129 @@
+//! The bounds the pool puts on the signature checks it runs for a refusal: where a batch came
+//! from, the checks a peer may have failed at one block, and the witness checks of transactions
+//! that cannot be admitted at one tip (`docs/spec/operations.md` section 3). They are rules of
+//! the pool, not of a block.
+
+use std::collections::BTreeMap;
+use std::net::IpAddr;
+
+/// How many evidence verifications of one peer may fail at one block before the pool answers that
+/// peer's next evidence `view_unavailable` (`Retry`) without verifying it.
+pub const EVIDENCE_CHECK_BUDGET: usize = 4;
+
+/// How many witnesses of transactions whose nonce is not their sender's next the pool verifies at
+/// one tip, all sources together; beyond it such a transaction is refused on its nonce unverified.
+pub const OFF_NONCE_CHECK_BUDGET: usize = 64;
+
+/// How many of those one peer may use at one tip.
+pub const OFF_NONCE_CHECK_BUDGET_PER_PEER: usize = 16;
+
+/// The peers whose counts are kept at once; a peer beyond them is treated as having spent its
+/// budget.
+const PEERS_KEPT: usize = 4_096;
+
+/// Where a batch of entries came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// This node: its own API, its own observer, its stored rows. Never limited per peer.
+    Local,
+    /// The peer at this address.
+    Peer(IpAddr),
+}
+
+/// A count for each peer.
+#[derive(Debug, Default)]
+pub(crate) struct PeerCounts(BTreeMap<IpAddr, usize>);
+
+impl PeerCounts {
+    /// Whether `peer` has used `limit`, or cannot be counted any more.
+    pub(crate) fn spent(&self, peer: &IpAddr, limit: usize) -> bool {
+        match self.0.get(peer) {
+            Some(count) => *count >= limit,
+            None => self.0.len() >= PEERS_KEPT,
+        }
+    }
+
+    /// One more for `peer`.
+    pub(crate) fn add(&mut self, peer: IpAddr) {
+        if self.0.len() < PEERS_KEPT || self.0.contains_key(&peer) {
+            let count = self.0.entry(peer).or_insert(0);
+            *count = count.saturating_add(1);
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+/// The witness checks of off-nonce transactions that remain at the tip being judged.
+#[derive(Debug, Default)]
+pub(crate) struct OffNonceChecks {
+    tip: u32,
+    used: usize,
+    peers: PeerCounts,
+}
+
+impl OffNonceChecks {
+    /// Take one check for a transaction from `source` at `tip`: whether one remains.
+    pub(crate) fn take(&mut self, source: Source, tip: u32) -> bool {
+        if self.tip != tip {
+            self.tip = tip;
+            self.used = 0;
+            self.peers.clear();
+        }
+        if self.used >= OFF_NONCE_CHECK_BUDGET {
+            return false;
+        }
+        if let Source::Peer(peer) = source {
+            if self.peers.spent(&peer, OFF_NONCE_CHECK_BUDGET_PER_PEER) {
+                return false;
+            }
+            self.peers.add(peer);
+        }
+        self.used += 1;
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn peer(last: u8) -> Source {
+        Source::Peer(IpAddr::from([10, 0, 0, last]))
+    }
+
+    #[test]
+    fn a_peer_has_its_share_of_the_tip_and_a_new_tip_starts_again() {
+        let mut checks = OffNonceChecks::default();
+        for _ in 0..OFF_NONCE_CHECK_BUDGET_PER_PEER {
+            assert!(checks.take(peer(1), 7));
+        }
+        assert!(!checks.take(peer(1), 7));
+        assert!(checks.take(peer(2), 7), "another peer's share is its own");
+        assert!(checks.take(peer(1), 8), "a new tip");
+    }
+
+    #[test]
+    fn the_tip_has_a_bound_for_all_sources() {
+        let mut checks = OffNonceChecks::default();
+        for _ in 0..OFF_NONCE_CHECK_BUDGET {
+            assert!(checks.take(Source::Local, 3));
+        }
+        assert!(!checks.take(Source::Local, 3));
+        assert!(!checks.take(peer(9), 3));
+    }
+
+    #[test]
+    fn the_peers_kept_are_bounded() {
+        let mut counts = PeerCounts::default();
+        for n in 0..PEERS_KEPT as u32 {
+            counts.add(IpAddr::from(n.to_be_bytes()));
+        }
+        let beyond = IpAddr::from([255, 255, 255, 255]);
+        assert!(counts.spent(&beyond, 1));
+        counts.add(beyond);
+        assert_eq!(counts.0.len(), PEERS_KEPT);
+    }
+}

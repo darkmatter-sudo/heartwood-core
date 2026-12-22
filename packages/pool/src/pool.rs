@@ -46,6 +46,7 @@ use heartwood_transactions::pool_query::{
 };
 
 use crate::admission::{self, Judgement};
+use crate::check_budgets::{OffNonceChecks, Source};
 use crate::errors::{AddError, PoolCode, Refusal, StorageError};
 use crate::evidence_checks::EvidenceChecks;
 use crate::index::{Index, Pooled, Walk, escrow_claim_ids};
@@ -302,6 +303,10 @@ pub struct Pool {
     refusals_tip: u32,
     /// How many sender views the pool has built to judge a transaction.
     views_built: AtomicU64,
+    /// The witness checks left at the tip for transactions whose nonce is not their sender's next.
+    off_nonce: OffNonceChecks,
+    /// How many witnesses the pool has verified before a sender's view.
+    witness_checks: u64,
 }
 
 impl Pool {
@@ -317,6 +322,8 @@ impl Pool {
             refusals: BTreeMap::new(),
             refusals_tip: 0,
             views_built: AtomicU64::new(0),
+            off_nonce: OffNonceChecks::default(),
+            witness_checks: 0,
         })
     }
 
@@ -324,6 +331,11 @@ impl Pool {
     /// to the confirmed state) to judge a transaction: the work a refused entry can cost.
     pub fn views_built(&self) -> u64 {
         self.views_built.load(AtomicOrdering::Relaxed)
+    }
+
+    /// How many witnesses the pool verified against a confirmed record before building a view.
+    pub fn witness_checks(&self) -> u64 {
+        self.witness_checks
     }
 
     /// The pool's settings.
@@ -362,7 +374,14 @@ impl Pool {
         // younger. The rows are in the order they were stored, which is the order they were
         // admitted in, or the order of a sender's queue after a re-add.
         for row in rows {
-            self.admit(&row.serialised, row.height, &EveryoneOnline, ctx, views)?;
+            self.admit(
+                Source::Local,
+                &row.serialised,
+                row.height,
+                &EveryoneOnline,
+                ctx,
+                views,
+            )?;
         }
         let mut changes = Changes::default();
         for row in rows {
@@ -382,6 +401,18 @@ impl Pool {
         entries: &[Entry],
         ctx: &mut PoolContext<'_>,
     ) -> Result<BatchResult, AddError> {
+        self.add_batch_from(Source::Local, entries, ctx)
+    }
+
+    /// [`Pool::add_batch`] for a batch that came from `source`: the checks the pool runs to
+    /// refuse an entry are bounded for each peer (`EVIDENCE_CHECK_BUDGET`,
+    /// `OFF_NONCE_CHECK_BUDGET_PER_PEER`).
+    pub fn add_batch_from(
+        &mut self,
+        source: Source,
+        entries: &[Entry],
+        ctx: &mut PoolContext<'_>,
+    ) -> Result<BatchResult, AddError> {
         let max = self.options.max_transactions_per_request;
         if entries.len() > max {
             return Err(AddError::TooManyEntries {
@@ -391,12 +422,13 @@ impl Pool {
         }
         let (env, mut views) = ctx.split();
         self.storage.begin()?;
-        let outcome = self.admit_all(entries, &env, &mut views);
+        let outcome = self.admit_all(source, entries, &env, &mut views);
         self.finish(outcome).map_err(AddError::from)
     }
 
     fn admit_all(
         &mut self,
+        source: Source,
         entries: &[Entry],
         ctx: &Env<'_>,
         views: &mut Views<'_>,
@@ -404,7 +436,7 @@ impl Pool {
         let mut result = BatchResult::default();
         let mut position: BTreeMap<TransactionId, usize> = BTreeMap::new();
         for (index, entry) in entries.iter().enumerate() {
-            match self.admit(&entry.bytes, ctx.tip(), ctx.online, ctx, views)? {
+            match self.admit(source, &entry.bytes, ctx.tip(), ctx.online, ctx, views)? {
                 Admission::Added { id, evicted } => {
                     result.accepted.push(id);
                     result.broadcast.push(id);
@@ -453,6 +485,7 @@ impl Pool {
     /// Judge one entry and, if it passes, hold it.
     fn admit(
         &mut self,
+        source: Source,
         bytes: &[u8],
         height: u32,
         online: &dyn OnlineValidators,
@@ -495,7 +528,7 @@ impl Pool {
             );
         }
         if matches!(transaction.unsigned().operation, Operation::Evidence(_)) {
-            return self.admit_evidence(transaction, height, ctx, views);
+            return self.admit_evidence(source, transaction, height, ctx, views);
         }
         if let Err(refusal) = admission::check_fee(&ctx.apply, &transaction) {
             return refused(Some(id), refusal);
@@ -534,7 +567,7 @@ impl Pool {
         // against whoever sent the transaction. Where it is not verified first, the sender's name
         // in the bytes proves nothing, and the refusals of such a transaction are not counted
         // against that sender.
-        let witness_checked = match self.witness_first(&transaction, ctx, views) {
+        let witness_checked = match self.witness_first(source, &transaction, ctx, views) {
             Ok(checked) => checked,
             Err(refusal) => return refused(Some(id), refusal),
         };
@@ -634,6 +667,7 @@ impl Pool {
     /// its witnesses; held by its accused, outside the pool's size.
     fn admit_evidence(
         &mut self,
+        source: Source,
         transaction: Transaction<Operation>,
         height: u32,
         ctx: &Env<'_>,
@@ -648,6 +682,7 @@ impl Pool {
                 &transaction,
                 |accused| self.index.evidence_for(accused).is_some(),
                 &mut self.evidence_checks,
+                source,
             ),
             None => Err(admission::view_unavailable()),
         };
@@ -666,7 +701,8 @@ impl Pool {
     /// The witness of `transaction` against the confirmed record, when that check applies
     /// ([`admission::witness_first`]): whether it was verified.
     fn witness_first(
-        &self,
+        &mut self,
+        source: Source,
         transaction: &Transaction<Operation>,
         ctx: &Env<'_>,
         views: &Views<'_>,
@@ -683,7 +719,21 @@ impl Pool {
             .unwrap_or(0)
             .max(confirmed_nonce(confirmed, &sender))
             .saturating_add(1);
-        admission::witness_first(&ctx.apply, confirmed, transaction, key_change, next_nonce)
+        let tip = ctx.tip();
+        let off_nonce = &mut self.off_nonce;
+        let outcome = admission::witness_first(
+            &ctx.apply,
+            confirmed,
+            transaction,
+            key_change,
+            next_nonce,
+            || off_nonce.take(source, tip),
+        );
+        // A witness that held, or failed, was verified; `Ok(false)` ran nothing.
+        if !matches!(outcome, Ok(false)) {
+            self.witness_checks = self.witness_checks.saturating_add(1);
+        }
+        outcome
     }
 
     /// The transaction on its view: the sender's queue applied, or for a claim or a used nonce
@@ -951,9 +1001,14 @@ impl Pool {
         // The evidence of the reverted block is judged again, as on arrival.
         let outcome = outcome.and_then(|mut changes| {
             for bytes in &evidence {
-                if let Admission::Added { id, .. } =
-                    self.admit(bytes, env.tip(), &EveryoneOnline, &env, &mut views)?
-                {
+                if let Admission::Added { id, .. } = self.admit(
+                    Source::Local,
+                    bytes,
+                    env.tip(),
+                    &EveryoneOnline,
+                    &env,
+                    &mut views,
+                )? {
                     changes.added.push(id);
                 }
             }
