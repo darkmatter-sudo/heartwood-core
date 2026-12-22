@@ -749,6 +749,44 @@ mod tests {
         tree
     }
 
+    /// The relay and the indexer of one host from the published template: the indexer is an
+    /// instance of its own (another token), its `.env` is the template's, with the network's P2P
+    /// port, and its P2P listener must not take the relay's port.
+    #[test]
+    fn the_templates_indexer_listens_for_peers_on_another_port_than_its_relay() {
+        for (network, relay_port, indexer_port) in
+            [("devnet", 27_668, 27_671), ("testnet", 17_668, 17_671)]
+        {
+            let tree = crate::app::testing::Tree::new(&format!("template-ports-{network}"));
+            let at = tree.config().parent().unwrap().join("published");
+            let instance = heartwood_cli::seams::Instance {
+                token: "t".into(),
+                network: network.into(),
+                role: heartwood_cli::seams::Role::Indexer,
+                paths: Paths {
+                    config: at.join("config"),
+                    data: at.join("data"),
+                    cache: at.join("cache"),
+                    log: at.join("log"),
+                    temp: at.join("temp"),
+                },
+            };
+            heartwood_cli::config::publish(&instance, false).unwrap();
+            for name in ["app.json", ".env"] {
+                fs::copy(at.join("config").join(name), tree.config().join(name)).unwrap();
+            }
+            let listener = |role| {
+                let config = tree.load_as(role);
+                let p2p = crate::options::p2p(&config.entry(Package::P2p), &config.env).unwrap();
+                std::net::SocketAddr::new(p2p.host, p2p.port)
+            };
+            let relay = listener(Role::Relay);
+            let indexer = listener(Role::Indexer);
+            assert_eq!(relay, ([0, 0, 0, 0], relay_port).into(), "{network}");
+            assert_eq!(indexer, ([127, 0, 0, 1], indexer_port).into(), "{network}");
+        }
+    }
+
     #[test]
     fn the_indexer_follows_its_directorys_one_relay_and_not_the_releases_seeds() {
         let tree = embedded_tree("embedded-indexer-seeds");
