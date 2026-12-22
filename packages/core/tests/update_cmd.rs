@@ -1729,6 +1729,38 @@ fn restart_leaves_a_forger_whose_relay_an_indexer_replaced_and_says_why() {
 }
 
 #[test]
+fn with_its_indexer_running_start_all_and_restart_leave_a_forger_whose_relay_stays_stopped() {
+    let home = Home::new("indexer-runs-forger");
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    ok(&home.run(&["stop", "all", "--network", "testnet"]));
+    // The indexer runs, and holds the relay's lock: the relay reads as running.
+    home.start("indexer", &pass);
+    let (forger, relay) = ("heartwood-testnet-forger", "heartwood-testnet-relay");
+    let note = format!("not started: {forger}: its relay {relay} stays stopped beside");
+    let start = ["start", "all", "--forger", "--network", "testnet"];
+    let start = [
+        &start[..],
+        &["--sync-timeout", "2s", "--passphrase-file", &pass],
+    ]
+    .concat();
+    let out = ok(&home.run(&start));
+    assert!(out.contains(&note), "{out}");
+    assert!(!out.contains(&format!("started {forger}")), "{out}");
+    assert_eq!(home.status("forger"), "stopped");
+    home.channel(TAG, -86_400, 180);
+    let mut cmd = home.updater(&["--yes", "--restart", "--sync-timeout", "2s"]);
+    let cmd = cmd.env("HEARTWOOD_TEST_INSTALLED_TAG", TAG);
+    let out = ok(&cmd.output().unwrap());
+    assert!(out.contains(&note), "{out}");
+    assert!(!out.contains(&format!("started {forger}")), "{out}");
+    assert_eq!(home.status("forger"), "stopped");
+    assert_eq!(home.status("indexer"), "online");
+}
+
+#[test]
 fn yes_on_a_terminal_skips_role_selection_and_never_prompts_for_data_changes() {
     use std::io::IsTerminal;
 
