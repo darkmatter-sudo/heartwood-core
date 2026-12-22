@@ -276,7 +276,9 @@ By default the report is safe to paste where others can read it:
   prints the home as `~` and the user's name as `user` too. The home and the user's name are the
   `HOME` and `USER` variables: a path outside `HOME` is printed whole, and without `USER` a user
   name in such a path stays, so set both where the doctor runs with a cleared environment (see
-  [doctor-mcp.md](doctor-mcp.md)).
+  [doctor-mcp.md](doctor-mcp.md)). Below the home nothing else in a path is replaced, and
+  outside it the instance's token, its network and the role names stay, so a user or a host named
+  like one of them (an account named `heartwood`) still gets paths that exist.
 - **Long hex runs.** In untrusted text, any run of 64 hexadecimal characters or more becomes
   `[hex, N characters]`. Block ids in the typed facts stay: they are public chain data.
 - **Validator names, addresses and public keys** stay by default, since they are public on the
