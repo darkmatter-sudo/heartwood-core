@@ -173,6 +173,8 @@ pub struct Client {
     demoted: Mutex<Vec<Vec<Option<Instant>>>>,
     /// What each relay's operator was last told of it, and when.
     warned: Vec<Told>,
+    /// The same for each key's refused hellos, `[relay * keys + key]`.
+    refusals: Vec<Told>,
     /// What the next hello to each relay states.
     facts: Arc<Facts>,
     disposed: AtomicBool,
@@ -253,6 +255,9 @@ impl Client {
             key_selected,
             demoted: Mutex::new(vec![vec![None; relays_len]; keys_len.saturating_add(1)]),
             warned: (0..relays_len).map(|_| Arc::default()).collect(),
+            refusals: (0..relays_len.saturating_mul(keys_len))
+                .map(|_| Arc::default())
+                .collect(),
             facts,
             disposed: AtomicBool::new(false),
         };
@@ -533,6 +538,11 @@ impl Client {
         let judged = Arc::clone(&accepted);
         let answered = Arc::new(AtomicBool::new(false));
         let served = Arc::clone(&answered);
+        let told = Arc::clone(
+            self.refusals
+                .get(relay.saturating_mul(self.keys.len()).saturating_add(key))?,
+        );
+        let validator = (self.keys.get(key)?.validator).to_text(self.options.facts.chain.hrp);
         let (facts, asking, headers) = (
             Arc::clone(&self.facts),
             session.clone(),
@@ -591,6 +601,13 @@ impl Client {
                 }
                 Err(failure @ SessionError::Protocol(ProtocolError::Hello(_))) => {
                     warning!("The relay at {address} was not linked: {failure} :bangbang:");
+                }
+                // Any other refusal is the relay's reason, which only this line names.
+                Err(SessionError::HelloRefusedByPeer(refusal)) if due(&told, refusal.code()) => {
+                    let code = refusal.code();
+                    warning!(
+                        "The relay at {address} refused the link of validator {validator}: {code} :bangbang:"
+                    );
                 }
                 Err(_) => {}
             }

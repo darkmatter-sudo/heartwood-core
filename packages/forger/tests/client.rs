@@ -15,6 +15,7 @@ use heartwood_crypto::blocks::{BlockHeader, BlockId, HEADER_VERSION_1, encode_he
 use heartwood_forger::client::{Client, LinkKey};
 use heartwood_forger::errors::{LinkError, RelayError};
 use heartwood_forger::seams::{Deadline, RelayLink};
+use heartwood_p2p::handshake::HelloRefusal;
 use heartwood_p2p::testing::Reply;
 use heartwood_p2p::tls::NodeId;
 use heartwood_p2p_wire::RouteId;
@@ -756,6 +757,39 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Written {
 fn other_subscriber() -> &'static tracing::Dispatch {
     static OTHER: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
     OTHER.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()))
+}
+
+#[tokio::test]
+async fn a_relay_that_refuses_the_hello_of_a_key_is_named_with_its_code_once() {
+    let written = Written::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(written.clone())
+        .with_ansi(false)
+        .without_time()
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    let _other = other_subscriber();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    tracing::callsite::rebuild_interest_cache();
+    let relay = Relay::start_refusing_hello(114, HelloRefusal::ValidatorKey).await;
+    let client = Client::new(options(vec![relay.host()]), vec![link_key(1)]).unwrap();
+    // Ten sweeps make the link again and again; every hello is refused.
+    assert!(client.select_host().await.is_err());
+    assert!(relay.clients().len() >= 2, "{}", relay.clients().len());
+    let text = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+    let named: Vec<&str> = (text.lines())
+        .filter(|line| line.contains("validator_key_mismatch"))
+        .collect();
+    assert_eq!(named.len(), 1, "one line for the key and the relay: {text}");
+    let host = relay.host();
+    let validator = Address::from_bytes([1; 32]).to_text(FACTS.chain.hrp);
+    assert!(
+        named[0].contains(&format!("{}:{}", host.address, host.port)),
+        "{text}"
+    );
+    assert!(named[0].contains(&validator), "{text}");
+    assert!(named[0].contains("WARN"), "{text}");
+    client.dispose();
 }
 
 #[tokio::test]

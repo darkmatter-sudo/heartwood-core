@@ -1597,7 +1597,7 @@ impl<L: RelayLink + 'static> Inner<L> {
         }
         let key = match self.key_in_force(validator, read.0, number)? {
             Ok(key) => key,
-            Err(refusal) => return Ok(Some(AttemptEnd::Unsigned(refusal))),
+            Err(refusal) => return Ok(Some(self.will_not_sign(slot, refusal))),
         };
         let within = |route| self.deadline(route, block_time);
         let read = match read_chain_at(

@@ -1582,6 +1582,89 @@ async fn the_relay_asking_for_the_round_after_the_one_the_forger_saw_is_answered
     assert!(attester.attest(4).is_err());
 }
 
+/// A link whose relay refuses every poll with the text of `failure`.
+struct RefusingLink {
+    key: AnyPublicKey,
+    failure: Arc<Mutex<String>>,
+}
+
+impl AttestLink for RefusingLink {
+    fn presents(&self) -> AnyPublicKey {
+        self.key.clone()
+    }
+
+    fn failed(&self) {}
+
+    async fn select(&self) -> Result<(), RelayError> {
+        Ok(())
+    }
+
+    async fn attestation_request(&self) -> Result<AttestationRequest, RelayError> {
+        Err(RelayError::Communication {
+            endpoint: "stand-in<p2p.internal.getAttestationRequest>".to_owned(),
+            message: self.failure.lock().unwrap().clone(),
+        })
+    }
+
+    async fn post_attestation(&self, _: Vec<u8>) -> Result<(), RelayError> {
+        Ok(())
+    }
+}
+
+/// A poll that fails the same way every two seconds is told once a minute, and at once when its
+/// text changes: a refusal that lasts is not a warning every two seconds.
+#[tokio::test(start_paused = true)]
+async fn an_attester_tells_a_lasting_failure_once_a_minute_and_a_new_one_at_once() {
+    let lines = capture_lines();
+    let net = Arc::new(Net::new(3, 1, Limits::default()));
+    let signer: Arc<dyn KeySigner> = Arc::new(NetKey {
+        net: net.clone(),
+        index: 0,
+    });
+    let schedule = Schedule::new(0);
+    schedule.observe(1);
+    let failure = Arc::new(Mutex::new("incompatible_protocol: refused".to_owned()));
+    let link = RefusingLink {
+        key: signer.public_key(),
+        failure: failure.clone(),
+    };
+    let (trigger, shutdown) = ShutdownSignal::new();
+    let mut attester = Attester::new(
+        link,
+        net.validators[0].account.address,
+        signer,
+        chain_of(&net),
+        "0.4.2".to_owned(),
+        schedule,
+        shutdown,
+    )
+    .expect("an attester");
+    let told = || lines_with(&lines, "Attestation: ").len();
+    {
+        let run = attester.run();
+        tokio::pin!(run);
+        let wait = |seconds| tokio::time::sleep(Duration::from_secs(seconds));
+        tokio::select! {
+            () = &mut run => panic!("the attester ended by itself"),
+            () = wait(20) => {}
+        }
+        assert_eq!(told(), 1, "one line in 20 s of the same failure");
+        *failure.lock().unwrap() = "another failure".to_owned();
+        tokio::select! {
+            () = &mut run => panic!("the attester ended by itself"),
+            () = wait(5) => {}
+        }
+        assert_eq!(told(), 2, "a new text is told at once");
+        tokio::select! {
+            () = &mut run => panic!("the attester ended by itself"),
+            () = wait(60) => {}
+        }
+        assert_eq!(told(), 3, "the same text again after a minute");
+        trigger.trigger();
+        run.await;
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // The loop
 
@@ -3273,6 +3356,37 @@ async fn under_the_flag_alone_a_validator_with_no_block_and_no_file_is_refused()
     assert!(forger.rig.relay.posted().is_empty());
     let path = heartwood_forger::signing_record_by_validator::record_path(&forger.data.dir, &first);
     assert!(!path.exists(), "no file is written");
+}
+
+/// A relay that names no consensus key in force is told under either first-start flag as it is
+/// without one (with a record): which slot is skipped and why, once for the slot.
+#[tokio::test]
+async fn under_either_first_start_flag_a_key_not_in_force_is_told_as_without_one() {
+    let cases = [
+        ("none", true, FirstStart::default()),
+        ("rebuild", false, rebuild_only()),
+        ("never", false, never_signed_all()),
+    ];
+    for (name, seeded, flags) in cases {
+        let lines = capture_lines();
+        let forger = ValidatorRig::new(&format!("not-in-force-{name}"), 3, seeded);
+        let (service, seen) = witnessed_service_flags(&forger.rig, &forger.data, 3, flags);
+        *forger.rig.relay.key_override.lock().unwrap() = Some(None);
+        forger.rig.clock_into_slot();
+        for first in [true, false] {
+            let end = service.attempt_slot(first).await.unwrap();
+            assert!(
+                matches!(end, AttemptEnd::Unsigned(SignFailure::NoKeyInForce { .. })),
+                "{name}: {end:?}"
+            );
+        }
+        let told = lines_with(
+            &lines,
+            "Validator will not sign: the relay names no consensus key",
+        );
+        assert_eq!(told.len(), 1, "{name}");
+        assert!(seen.values().all(|s| s.lock().unwrap().is_empty()));
+    }
 }
 
 /// A skipped first attempt writes no record, so the next slot requires a fresh sync report.

@@ -18,6 +18,7 @@ use tokio::time::Instant;
 
 use heartwood_forger::client::{ClientOptions, LinkFacts, LinkKey};
 use heartwood_forger::options::RelayHost;
+use heartwood_p2p::handshake::HelloRefusal;
 use heartwood_p2p::testing::{Answer, MockPeer, Reply};
 use heartwood_p2p::tls::{
     AllowList, AnyNode, HANDSHAKE_LIMIT, NodeId, NodeIdentity, PeerKeyPolicy, TlsProfile, accept,
@@ -85,6 +86,8 @@ enum Hold {
     Open(watch::Receiver<bool>),
     /// Nothing, but every request on the links of these client keys is refused (403).
     RefuseOf(Vec<NodeId>),
+    /// Nothing: every hello is refused with this code.
+    RefuseHello(HelloRefusal),
 }
 
 /// One link counted in [`Relay::live`] until its connection ends.
@@ -167,6 +170,13 @@ impl Relay {
         Relay::launch(seed, None, answer, FACTS.chain.chain_id, hold).await
     }
 
+    /// [`Relay::start`], a relay that completes the handshake and refuses every hello with
+    /// `refusal`.
+    pub async fn start_refusing_hello(seed: u8, refusal: HelloRefusal) -> Relay {
+        let (answer, hold) = (answers(|_, _| None), Hold::RefuseHello(refusal));
+        Relay::launch(seed, None, answer, FACTS.chain.chain_id, hold).await
+    }
+
     /// [`Relay::start`], a relay that completes the handshake but does not let the WebSocket open
     /// until [`Relay::release`]: a relay whose open takes longer than the forger waits. The bytes
     /// the client sends meanwhile are kept, and a client that closes is seen at once.
@@ -204,12 +214,13 @@ impl Relay {
         chain_id: u64,
         hold: Hold,
     ) -> Relay {
-        let (held, stall, held_keys) = match hold {
-            Hold::Nothing => (None, None, None),
-            Hold::Hello(gate) => (Some(gate), None, None),
-            Hold::Open(gate) => (None, Some(gate), None),
-            Hold::HelloOf(gate, keys) => (Some(gate), None, Some(keys)),
-            Hold::RefuseOf(keys) => (None, None, Some(keys)),
+        let (held, stall, held_keys, refused) = match hold {
+            Hold::Nothing => (None, None, None, None),
+            Hold::Hello(gate) => (Some(gate), None, None, None),
+            Hold::Open(gate) => (None, Some(gate), None, None),
+            Hold::HelloOf(gate, keys) => (Some(gate), None, Some(keys), None),
+            Hold::RefuseOf(keys) => (None, None, Some(keys), None),
+            Hold::RefuseHello(refusal) => (None, None, None, Some(refusal)),
         };
         ready();
         let identity = identity(seed);
@@ -258,10 +269,13 @@ impl Relay {
                 MockPeer::answering_with_held_hello(behind, answer, hello, gate).await,
                 None,
             ),
-            (None, None) => (
-                MockPeer::answering_with_hello(behind, answer, hello).await,
-                None,
-            ),
+            (None, None) => match refused {
+                Some(refusal) => (MockPeer::refusing_hello(behind, refusal).await, None),
+                None => (
+                    MockPeer::answering_with_hello(behind, answer, hello).await,
+                    None,
+                ),
+            },
         };
         let peer = peer.expect("a mock peer");
         let (open, held_at) = (peer.address(), held_peer.as_ref().map(MockPeer::address));
