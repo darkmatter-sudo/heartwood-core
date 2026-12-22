@@ -1476,6 +1476,88 @@ fn a_rollback_with_the_relay_stopped_is_not_refused_by_a_floor_that_is_only_sche
     assert_eq!(fs::read_to_string(home.bin()).unwrap(), old);
 }
 
+/// The stopped testnet relay's store of `home`, with the plain blocks 1 to `tip` (no transactions).
+fn store_with_tip(home: &Home, tip: u32) {
+    use heartwood_database::{BlockRow, ChainWrite, Database, Settings, StoredBlock};
+    let settings = Settings::in_data_dir(&home.dir.join("data/heartwood/testnet"));
+    let mut store = Database::open(&settings).unwrap();
+    let mut chunk = store.begin().unwrap();
+    let id = |height: u32| {
+        let mut id = [0xB0; 32];
+        id[..4].copy_from_slice(&height.to_le_bytes());
+        id
+    };
+    for height in 1..=tip {
+        let block = BlockRow {
+            height,
+            id: id(height),
+            version: 1,
+            timestamp: height * 8,
+            previous_block: id(height - 1),
+            number_of_transactions: 0,
+            total_fee: 0,
+            reward: 0,
+            payload_length: 0,
+            payload_root: [0x11; 32],
+            witness_root: [0x12; 32],
+            economics_hash: [0x13; 32],
+            producer: [0x14; 32],
+            max_height_previously_forged: 0,
+            max_height_prevoted: 0,
+            validator_set_hash: [0; 32],
+            witness: vec![0, 0, 0],
+        };
+        let transactions = Vec::new();
+        chunk
+            .put_block(&StoredBlock {
+                block,
+                transactions,
+            })
+            .unwrap();
+    }
+    chunk.commit().unwrap();
+}
+
+#[test]
+fn a_rollback_with_the_relay_stopped_reads_the_tip_from_its_store_for_the_floor() {
+    let home = Home::new("rollback-floor-store-tip");
+    home.good_release();
+    home.sealed_node_key();
+    let old = script_of("0.0.9", "v0.1.0-testnet.1", "none", "exit 0");
+    fs::remove_file(home.bin()).unwrap();
+    fs::write(home.bin(), &old).unwrap();
+    fs::set_permissions(home.bin(), fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&built(&home, &["--yes"]));
+    // The relay is stopped and serves no API; its store's tip is 12.
+    store_with_tip(&home, 12);
+    // A floor that refuses 0.0.9 from the tip or below is in force: refused, even with `--yes`.
+    for from in ["0.0.9@12", "0.0.9@5"] {
+        let out = rollback_command(&home, &[])
+            .env("HEARTWOOD_TEST_FLOOR_FROM", from)
+            .output()
+            .unwrap();
+        refused(
+            &out,
+            1,
+            "the version floor in force on testnet refuses version 0.0.9",
+        );
+        assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
+    }
+    // One scheduled above the tip is not in force: rolled back, with no word of an unknown tip.
+    let out = rollback_command(&home, &[])
+        .env("HEARTWOOD_TEST_FLOOR_FROM", "0.0.9@13")
+        .output()
+        .unwrap();
+    let stdout = ok(&out);
+    assert!(stdout.contains("rolled back to"), "{stdout}");
+    assert!(
+        !text(&out.stderr).contains("tip cannot be read"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), old);
+}
+
 #[test]
 fn yes_restart_with_closed_stdin_starts_a_stopped_supervised_role() {
     for role in ["relay", "forger"] {
