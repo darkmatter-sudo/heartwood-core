@@ -16,8 +16,8 @@
 //! - **[`start`]** checks the crypto files' hashes and the listeners, rebuilds the chain with a
 //!   new epoch when no node has a chain store, nothing of the devnet runs and the epoch is less
 //!   than 10 s away or past (the epoch is part of the genesis, so the genesis hash changes with
-//!   it), starts every relay, waits for their APIs (30 s at most), then starts the forgers (those
-//!   of a fresh devnet by slot, and its core processes, with `--never-signed`, see `start`).
+//!   it), starts every relay, waits for their APIs (30 s at most), then starts the forgers (on a
+//!   devnet by slot, they and its core processes with `--never-signed`, see `start`).
 //!   **[`stop`]** stops the forgers before the relays; `kill` sends SIGKILL, waits for the exit,
 //!   then records the stop.
 //! - **[`status`]** reads the supervisors and each relay's node status, last block and peers,
