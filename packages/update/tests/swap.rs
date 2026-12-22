@@ -269,6 +269,29 @@ fn rollback_is_refused_without_prev_or_with_a_changed_prev() {
 }
 
 #[test]
+fn rollback_is_refused_when_the_binary_in_place_is_not_the_recorded_one() {
+    let setup = setup();
+    setup.install(KeepOld::Copy).unwrap();
+    // Another binary put in place by hand, as a new file (the record still names the update's).
+    let other = setup.dir.join("bin/hand-built");
+    fs::write(&other, b"#!/bin/sh\necho hand-built heartwood\n").unwrap();
+    fs::rename(&other, &setup.target).unwrap();
+    let refused = Err(UpdateError::Rollback(
+        "the binary in place is not the one recorded".to_owned(),
+    ));
+    assert_eq!(
+        rollback_keeping(&setup.target, &setup.update_dir, 1).map(|k| k.after.clone()),
+        refused
+    );
+    assert_eq!(
+        fs::read(&setup.target).unwrap(),
+        b"#!/bin/sh\necho hand-built heartwood\n"
+    );
+    assert_eq!(fs::read(prev_path(&setup.target)).unwrap(), OLD);
+    assert!(setup.leftovers().is_empty(), "{:?}", setup.leftovers());
+}
+
+#[test]
 fn an_unwritable_directory_is_refused_and_nothing_changes() {
     let setup = setup();
     let bin = setup.dir.join("bin");

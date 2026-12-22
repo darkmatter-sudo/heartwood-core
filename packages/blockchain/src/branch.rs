@@ -37,7 +37,7 @@ use crate::fork_choice::{BranchOffer, MAX_BRANCH_DEPTH, SwitchOutcome, mode_at};
 use crate::fork_round::{Records, RoundAfterError, copy_back_to};
 use crate::milestones::entry_rows;
 use crate::processor::finality_rules::ChainBlock;
-use crate::processor::{BlockProcess, IncomingBlock, ProcessContext, Verdict};
+use crate::processor::{BlockProcess, IncomingBlock, ProcessContext, ProcessError, Verdict};
 use crate::queue::QueuedBlock;
 use crate::rules::ChainRules;
 use crate::runtime::{
@@ -155,6 +155,24 @@ fn branch_producer_at(
     chain_block(database.producer_at(at))
 }
 
+/// The outcome of a block of a branch the node could not judge yet ([`SwitchOutcome::NotYet`]),
+/// or `None` for a refusal.
+fn not_yet(error: &ProcessError) -> Option<SwitchOutcome> {
+    let slot_start = match error {
+        ProcessError::Later { slot_start } => Some(*slot_start),
+        _ => None,
+    };
+    let verdict = error.verdict();
+    matches!(
+        verdict,
+        Verdict::Later | Verdict::NotJudged | Verdict::HeldForActivation
+    )
+    .then_some(SwitchOutcome::NotYet {
+        verdict,
+        slot_start,
+    })
+}
+
 impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
     /// A page of a candidate branch ([`BranchOffer`], [`SwitchOutcome`]). A page that continues
     /// the branch being replayed is replayed after it; any other starts a new candidate (dropping
@@ -264,12 +282,12 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
             if (self.activations.as_ref())
                 .is_some_and(|hold| hold.holds_after(session.copy.height()))
             {
-                // Held for an activation: the candidate ends with nothing live changed, and no
-                // fault is held against its blocks.
+                // Held for an activation: the candidate ends for now with nothing live changed,
+                // and no fault is held against its blocks.
                 self.demote()?;
-                return Ok(Ok(SwitchOutcome::Refused {
+                return Ok(Ok(SwitchOutcome::NotYet {
                     verdict: Verdict::HeldForActivation,
-                    code: None,
+                    slot_start: None,
                 }));
             }
             let database = self.store.database();
@@ -287,10 +305,10 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
                 Err(error) => {
                     // The blocks validated before the refusal are held: one may make a pair.
                     self.demote()?;
-                    return Ok(Ok(SwitchOutcome::Refused {
+                    return Ok(Ok(not_yet(&error).unwrap_or(SwitchOutcome::Refused {
                         verdict: error.verdict(),
                         code: error.code(),
-                    }));
+                    })));
                 }
             };
             if let Some((at, anchored)) = self.floor.pending()

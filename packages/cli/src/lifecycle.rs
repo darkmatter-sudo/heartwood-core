@@ -11,7 +11,8 @@
 //!   leftover is a validator moved to another machine: `start all` starts no forger, and no core
 //!   (which forges), unless asked ([`plan_start`] with `forger`). `restart all` starts again only
 //!   the roles it stopped itself, and a forger only after its relays are synced
-//!   ([`plan_restart`]). The running state the plan was made from is read again by each stop: a
+//!   ([`plan_restart`]). `update --restart` is the exception: it also starts the compatible stopped
+//!   roles, forgers included, as `start all --forger` does (`update_run::chosen`). The running state the plan was made from is read again by each stop: a
 //!   role found already stopped there (stopped by another hand since, such as a forger moved to
 //!   another machine) is not started, and no forger starts after a relay or core left so.
 //! - **Relay or core.** They never run together. When both have state and neither runs,
@@ -174,8 +175,9 @@ pub trait Lifecycle {
         None
     }
 
-    /// Why the sync of `instance` can never be read (it serves no API), when that is so: a wait
-    /// for it then fails at once instead of at its timeout.
+    /// Why the sync of `instance` can never be read (it serves no API, or serves it on an address
+    /// that is not loopback), when that is so: a wait for it then fails at once instead of at its
+    /// timeout.
     fn sync_unreadable(&self, _instance: &Instance) -> Option<String> {
         None
     }
@@ -595,7 +597,7 @@ pub fn check_wants(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), ProcessErr
 }
 
 /// Refuse, before anything is stopped or started, a plan whose sync wait can never be read (the
-/// relay serves no API) when running it would leave a role behind: a plan that stops a role, or one
+/// relay serves no API, or serves it on an address that is not loopback) when running it would leave a role behind: a plan that stops a role, or one
 /// that starts a forger after the wait. A plain `start all` is let through: the relay starts and
 /// the wait then fails at once, naming `--no-wait`.
 pub fn check_sync_readable(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), String> {

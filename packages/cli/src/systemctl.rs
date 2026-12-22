@@ -174,6 +174,23 @@ impl UnitNode {
         words
     }
 
+    /// The drop-in files systemd lists for this unit (`systemctl show --property=DropInPaths`);
+    /// none when it cannot be asked (no login session for a user unit, no `systemctl`).
+    pub fn drop_in_paths(&self) -> Vec<PathBuf> {
+        let mut words = self.systemctl_words("show");
+        let unit = words.pop().unwrap_or_default();
+        words.extend(["--property=DropInPaths".into(), "--value".into(), unit]);
+        let out = Command::new("systemctl")
+            .args(words.iter().skip(1))
+            .output();
+        let Some(out) = out.ok().filter(|out| out.status.success()) else {
+            return Vec::new();
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let paths = text.split_whitespace().map(PathBuf::from);
+        paths.filter(|path| path.is_absolute()).collect()
+    }
+
     /// Whether `verb` can be run on this unit here: a user unit needs the login session, and a
     /// system unit root; refused with the command to run otherwise.
     pub fn check(&self, instance: &Instance, verb: &str) -> Result<(), ProcessError> {

@@ -16,7 +16,9 @@ use super::{
     Link, Network, Page, PeerBlock, Refresh, Request, TX_POLL_BUDGETS,
 };
 use crate::errors::NodeError;
-use crate::fork_choice::{ABANDON_FOR, ABANDONED_KEPT, BranchOffer, SwitchOutcome, TipClaim};
+use crate::fork_choice::{
+    ABANDON_FOR, ABANDONED_KEPT, BranchOffer, RETRY_FIRST, RETRY_STEPS, SwitchOutcome, TipClaim,
+};
 use crate::node::ChainStatus;
 use crate::processor::{BAD_BLOCK_SIGNATURE, IncomingBlock, Verdict};
 use crate::queue::QueueStatus;
@@ -404,11 +406,15 @@ impl<N: Network, H: Handoff> Follower<N, H> {
     /// finality are told to the network side.
     async fn look_for_candidate(&mut self, always: bool) -> Result<bool, FollowerError> {
         let now = Instant::now();
-        self.abandoned
-            .retain(|(_, at)| now.saturating_duration_since(*at) < ABANDON_FOR);
+        // A candidate that waited is remembered a while longer, to count its waits in a row.
+        self.abandoned.retain(|(_, until, waits)| {
+            now < *until || (*waits > 0 && now.saturating_duration_since(*until) < ABANDON_FOR)
+        });
         let tip = self.tip()?.id;
         let claims: Vec<TipClaim> = (self.p.network.claims().into_iter())
-            .filter(|claim| self.abandoned.iter().all(|(id, _)| *id != claim.id))
+            .filter(|claim| {
+                (self.abandoned.iter()).all(|(id, until, _)| *id != claim.id || now >= *until)
+            })
             .collect();
         let look = (tip, claims);
         if !always && self.last_look.as_ref() == Some(&look) {
@@ -431,9 +437,33 @@ impl<N: Network, H: Handoff> Follower<N, H> {
         Ok(self.candidate.is_some())
     }
 
-    /// A candidate that failed is not chosen again for a while.
+    /// A candidate that failed is not chosen again for [`ABANDON_FOR`].
     fn abandon(&mut self, id: BlockId) {
-        self.abandoned.push_back((id, Instant::now()));
+        self.shun(id, ABANDON_FOR, 0);
+    }
+
+    /// A candidate whose branch the node could not judge yet is not chosen again until the slot
+    /// that starts at `slot_start` has started (at most [`ABANDON_FOR`]), or without a slot for
+    /// [`RETRY_FIRST`] doubled with each such wait in a row (at most [`RETRY_STEPS`] times); the
+    /// follower looks for a candidate at its next poll after that.
+    fn postpone(&mut self, id: BlockId, slot_start: Option<u32>) {
+        let waits = (self.abandoned.iter())
+            .find(|(of, ..)| *of == id)
+            .map_or(0, |(.., waits)| *waits);
+        let wait = slot_start.map_or(
+            RETRY_FIRST.saturating_mul(1 << waits.min(RETRY_STEPS)),
+            |start| {
+                let now = now_secs(self.p.clock.as_ref(), self.p.options.epoch_seconds);
+                Duration::from_secs(u64::from(start.saturating_sub(now))).min(ABANDON_FOR)
+            },
+        );
+        self.shun(id, wait.max(RETRY_FIRST), waits.saturating_add(1));
+    }
+
+    /// Choose the tip `id` again only `wait` from now; `waits` in a row.
+    fn shun(&mut self, id: BlockId, wait: Duration, waits: u32) {
+        self.abandoned.retain(|(of, ..)| *of != id);
+        self.abandoned.push_back((id, after(wait), waits));
         while self.abandoned.len() > ABANDONED_KEPT {
             self.abandoned.pop_front();
         }
@@ -443,7 +473,8 @@ impl<N: Network, H: Handoff> Follower<N, H> {
     /// offer each page to the node, which replays it on an isolated copy of its state and switches
     /// only to a validated prefix that wins; until the branch reaches the claimed height, wins or
     /// is not taken. A candidate that could not be fetched, did not link, was refused or did not
-    /// win by its claimed height is abandoned. A refused page is reported to the network side as a
+    /// win by its claimed height is abandoned; one with a block the node could not judge yet is
+    /// postponed and fetched again later. A refused page is reported to the network side as a
     /// bad object of its peer (a body or a signature that does not match its block) or as a bad
     /// branch (a rule the branch breaks); a block the node could not judge yet blames no one. A
     /// candidate refused for a bad object is not abandoned: its supplier is no source any more,
@@ -457,7 +488,7 @@ impl<N: Network, H: Handoff> Follower<N, H> {
             claim.height, claim.peer, claim.common
         );
         let mut common = claim.common;
-        let (mut changed, mut object) = (false, false);
+        let (mut changed, mut object, mut not_yet) = (false, false, None);
         let reached = loop {
             if self.stopped() {
                 break true;
@@ -538,6 +569,17 @@ impl<N: Network, H: Handoff> Follower<N, H> {
                     }
                     break false;
                 }
+                Ok(SwitchOutcome::NotYet {
+                    verdict,
+                    slot_start,
+                }) => {
+                    info!(
+                        "The branch of {} to height {} is fetched again later: one of its blocks could not be judged yet ({verdict:?})",
+                        claim.peer, claim.height
+                    );
+                    not_yet = Some(slot_start);
+                    break false;
+                }
                 Ok(_) => break false,
                 Err(NodeError::Stopped(_)) => return Err(FollowerError::NodeStopped),
                 Err(error) => {
@@ -546,7 +588,9 @@ impl<N: Network, H: Handoff> Follower<N, H> {
                 }
             }
         };
-        if !reached && !object {
+        if let Some(slot_start) = not_yet {
+            self.postpone(claim.id, slot_start);
+        } else if !reached && !object {
             self.abandon(claim.id);
         }
         if changed {

@@ -197,7 +197,15 @@ impl Lifecycle for Ops {
     }
 
     fn sync_unreadable(&self, instance: &Instance) -> Option<String> {
-        api_address(instance).err().filter(|why| why == NO_API)
+        match api_address(instance) {
+            Err(why) => Some(why).filter(|why| why == NO_API),
+            // The client reads a loopback address only, so a wait on any other never ends.
+            Ok(api) if !api.ip().is_loopback() => Some(format!(
+                "its API is on {}, not on a loopback address, so its sync cannot be read from here",
+                api.ip()
+            )),
+            Ok(_) => None,
+        }
     }
 
     fn wants_stopped(&self, instance: &Instance) -> Option<Instance> {

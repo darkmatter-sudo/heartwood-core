@@ -815,7 +815,10 @@ CHECKS=(
     # remedy; it measures 12,312.
     # heartwood-blockchain goes from 12,350 to 12,400 for the hold below an activation the seats announce (the verdict, the
     # gate of a block and of a branch, the follower's pause and the quorum); it measures 12,369.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12400"
+    # heartwood-blockchain goes from 12,400 to 12,450 for a branch the node could not judge yet (the outcome of its own,
+    # and the follower's retry at the slot's start or after a doubling wait instead of the ten-minute abandon); it
+    # measures 12,427, nothing trimmed.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12450"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
@@ -1027,7 +1030,10 @@ CHECKS=(
     # heartwood-core goes from 13,500 to 13,550 for the forger's announced activation, the online record that also feeds
     # the record of announced activations, and the attestations in the file that keeps it; it measures 13,530, nothing
     # trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13550"
+    # heartwood-core goes from 13,550 to 13,600 for the update fixes: the refusal of a relay API that is not on loopback,
+    # the relay's tip read from its store and the rollback's treatment of a floor only scheduled (with its test seam),
+    # and the rollback's check of the binary in place; it measures 13,595.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13600"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
@@ -1108,7 +1114,9 @@ CHECKS=(
     # halted network (the read of the relay's status and the minute of reads); it measures 18,540.
     # heartwood-cli goes from 18,550 to 18,600 for the refusal of a plan whose sync wait cannot be read, before any role is
     # stopped or started; it measures 18,567.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18600"
+    # heartwood-cli goes from 18,600 to 18,650 for a unit's ExecStart read with its drop-ins (the systemd list of drop-ins,
+    # the reset of an empty line and the refusal of more than one); it measures 18,636.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18650"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"

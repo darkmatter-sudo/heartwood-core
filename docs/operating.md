@@ -1517,7 +1517,7 @@ default devnet block does) should raise `maxSubnetHandshakes` to the node count 
 once. These limits are provisional defaults and will be tuned using public testnet flood telemetry (see
 [hardening.md](hardening.md)).
 
-A relay that a peer asks to judge a fork block that opens a later round (the peer verifier, [finality.md](finality.md) section 7) works within local limits that are set in the code and are not rules of the chain: it rewinds its own copy of the state by at most 5,000 blocks, and never below its finalized height on a network that enforces finality: a question about a block below that height is answered at once as a conflict with local finality ([finality.md](finality.md) section 7, Conflicting peers), with no copy; it makes at most one such copy at a time, and after a copy that took a time `t` it makes no further copy for the longer of one second and ten times `t`, at most sixty seconds; and it turns away the subnet that caused the last copy while another subnet's question is waiting. The fork choice's replay of a candidate branch ([finality.md](finality.md) section 7) has its own bound: one branch at a time, the best claim first; it does not take the verifier's turn, and the verifier's copies do not take its turn. A candidate that ends without the relay reaching its tip is remembered by the id of that tip, in memory only, and is not chosen again for 600 seconds after it ended, whichever peer names it; at most 64 such tips are remembered, the oldest forgotten first, and another tip that the same peer names is judged afresh. Ending a candidate blames no peer: a peer is held to account only for what it served ([finality.md](finality.md) section 7, Bad objects and bad branches), never for a branch that grew too deep, did not link or did not win. Another implementation may choose other limits.
+A relay that a peer asks to judge a fork block that opens a later round (the peer verifier, [finality.md](finality.md) section 7) works within local limits that are set in the code and are not rules of the chain: it rewinds its own copy of the state by at most 5,000 blocks, and never below its finalized height on a network that enforces finality: a question about a block below that height is answered at once as a conflict with local finality ([finality.md](finality.md) section 7, Conflicting peers), with no copy; it makes at most one such copy at a time, and after a copy that took a time `t` it makes no further copy for the longer of one second and ten times `t`, at most sixty seconds; and it turns away the subnet that caused the last copy while another subnet's question is waiting. The fork choice's replay of a candidate branch ([finality.md](finality.md) section 7) has its own bound: one branch at a time, the best claim first; it does not take the verifier's turn, and the verifier's copies do not take its turn. A candidate that ends without the relay reaching its tip is remembered by the id of that tip, in memory only, and is not chosen again for 600 seconds after it ended, whichever peer names it; at most 64 such tips are remembered, the oldest forgotten first, and another tip that the same peer names is judged afresh. A candidate that ends because one of its blocks could not be judged yet is not a failed one: a block whose slot has not started by the relay's clock is fetched again once the slot has started (at most 600 seconds on), and a block the relay could not judge (its signature verifier unavailable) or holds for an activation it does not know is fetched again after one second, a wait that doubles with each such end in a row for the same tip, up to 64 seconds. Ending a candidate blames no peer: a peer is held to account only for what it served ([finality.md](finality.md) section 7, Bad objects and bad branches), never for a branch that grew too deep, did not link or did not win. Another implementation may choose other limits.
 
 ### The other peer-to-peer options
 
@@ -1711,15 +1711,21 @@ supervisor's state file in `<data>/run`, a service manager's record or an instal
 
 **Why the forger rule.** A leftover state file is enough to make a forger known, and the usual
 leftover comes from moving a validator to another machine. `heartwood start all` on the old machine
-would then start a second forger with the same key. Starting a forger therefore always takes the
-word `--forger`, and `restart all` and `heartwood update` start again only a forger that was running a
-moment before, in the same command. A relay that is not in sync within `--sync-timeout` leaves its
-forgers stopped and the command exits with status 1
+would then start a second forger with the same key. `start all` therefore starts a forger only with
+the word `--forger`, and `restart all` starts again only a forger that was running a moment before,
+in the same command. The exception is `heartwood update --restart` (and `--yes --restart`): made
+for an unattended restart, it also starts compatible stopped roles, forgers included, as
+`start all --forger` would ("Which roles it restarts", section 19). On the old machine of a moved
+validator use `--restart-<role>`, which selects running roles only. A relay that is not in sync
+within `--sync-timeout` leaves its forgers stopped and the command exits with status 1
 (`<name> not synced after 10m (...): no forger was started`); a wait that no forger follows says the
 same without the last words. A relay that serves no API (a relay profile without `heartwood-api`) can
-never be read for its sync: the wait fails at once, with `--no-wait` named when no forger follows.
+never be read for its sync, nor can one whose API is bound to an address that is not loopback (a
+`host` set to a private address: these commands read the API on loopback only): the wait fails at
+once, with `--no-wait` named when no forger follows.
 `restart all` and `start all --forger` refuse in that case before any role is stopped or started
-(`... cannot be waited for (it serves no API to read its sync from): nothing was stopped or started`),
+(`... cannot be waited for (it serves no API to read its sync from): nothing was stopped or started`,
+or `(its API is on <address>, not on a loopback address, so its sync cannot be read from here)`),
 for every token if one of them has such a relay. To do the same by hand, stop the forger, restart
 the relay, wait until it is synced, then start the forger; for a start, start the relay, wait, then
 start the forger.
@@ -2114,7 +2120,10 @@ heartwood update --network testnet --reinstall             download, check and i
 6. **The new binary.** It is asked what it is (`version --verbose`): it must say `release: <tag>` and
    `features: none`, and it gives its `store_schema`.
 7. **Each role to restart.** Its restart must run the file being replaced: the program its supervisor
-   recorded, or its unit's `ExecStart` program. Otherwise the update is refused:
+   recorded, or its unit's `ExecStart` program as systemd runs it, drop-ins included (those
+   `systemctl show --property=DropInPaths` lists and the `<unit>.d/*.conf` beside the unit file; an
+   empty `ExecStart=` clears the lines before it, and more than one line left is refused). Otherwise
+   the update is refused:
    `<name>: runs <path>, not <file>: restart would start the old file` (install the unit again from the
    binary at its permanent place, section 14). Its start checks, the keys included, must pass, and
    the new binary must accept its command line (a flag a release removed or renamed is refused here).
@@ -2124,7 +2133,11 @@ heartwood update --network testnet --reinstall             download, check and i
    would refuse it.
 8. **The version floor.** The version floor in force on the network at the relay's tip must accept the
    new version: `the version floor in force on <network> refuses version <v>: not installed`.
-   Without a relay instance to read it from, or when it cannot be read, the update needs `--yes`.
+   The tip is read from the relay's API, else from its store. Without a relay instance to read the
+   floor from, or when the floor cannot be read, the update needs `--yes`. When no tip can be read,
+   an install must pass every floor the milestones schedule; a rollback is refused only by the floor
+   in force from the first height, and needs `--yes` when a floor scheduled later refuses the
+   version put back (`... scheduled from height <h> is in force; it refuses version <v>`).
 9. **Chain stores.** The updater checks the store of every selected token, including stopped
    profiles and those running a core or indexer. SQLite reads the committed schema version,
    including changes in the write-ahead log. A missing store needs no check. An unreadable store
@@ -2205,7 +2218,9 @@ first rollback. When no shared record exists, the updater accepts a selected tok
 `<data-root>/update/installed.json` only if both file hashes match.
 
 **`--rollback`** puts `heartwood.prev` back after checking its SHA-256 against `installed.json`, with
-the same checks of the version floor and the store schema, and restarts the same way. If the
+the same checks of the version floor and the store schema, and restarts the same way. The binary in
+place must also be the one `installed.json` records as installed: a binary put there by hand since
+is refused (`... is not the binary update installed ...`) and left in place. If the
 old binary gives no usable schema, every selected store gets a compatibility warning. It keeps the
 binary it replaces for the length of the run: when a relay or core does not come up on the binary put
 back, that binary is put back in turn (and `heartwood.prev` and `installed.json` are as they were), and
@@ -2528,8 +2543,8 @@ By symptom:
 - "another update is running (pid N)": wait for it.
 - "<forger>: its unit wants <relay>, which does not run ...": see section 17, "Several roles at once":
   start the relay, wait for its sync, run the update again.
-- The message "it serves no API to read its sync from" means a planned forger restart needs to
-  check its relay's sync. `heartwood update`, `restart all` and `start all --forger` refuse with it
+- The message "it serves no API to read its sync from" (or "its API is on <address>, not on a
+  loopback address") means a planned forger restart needs to check its relay's sync. `heartwood update`, `restart all` and `start all --forger` refuse with it
   before any role is stopped or started.
   Run `heartwood update --no-restart`. Then stop the forger, restart the relay, wait for its sync
   and start the forger manually.

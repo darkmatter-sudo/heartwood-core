@@ -408,7 +408,8 @@ impl ActivationRecord {
             return;
         }
         let milestones = chain.milestones();
-        let known = |height: u32, version: u16| scheduled(milestones, height, version);
+        let known =
+            |height: u32, version: u16| crate::handshake::schedules(milestones, (height, version));
         let seated = seat_keys(chain);
         if self.note_attested(attestation, activation, &seated, own(chain), &known) {
             self.changed(chain);
@@ -428,7 +429,8 @@ impl ActivationRecord {
     /// known.
     pub fn announced(&self, chain: &dyn ChainView) -> Vec<Announced> {
         let milestones = chain.milestones();
-        let known = |height: u32, version: u16| scheduled(milestones, height, version);
+        let known =
+            |height: u32, version: u16| crate::handshake::schedules(milestones, (height, version));
         self.tally(own(chain), &seat_keys(chain), milestones.seats(), &known)
     }
 
@@ -548,12 +550,6 @@ fn held_line(hold: &Hold, tip: u32) -> String {
         ));
     }
     line
-}
-
-/// Whether `milestones` schedule protocol version `version` from `height`.
-fn scheduled(milestones: &heartwood_crypto::Milestones, height: u32, version: u16) -> bool {
-    (milestones.entries().iter())
-        .any(|entry| entry.height == height && entry.values.protocol_version == Some(version))
 }
 
 /// What `chain`'s node states of the protocol at its tip.
