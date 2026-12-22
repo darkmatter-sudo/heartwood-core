@@ -197,6 +197,12 @@ pub trait RelayLink: Send + Sync {
     /// the next relay that is ready for a while. Nothing to do by default.
     fn pass_over(&self) {}
 
+    /// How many relays the link holds. One by default: the slot loop then reads a relay's network
+    /// state in the validators' own slots alone.
+    fn relays(&self) -> usize {
+        1
+    }
+
     /// The relay last selected, as the operator knows it (`host:port`), for the lines that say
     /// where an answer came from. Unknown by default.
     fn relay_name(&self) -> Option<String> {

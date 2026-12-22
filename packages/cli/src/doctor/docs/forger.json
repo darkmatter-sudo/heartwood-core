@@ -12,17 +12,16 @@
         "the configuration"
       ],
       "rules": {
-        "pass": "The first relay is at a loopback address, so it attests the forger, and one or two more relays are listed for failover.",
-        "warn": "One relay only; more than 3; or the first relay not at a loopback address.",
+        "pass": "Two or three relays are listed, the first for the link and the others for failover; a relay may be on this host or on another, since a relay attests a forger on another machine as it does one on the same machine.",
+        "warn": "One relay only; or more than 3.",
         "unknown": "The forger's configuration cannot be read.",
         "skipped": "No forger runs on this host."
       },
       "advice": {
         "pass": "The forger lists {count} relays, the first on this host.",
-        "pass-remote": "The first relay is on this host. Relay {relay} is not on a loopback address. The forger's link to it crosses the network. While the forger is failed over to relay {relay}, check that the relay attests your validator: if it does not, pools refuse votes for your validator as offline and peers stop counting it toward their quorum.",
+        "pass-remote": "Relay {relay} is not on a loopback address: the forger's link to it crosses the network, authenticated, and the relay attests the forger as one on its own host.",
         "one-relay": "The forger lists {count} relay. Add a second so it can fail over.",
-        "too-many": "The forger lists {count} relays. Two or three are enough: each relay it sweeps past costs time in its slot.",
-        "first-not-loopback": "The forger's first relay ({address}) is not on a loopback address. The forger's link to it crosses the network. Check that the relay attests your validator: if it does not, pools refuse votes for your validator as offline and peers stop counting it toward their quorum. A relay on the forger's host is the simplest arrangement."
+        "too-many": "The forger lists {count} relays. Two or three are enough: each relay it sweeps past costs time in its slot."
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#forger-hosts"
     },

@@ -125,26 +125,30 @@ pub(super) fn read_at(connection: &Connection, tip: Tip, max: u32) -> Result<Tip
     })
 }
 
-/// The account and name of the validator `key` names, or `validator_not_found`.
+/// The account and name of the validator `key` names, registered in a block at or below
+/// `height`, or `validator_not_found`.
 pub(super) fn find_validator(
     connection: &Connection,
     key: &ValidatorKey,
+    height: u32,
 ) -> Result<([u8; 32], String), ApiError> {
     use rusqlite::OptionalExtension;
     let (sql, arg) = match key {
         ValidatorKey::Name(name) => (
             "SELECT address, name FROM validator_registrations WHERE name = ?1
-             ORDER BY height DESC, position DESC LIMIT 1",
+             AND height <= ?2 ORDER BY height DESC, position DESC LIMIT 1",
             Sql::Text(name.clone()),
         ),
         ValidatorKey::Address(address) => (
             "SELECT address, name FROM validator_registrations WHERE address = ?1
-             ORDER BY height DESC, position DESC LIMIT 1",
+             AND height <= ?2 ORDER BY height DESC, position DESC LIMIT 1",
             blob(address),
         ),
     };
     let found: Option<(Vec<u8>, String)> = connection
-        .query_row(sql, [arg], |row| Ok((row.get(0)?, row.get(1)?)))
+        .query_row(sql, [arg, Sql::Integer(i64::from(height))], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
         .optional()?;
     match found {
         Some((address, name)) => Ok((id32(address)?, name)),
@@ -213,7 +217,7 @@ pub fn blocks(context: &Context, fields: &Fields) -> Answer {
         let mut filter = Where::default();
         filter.and("height >= ? AND height <= ?", [int(min), int(max)]);
         if let Some(key) = &validator {
-            let (address, _) = find_validator(connection, key)?;
+            let (address, _) = find_validator(connection, key, tip.height)?;
             filter.and("producer = ?", [blob(&address)]);
         }
         let mut answer = start(context, tip)?;
@@ -284,7 +288,7 @@ pub fn missed_slots(context: &Context, fields: &Fields) -> Answer {
         let mut filter = Where::default();
         filter.and("m.height >= ? AND m.height <= ?", [int(min), int(max)]);
         if let Some(key) = &validator {
-            let (address, _) = find_validator(connection, key)?;
+            let (address, _) = find_validator(connection, key, tip.height)?;
             filter.and("m.validator = ?", [blob(&address)]);
         }
         let mut answer = start(context, tip)?;
@@ -370,7 +374,7 @@ pub fn votes(context: &Context, fields: &Fields) -> Answer {
             filter.and("v.voter = ?", [blob(&voter)]);
         }
         if let Some(key) = &validator {
-            let (_, name) = find_validator(connection, key)?;
+            let (_, name) = find_validator(connection, key, tip.height)?;
             filter.and(
                 "EXISTS (SELECT 1 FROM vote_entries e WHERE e.height = v.height
                          AND e.position = v.position AND e.validator = ?)",

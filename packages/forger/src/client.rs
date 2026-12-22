@@ -1015,6 +1015,10 @@ impl RelayLink for Client {
         self.demote(None);
     }
 
+    fn relays(&self) -> usize {
+        self.options.relays.len()
+    }
+
     fn relay_name(&self) -> Option<String> {
         let host = self.selected();
         Some(format!("{}:{}", host.hostname, host.port))

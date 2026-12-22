@@ -186,7 +186,7 @@ pub fn cases() -> Vec<Case> {
             "hosts: the first on another host",
             "forger.hosts",
             hosts(&["203.0.113.5:6002", "127.0.0.1:6002"]),
-            &[(F, Status::Warn, "first-not-loopback")],
+            &[(F, Status::Pass, "pass-remote")],
         ),
         // forger.link
         absent("link: no forger on this host", "forger.link"),

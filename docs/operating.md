@@ -1183,9 +1183,11 @@ when they start, once:
   can reach. A started node (`forger start`, `relay start`) has no terminal, so `start` refuses a
   configuration with encrypted key files without `--passphrase-file`. `relay start` (and `core start`)
   also opens the relay's node key once itself, so that a wrong passphrase is found where you are and
-  not in the background; `forger start` only checks that the file is given, and a wrong passphrase
-  shows in the started forger's log. The supervisor restarts the node with the same flag. A restart
-  without a terminal and without the file fails with a message that names both.
+  not in the background; `forger start` (and `core start`) opens each encrypted key file of the
+  forger once the same way, and reads its signing record, so that a wrong passphrase or a record that
+  does not read is refused by the command and not by a forger the supervisor would start again and
+  again. The supervisor restarts the node with the same flag. A restart without a terminal and
+  without the file fails with a message that names both.
 - The core role takes `--passphrase-file` too (`core run`, `core start`) and asks once for the relay's
   node key and the forger's key files.
 - There is no environment variable and no flag that carries the passphrase itself.
@@ -1946,6 +1948,11 @@ with 1 when no instance runs.
   20th death in a row the supervisor gives up as above: the status shows `errored`, and the log says
   "not restarted". A node that runs for a while and then fails is started again at once. Watch the
   `Restarts` column.
+- If the node cannot be started again at all (its program is missing for a moment, as during an
+  update), that counts as a death within a second, with the pause even in the first seconds; the first
+  start's failure is told to the `start` command instead. Each start reads the version of the program
+  it runs, so after an update without a restart `status` shows the new version once the node has been
+  started again.
 - `stop` asks the node to shut down cleanly (SIGINT to the node). If it has not gone after 30 seconds it
   is killed.
 - A hangup signal is ignored, so closing your terminal does not stop a started node.
@@ -2745,7 +2752,12 @@ the round or pending for the next, of a validator that has not resigned for good
   writes "The relay's quorum does not allow forging" at debug level, one line a slot, and one warning
   "The relay ... does not allow forging now" for each run of such attempts. After two such attempts
   in a row it takes the next relay in its `relays` that is ready, as for a relay out of sync; with no
-  other relay ready it stays. If too few are online, check the relay's peers (as for a
+  other relay ready it stays. With more than one relay it also reads the relay's network state
+  outside its own slots: when it comes to a relay, then once a round, never twice within 30 seconds.
+  A relay that does not allow forging then is passed over as well, with one warning "The relay ...
+  is passed over" for each run, since a relay cut off from the network gives the forging order of
+  its own tip and would name your validator's slots wrongly. With one relay nothing changes. If too
+  few are online, check the relay's peers (as for a
   relay that does not sync, above) and that your own validators' attestations are made (a validator
   that waits for a seat attests through any relay that admits its link, section 8):
   `heartwood doctor` has the `quorum.*` checks.

@@ -982,3 +982,53 @@ fn indexer_requests_built_from_required_schema_fields_reach_the_controller() {
         assert!(!listed(&reply, list).is_empty(), "{path}");
     }
 }
+
+#[test]
+fn a_search_at_an_earlier_block_does_not_find_a_validator_registered_after_it() {
+    let late = actor();
+    let val = *late.address.as_bytes();
+    // The same blocks, `late` registered in block 3: four of them, and only the first two.
+    let build = |name: &str, blocks: u32| {
+        let mut fixture = Fixture::new(name);
+        for height in 1..=blocks {
+            let mut spec = BlockSpec::new(height, val, Vec::new());
+            if height == 3 {
+                spec.registrations = vec![RegistrationRow {
+                    position: 0,
+                    address: val,
+                    name: "late".into(),
+                }];
+            }
+            fixture.push(&spec);
+        }
+        fixture
+    };
+    let (four, two) = (build("late-four", 4), build("late-two", 2));
+    let keys = [
+        json!({ "name": "late" }),
+        json!({ "address": text(&late.address) }),
+    ];
+    for path in ["/search/blocks", "/search/missed-slots", "/search/votes"] {
+        for key in &keys {
+            for max in [1, 2] {
+                let asked = json!({ "validator_identifier": key, "max_block": max });
+                let then = four.ask(path, asked.clone());
+                assert_eq!(
+                    refusal(&then),
+                    (404, "validator_not_found"),
+                    "{path} {key} {max}"
+                );
+                let tip = two.ask(path, asked);
+                assert_eq!(
+                    refusal(&tip),
+                    (404, "validator_not_found"),
+                    "{path} {key} {max}"
+                );
+            }
+            for max in [3, 4] {
+                let asked = json!({ "validator_identifier": key, "max_block": max });
+                ok(&four.ask(path, asked));
+            }
+        }
+    }
+}

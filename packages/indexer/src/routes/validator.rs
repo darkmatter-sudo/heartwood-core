@@ -20,7 +20,7 @@ pub fn rounds(context: &Context, fields: &Fields) -> Answer {
     let max_round = fields.number("max_round", 0, ROUND_MAX)?;
     let page = fields.paging()?;
     context.read_tip(|connection, tip| {
-        let (validator, _) = find_validator(connection, &key)?;
+        let (validator, _) = find_validator(connection, &key, tip.height)?;
         let mut filter = Where::default();
         filter.and("s.validator = ?", [blob(&validator)]);
         if let Some(round) = min_round {

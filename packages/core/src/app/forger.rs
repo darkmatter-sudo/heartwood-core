@@ -34,6 +34,7 @@ use heartwood_forger::forger_service::{
 use heartwood_forger::key_signer::{KeySigner, KeystoreSigner, LocalSigner};
 use heartwood_forger::options::{Options, RelayHost};
 use heartwood_forger::seams::{ShutdownSignal, ShutdownTrigger};
+use heartwood_kernel::config::crypto::CryptoFiles;
 use heartwood_p2p::tls::{NodeIdentity, SeedSource};
 use heartwood_primitives::mldsa::MlDsaSeed;
 use heartwood_primitives::{Address, AnySecretKey, ChainIdentity};
@@ -457,14 +458,7 @@ impl Components {
         let files = &config_file.crypto;
         #[cfg(feature = "malicious")]
         let plan = test_plan(&base.paths.config, &base.network)?;
-        let genesis_hash = files.network.genesis_hash.ok_or_else(|| {
-            config("network.json pins no genesis hash: the network has no genesis")
-        })?;
-        let chain = ChainIdentity {
-            chain_id: files.network.chain_id,
-            genesis_hash,
-            hrp: files.network.hrp,
-        };
+        let chain = chain_of(files)?;
         let loaded = config_forger::load(&base.paths.config).map_err(config)?;
         let (mut validators, mut link_keys, mut keys) = (Vec::new(), Vec::new(), Vec::new());
         for validator in &loaded {
@@ -512,23 +506,8 @@ impl Components {
             epoch_ms: i64::from(files.network.epoch_seconds).saturating_mul(1000),
             delay: options.delay,
         };
-        let never_signed = match &config_file.never_signed {
-            None => NeverSigned::Nobody,
-            Some(named) if named.is_empty() => NeverSigned::All,
-            Some(named) => {
-                let mut listed = Vec::new();
-                for text in named {
-                    let address = Address::parse(text, parts.chain.hrp).map_err(config)?;
-                    if !parts.validators.iter().any(|v| v.address == address) {
-                        return Err(config(format!(
-                            "--never-signed names {text}, which this forger does not hold"
-                        )));
-                    }
-                    listed.push(address);
-                }
-                NeverSigned::Only(listed)
-            }
-        };
+        let held: Vec<Address> = parts.validators.iter().map(|v| v.address).collect();
+        let never_signed = never_signed(config_file.never_signed.as_deref(), &held, chain.hrp)?;
         let first_start = FirstStart {
             rebuild: config_file.first_start_without_record,
             never_signed,
@@ -586,6 +565,74 @@ fn test_plan(
     network: &str,
 ) -> Result<Option<heartwood_forger::malicious::Plan>, ForgerError> {
     heartwood_forger::malicious::Plan::load(config_dir, network).map_err(config)
+}
+
+/// The chain the crypto files `files` pin.
+fn chain_of(files: &CryptoFiles) -> Result<ChainIdentity, ForgerError> {
+    let genesis_hash = files
+        .network
+        .genesis_hash
+        .ok_or_else(|| config("network.json pins no genesis hash: the network has no genesis"))?;
+    Ok(ChainIdentity {
+        chain_id: files.network.chain_id,
+        genesis_hash,
+        hrp: files.network.hrp,
+    })
+}
+
+/// The validators of `--never-signed` (`named`; none given: every one), each of which must be one
+/// of the `held` validators of the forger's key file.
+pub(crate) fn never_signed(
+    named: Option<&[String]>,
+    held: &[Address],
+    hrp: heartwood_primitives::Hrp,
+) -> Result<NeverSigned, ForgerError> {
+    let Some(named) = named else {
+        return Ok(NeverSigned::Nobody);
+    };
+    if named.is_empty() {
+        return Ok(NeverSigned::All);
+    }
+    let mut listed = Vec::new();
+    for text in named {
+        let address = Address::parse(text, hrp).map_err(config)?;
+        if !held.contains(&address) {
+            return Err(config(format!(
+                "--never-signed names {text}, which this forger does not hold"
+            )));
+        }
+        listed.push(address);
+    }
+    Ok(NeverSigned::Only(listed))
+}
+
+/// The signing record in `data_dir`, opened as the forger opens it once its keys are open (on the
+/// chain of the crypto files of `config_dir` for `network`), for a forger that is about to be
+/// started and does not run: a started forger that cannot read it exits after its unlock, which
+/// takes longer than the second its supervisor counts as a failed start, and so would be started
+/// again without end. A record not made yet is left for the forger's first start, and crypto files
+/// that do not load for the forger to name.
+pub(crate) fn check_record(
+    config_dir: &Path,
+    data_dir: &Path,
+    network: &str,
+) -> Result<(), ForgerError> {
+    use heartwood_forger::forger_service::uses_records_by_validator;
+    use heartwood_forger::signing_record_by_key::{self, KeyIdRecord};
+    use heartwood_forger::signing_record_by_validator::ValidatorRecords;
+    let made = (signing_record_by_key::path(data_dir).parent()).is_some_and(Path::exists);
+    let files = crate::config::load_node_crypto(network, config_dir);
+    let (Some(files), true) = (files.ok(), made) else {
+        return Ok(());
+    };
+    let Ok(chain) = chain_of(&files) else {
+        return Ok(());
+    };
+    let opened = match uses_records_by_validator(&files.milestones) {
+        true => ValidatorRecords::open(data_dir, &chain).map(drop),
+        false => KeyIdRecord::open(&signing_record_by_key::path(data_dir), &chain).map(drop),
+    };
+    opened.map_err(config)
 }
 
 /// Check the validators' key file of `instance` by the rules of the forger's own start, before a
@@ -722,6 +769,44 @@ mod tests {
         check(&right).unwrap();
         // A forger in the foreground asks at its own start, as before.
         check_keys_in(&config, "devnet", "t", Some(&wrong), None).unwrap();
+    }
+
+    /// A started forger whose signing record does not read exits after its unlock, which outlasts
+    /// the second its supervisor counts as a failed start: its start opens the record first and
+    /// refuses with the record's error. A record not made yet is left for the forger to make.
+    #[test]
+    fn a_signing_record_that_does_not_read_refuses_the_start_of_a_forger() {
+        use heartwood_forger::forger_service::uses_records_by_validator;
+        use heartwood_forger::signing_record_by_key;
+        use heartwood_forger::signing_record_by_validator::record_path;
+        use std::os::unix::fs::PermissionsExt;
+        let tree = crate::app::testing::Tree::new("forger-start-record");
+        let data = tree.root.path().join("data");
+        check_record(&tree.config(), &data, "devnet").unwrap();
+        assert!(
+            !data.exists(),
+            "nothing is made before the forger's first start"
+        );
+        let file = match uses_records_by_validator(&tree.genesis.milestones) {
+            true => record_path(&data, &Address::from_bytes([1; 32])),
+            false => signing_record_by_key::path(&data),
+        };
+        let dir = file.parent().unwrap();
+        std::fs::create_dir_all(dir).unwrap();
+        let private = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        for parent in dir.ancestors().take_while(|at| at.starts_with(&data)) {
+            private(parent, 0o700);
+        }
+        std::fs::write(&file, "{").unwrap();
+        private(&file, 0o600);
+        let refused = check_record(&tree.config(), &data, "devnet").unwrap_err();
+        let refused = refused.to_string();
+        assert!(refused.contains("signing record"), "{refused}");
+        assert!(refused.contains(&file.display().to_string()), "{refused}");
+        std::fs::remove_file(&file).unwrap();
+        check_record(&tree.config(), &data, "devnet").unwrap();
     }
 
     #[test]
