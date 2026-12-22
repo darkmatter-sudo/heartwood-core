@@ -17,6 +17,8 @@ use super::search::{
     Where, blob, counted, finish, height_of, id32, int, page_rows, read_at, start, u128_of,
 };
 use super::{Answer, Context, RouteSpec, text};
+use crate::schema::HOLDERS_TIP_KEY;
+use crate::writer::Tip;
 
 /// The features of the asset release in force for the block after the indexed tip.
 pub fn features_next(context: &Context) -> Result<SeedbedFeatures, ApiError> {
@@ -136,8 +138,39 @@ const HOLDERS: &str = "b.asset = ?1 AND b.height <= ?2
     AND b.height = (SELECT MAX(c.height) FROM balances c
                     WHERE c.address = b.address AND c.asset = b.asset AND c.height <= ?2)";
 
+/// Whether the table of current holders is exact for the indexed `tip` the snapshot reads: the
+/// table exists and the file's marker names that tip (see `schema::HOLDERS_TIP_KEY`). A file the
+/// writer has not extended yet, or one an indexer that does not keep the table wrote to, has no
+/// such table or marker, and is read by scanning the balances.
+fn holders_table_is_exact(connection: &rusqlite::Connection, tip: Tip) -> Result<bool, ApiError> {
+    use rusqlite::OptionalExtension;
+    let table: Option<i64> = connection
+        .query_row(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'asset_holders'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if table.is_none() {
+        return Ok(false);
+    }
+    let marker: Option<Vec<u8>> = connection
+        .query_row(
+            "SELECT value FROM meta WHERE key = ?1",
+            [HOLDERS_TIP_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let mut expected = tip.height.to_be_bytes().to_vec();
+    expected.extend_from_slice(&tip.id);
+    Ok(marker.as_deref() == Some(expected.as_slice()))
+}
+
 /// `/asset/holders` (section 2.20): the accounts whose liquid balance of the asset is above zero
-/// at a block, by balance (descending) and then by address.
+/// at a block, by balance (descending) and then by address. At the indexed tip the page is read
+/// from the table of current holders, in the order of its index, so the work is the page and the
+/// holders it skips, not the history of the asset; any other block is read by scanning the
+/// balances up to it.
 pub fn asset_holders(context: &Context, fields: &Fields) -> Answer {
     let asset = asset_field(fields, "asset_id")?.ok_or_else(|| fields.missing("asset_id"))?;
     let partial = PartialBlock::read(fields, "block_identifier")?;
@@ -147,32 +180,50 @@ pub fn asset_holders(context: &Context, fields: &Fields) -> Answer {
             return Err(ApiError::new(ApiCode::AssetNotFound));
         }
         let at = resolve(connection, tip, partial)?.tip();
+        let current = at.height == tip.height && holders_table_is_exact(connection, tip)?;
         // The total is a function of the asset and the block it is read at: it is remembered for
         // the indexed tip, with the height in the key.
         let key = format!("holders|{}|{}", text::hex_text(&asset), at.height);
         let total = context.reader.cached_count(tip, key, || {
-            let total: i64 = connection.query_row(
-                &format!("SELECT COUNT(*) FROM balances b WHERE {HOLDERS}"),
-                rusqlite::params![asset.as_slice(), i64::from(at.height)],
-                |row| row.get(0),
-            )?;
+            let total: i64 = if current {
+                connection.query_row(
+                    "SELECT COUNT(*) FROM asset_holders WHERE asset = ?1",
+                    [asset.as_slice()],
+                    |row| row.get(0),
+                )?
+            } else {
+                connection.query_row(
+                    &format!("SELECT COUNT(*) FROM balances b WHERE {HOLDERS}"),
+                    rusqlite::params![asset.as_slice(), i64::from(at.height)],
+                    |row| row.get(0),
+                )?
+            };
             Ok::<_, ApiError>(total.unsigned_abs())
         })?;
-        let mut statement = connection.prepare(&format!(
-            "SELECT b.address, b.balance FROM balances b WHERE {HOLDERS}
-             ORDER BY b.balance DESC, b.address LIMIT ?3 OFFSET ?4"
-        ))?;
-        let found = statement
-            .query_map(
-                rusqlite::params![
-                    asset.as_slice(),
-                    i64::from(at.height),
-                    i64::try_from(page.limit).unwrap_or(i64::MAX),
-                    i64::try_from(page.offset).unwrap_or(i64::MAX),
-                ],
-                |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
-            )?
-            .collect::<Result<Vec<_>, _>>()?;
+        let limit = i64::try_from(page.limit).unwrap_or(i64::MAX);
+        let offset = i64::try_from(page.offset).unwrap_or(i64::MAX);
+        let found = if current {
+            let mut statement = connection.prepare(
+                "SELECT address, balance FROM asset_holders WHERE asset = ?1
+                 ORDER BY balance DESC, address LIMIT ?2 OFFSET ?3",
+            )?;
+            statement
+                .query_map(rusqlite::params![asset.as_slice(), limit, offset], |row| {
+                    Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            let mut statement = connection.prepare(&format!(
+                "SELECT b.address, b.balance FROM balances b WHERE {HOLDERS}
+                 ORDER BY b.balance DESC, b.address LIMIT ?3 OFFSET ?4"
+            ))?;
+            statement
+                .query_map(
+                    rusqlite::params![asset.as_slice(), i64::from(at.height), limit, offset],
+                    |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
+                )?
+                .collect::<Result<Vec<_>, _>>()?
+        };
         let mut holders = Vec::with_capacity(found.len());
         for (address, balance) in found {
             holders.push(json!({
