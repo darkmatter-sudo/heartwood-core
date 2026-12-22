@@ -12,7 +12,9 @@
 //!    its release, no features, its store schema and, since it is stated, its index schema).
 //! 4. Before anything stops: each role to restart must run this file and pass its start checks,
 //!    the new binary must parse its command line (`internal parse-argv`), the version floor in
-//!    force must admit the new version, and a store or index schema change needs `--yes`.
+//!    force must admit the new version, and a store or index schema change needs `--yes`. An
+//!    indexer whose index the binary to be run does not read, or whose index cannot be read, is
+//!    left as it is and named, and the other roles go on ([`unread_index`]).
 //! 5. The restart ([`heartwood_cli::update_run`]): forgers stopped first, the binary replaced
 //!    (the old one kept as `heartwood.prev`), relays started and checked to run the new file, their
 //!    sync waited for, forgers started last; a relay that does not come up is rolled back.
@@ -257,7 +259,8 @@ impl Run {
                 // A role flag names a running role to restart, on the current release too.
                 let named = u.restart_relay || u.restart_forger || u.restart_core;
                 if u.restart || named || u.restart_indexer {
-                    self.restart(&self.target, &|| Ok(()), &|| Ok(()), say)?;
+                    let index = index_schema(&output(&self.target, &["version", "--verbose"])?);
+                    self.restart(&self.target, index, &|| Ok(()), &|| Ok(()), say)?;
                 }
                 self.print_json(&format!(r#"{{"installed":"{tag}","up_to_date":true}}"#));
                 say(behind.unwrap_or_else(|| format!("up to date: {tag}")));
@@ -319,7 +322,7 @@ impl Run {
         let facts = facts::check_staged(&text, &staged.tag).map_err(message)?;
         let version = text.lines().next().unwrap_or_default();
         self.floor(version)?;
-        self.schema(Some(facts.store_schema), index_schema(&text))?;
+        self.schema(Some(facts.store_schema))?;
         let tag = &staged.tag;
         let installed = from.map_or("an unstamped binary", ReleaseTag::as_str);
         say(format!(
@@ -348,7 +351,7 @@ impl Run {
             Some(swapped) => swapped.put_back(&dir).map_err(message),
             None => Err("the binary was not replaced".to_owned()),
         };
-        let restarted = self.restart(binary, &swap_in, &swap_back, say)?;
+        let restarted = self.restart(binary, index_schema(&text), &swap_in, &swap_back, say)?;
         say(format!("installed {tag} at {}", self.target.display()));
         self.print_json(&format!(
             r#"{{"installed":"{tag}","previous":"{installed}","restarted":{restarted:?}}}"#
@@ -413,7 +416,7 @@ impl Run {
         self.floor(text.lines().next().unwrap_or_default())?;
         let facts = facts::parse(&text).unwrap_or_default();
         let schema = facts.get("store_schema").and_then(|s| s.parse().ok());
-        self.schema(schema, index_schema(&text))?;
+        self.schema(schema)?;
         let previous = record.previous_tag.as_deref();
         let back = previous.unwrap_or("an unstamped binary");
         let tag = record.tag.as_deref().unwrap_or("?");
@@ -431,7 +434,7 @@ impl Run {
             Some(kept) => kept.put_back(&dir).map_err(message),
             None => Err("the binary was not replaced".to_owned()),
         };
-        let restarted = self.restart(&prev, &swap_in, &swap_back, say)?;
+        let restarted = self.restart(&prev, index_schema(&text), &swap_in, &swap_back, say)?;
         let target = self.target.display();
         say(format!("rolled back to {back} at {target}"));
         self.print_json(&format!(
@@ -440,17 +443,41 @@ impl Run {
         Ok(())
     }
 
-    /// The roles to restart, their pre-flights against the binary `new`, the question, and the
-    /// restart around `swap_in`; the names of the roles restarted.
+    /// The roles to restart, their pre-flights against the binary `new` (which reads index schema
+    /// `index`), the question, and the restart around `swap_in`; the names of the roles restarted.
     fn restart(
         &self,
         new: &Path,
+        index: u32,
         swap_in: &dyn Fn() -> Result<(), String>,
         swap_back: &dyn Fn() -> Result<(), String>,
         say: &mut dyn FnMut(String),
     ) -> Result<Vec<String>, String> {
         let current = new == self.target;
+        // An index that `new` does not read: an install needs --yes for it, as for a store; one
+        // that cannot be read is a warning only, since no role but an indexer reads it.
+        let mut unread = Vec::new();
+        let mut refused = Vec::new();
+        for profile in &self.profiles {
+            let Some((line, read)) = unread_index(&self.known, profile, index, "the new binary")
+            else {
+                continue;
+            };
+            unread.push(profile);
+            match read && !current {
+                true => refused.push(line),
+                false => eprintln!("warning: {line}"),
+            }
+        }
+        if !refused.is_empty() {
+            self.unless_yes(&refused.join("\n"))?;
+        }
         let (mut chosen, notes) = self.choice(current)?;
+        // Its indexer is left as it is, running or stopped; the other roles go on.
+        let same = |k: &Known, p: &&Instance| {
+            k.instance.token == p.token && k.instance.network == p.network
+        };
+        chosen.retain(|k| k.instance.role != Role::Indexer || !unread.iter().any(|p| same(k, p)));
         // The roles left as they are, and why: said even when nothing is restarted.
         notes.iter().cloned().for_each(&mut *say);
         if current {
@@ -654,9 +681,8 @@ impl Run {
         }
     }
 
-    /// Warn about, and refuse without `--yes`, a store whose schema is not the new binary's, and
-    /// an index whose schema is not the `index` the new binary states (none stated: not judged).
-    fn schema(&self, new: Option<u32>, index: Option<u32>) -> Result<(), String> {
+    /// Warn about, and refuse without `--yes`, a store whose schema is not the new binary's.
+    fn schema(&self, new: Option<u32>) -> Result<(), String> {
         if SEALING_HEIGHT.is_some()
             && (new != Some(heartwood_database::sealing::PRIMARY_VERSION) || !self.yes())
         {
@@ -681,25 +707,6 @@ impl Run {
                 "{name}: the store has schema {old} and {compatibility}: back up the database first"
             ));
         }
-        let index_path = |i: &Instance| crate::app::indexer::index_path(&i.paths.data);
-        let indexes: std::collections::BTreeSet<_> = self.profiles.iter().map(index_path).collect();
-        for path in indexes.iter().filter(|_| index.is_some()) {
-            let (name, new) = (path.display(), index.unwrap_or_default());
-            let dir = path.parent().unwrap_or(path);
-            let data = dir.parent().unwrap_or(dir);
-            match index_version(path) {
-                Ok(Some(old)) if old != new => warnings.push(format!(
-                    "{name}: the index has schema {old} and the new binary reads index schema {new}, \
-                     and the indexer does not convert it: stop the indexer, delete {} and {} and \
-                     nothing else, and start it again to rebuild it from its relay (operating.md \
-                     section 12, for an indexer whose token is its own)",
-                    dir.display(),
-                    data.join("database").display()
-                )),
-                Ok(_) => {}
-                Err(e) => return Err(format!("{name}: cannot check the index schema: {e}")),
-            }
-        }
         if warnings.is_empty() {
             return Ok(());
         }
@@ -715,19 +722,114 @@ impl Run {
     }
 }
 
-/// The index schema that a binary's `version --verbose` states (`index_schema: <n>`); `None` for
-/// a binary that states none, as one from before the check, whose indexes are then not judged.
-fn index_schema(text: &str) -> Option<u32> {
-    facts::parse(text).ok()?.get("index_schema")?.parse().ok()
+/// The index schema that a binary's `version --verbose` states (`index_schema: <n>`), and 6 for a
+/// binary that states none: every release from before the statement reads index schema 6.
+pub(crate) fn index_schema(text: &str) -> u32 {
+    let facts = facts::parse(text).unwrap_or_default();
+    facts
+        .get("index_schema")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(6)
+}
+
+/// The index of `instance`'s data directory, judged for a binary (`binary`, as the line names it)
+/// that reads index schema `reads`: `None` for no index, an index of that schema or of version 0
+/// (see [`index_version`]); else the line that names it with the way out, and whether it was read
+/// (`false`: it cannot be read). `known` tells whose `<data>/database` it is ([`way_out`]).
+pub(crate) fn unread_index(
+    known: &[Known],
+    instance: &Instance,
+    reads: u32,
+    binary: &str,
+) -> Option<(String, bool)> {
+    let path = crate::app::indexer::index_path(&instance.paths.data);
+    let name = path.display();
+    let (line, read) = match index_version(&path) {
+        Ok(None) => return None,
+        Ok(Some(old)) if old == reads => return None,
+        Ok(Some(old)) => (
+            format!(
+                "{name}: the index has schema {old} and {binary} reads index schema {reads}, and the indexer does not convert it"
+            ),
+            true,
+        ),
+        Err(e) => (format!("{name}: the index cannot be read ({e})"), false),
+    };
+    Some((format!("{line}: {}", way_out(known, instance, reads)), read))
+}
+
+/// The way out of an index of `instance`'s token that the binary reading index schema `reads`
+/// does not read, in one order that is right in every case: the steps come once that binary is
+/// installed (before, the old binary would start and write its own schema again). By sections 12
+/// and 19 of the operator guide, `<data>/database` goes with the index only for an indexer whose
+/// token is its own (no other role of the token known); else it is the store of the relay or core
+/// of the token, and only `<data>/indexer` is named.
+fn way_out(known: &[Known], instance: &Instance, reads: u32) -> String {
+    let data = &instance.paths.data;
+    let (dir, store) = (data.join("indexer"), data.join("database"));
+    let (dir, store) = (dir.display(), store.display());
+    let token = known
+        .iter()
+        .filter(|k| k.instance.token == instance.token && k.instance.network == instance.network);
+    let role = |role: Role| token.clone().find(|k| k.instance.role == role);
+    let indexer = role(Role::Indexer).map(|k| k.instance.name());
+    let alone = token.clone().all(|k| k.instance.role == Role::Indexer);
+    let once = format!("once the binary that reads index schema {reads} is installed, stop it");
+    let who = match (indexer, alone) {
+        (Some(ix), true) => {
+            return format!(
+                "{ix} is left as it is: {once}, delete {dir} and {store} and nothing else in the \
+                 data directory, and start it again to rebuild its history from its relay \
+                 (operating.md section 12)"
+            );
+        }
+        (Some(ix), false) => format!("{ix} is left as it is: {once} and"),
+        (None, _) => format!(
+            "no indexer of this token is known: if you run none, nothing is to be done; if you \
+             run one, {once} and"
+        ),
+    };
+    let chain = role(Role::Relay).or_else(|| role(Role::Core));
+    let owner = chain.map_or("the relay or core of this token".into(), |k| {
+        k.instance.name()
+    });
+    format!(
+        "{who} delete {dir} only: {store} is the store of {owner} and stays (operating.md \
+         sections 12 and 19)"
+    )
+}
+
+/// Refuse the restart of the indexer `i` (`heartwood indexer restart`) before it stops, when the
+/// binary its restart runs (its unit's or its supervisor's program) does not read its index, or
+/// its index cannot be read: that binary would refuse the index at its start. A program that does
+/// not answer `version --verbose` is not judged here; its restart says why it fails.
+pub(crate) fn refuse_unread_index(i: &Instance) -> Result<(), heartwood_cli::ProcessError> {
+    let argv = update_run::restart_argv(i, None).unwrap_or_default();
+    let Some(program) = argv.first().map(PathBuf::from) else {
+        return Ok(());
+    };
+    let Ok(text) = output(&program, &["version", "--verbose"]) else {
+        return Ok(());
+    };
+    let instances = lifecycle::instances(std::slice::from_ref(&i.token), Some(&i.network));
+    let known = lifecycle::known_of(&instances.unwrap_or_default()).unwrap_or_default();
+    let binary = program.display().to_string();
+    match unread_index(&known, i, index_schema(&text), &binary) {
+        Some((line, _)) => Err(heartwood_cli::ProcessError::Refused {
+            name: i.name(),
+            reason: format!("not restarted: {line}"),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// The `user_version` of the index at `path`, read from the SQLite header (4 bytes, big-endian, at
 /// offset 60) without SQLite: no lock is taken and no `-wal` or `-shm` file is opened or made, so an
 /// indexer that holds the file, even under an exclusive lock, is neither waited for nor disturbed,
 /// and nothing is created, recovered or checkpointed. The indexer checkpoints its log as it runs
-/// and as it closes, so the header holds its version. `None` without a file, for an empty one and
-/// for version 0 (a new index, or one whose version is still only in the log); an error for any
-/// other file.
+/// and as it closes, so the header holds its version. `None` without a file and for version 0 (a
+/// new index, or one whose version is still only in the log); an error for any other file, an
+/// empty one included.
 fn index_version(path: &Path) -> std::io::Result<Option<u32>> {
     use std::io::{Error, ErrorKind, Read};
     let not = |what: &str| Error::new(ErrorKind::InvalidData, format!("the file is {what}"));
@@ -739,10 +841,8 @@ fn index_version(path: &Path) -> std::io::Result<Option<u32>> {
     }
     let mut header = Vec::with_capacity(100);
     fs::File::open(path)?.take(100).read_to_end(&mut header)?;
-    if header.is_empty() {
-        return Ok(None);
-    }
     match header.get(60..64) {
+        _ if header.is_empty() => Err(not("empty")),
         Some(&[a, b, c, d]) if header.len() == 100 && header.starts_with(b"SQLite format 3\0") => {
             Ok(Some(u32::from_be_bytes([a, b, c, d])).filter(|v| *v != 0))
         }
@@ -1121,7 +1221,7 @@ mod tests {
         assert_eq!(index_version(&path).unwrap(), None);
         assert!(!path.exists());
         fs::write(&path, b"").unwrap();
-        assert_eq!(index_version(&path).unwrap(), None);
+        assert!(index_version(&path).is_err());
         fs::write(&path, [0_u8; 100]).unwrap();
         assert!(index_version(&path).is_err());
         fs::remove_file(&path).unwrap();
@@ -1143,11 +1243,9 @@ mod tests {
             .collect();
         assert_eq!(beside, ["index.sqlite"]);
         assert!(index_version(&dir).is_err());
-        assert_eq!(
-            index_schema("0.2.0\nstore_schema: 4\nindex_schema: 8\n"),
-            Some(8)
-        );
-        assert_eq!(index_schema("0.1.0\nstore_schema: 4\n"), None);
+        assert_eq!(index_schema("0.2.0\nstore_schema: 4\nindex_schema: 8\n"), 8);
+        // A binary that states none reads index schema 6, as every release before the statement.
+        assert_eq!(index_schema("0.1.0\nstore_schema: 4\n"), 6);
         fs::remove_dir_all(&dir).unwrap();
     }
 

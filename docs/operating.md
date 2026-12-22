@@ -126,7 +126,8 @@ release; `v0.1.0-testnet.2` and later report the plain release. `-V` prints the 
   does not belong on a validator.
 - `store_schema:` the schema version of the relay's store that this binary reads (section 19).
 - `index_schema:` the schema version of the indexer's index (`<data>/indexer/index.sqlite`) that this
-  binary reads and writes (section 12). Releases up to `v0.2.0-testnet.1` do not print it.
+  binary reads and writes (section 12). Releases up to `v0.2.0-testnet.1` do not print it; they read
+  index schema 6, and the updater counts a binary that prints none as one that reads 6 (section 19).
 
 **Verifying a download.** Each release on the release page carries `SHA256SUMS`, the SHA-256 checksum
 of every download, with two signatures of it:
@@ -2285,23 +2286,43 @@ heartwood update --network testnet --reinstall             download, check and i
    including changes in the write-ahead log. A missing store needs no check. An unreadable store
    stops the update. A different version requires `--yes` and the updater names every affected
    file with `the store has schema <old> and the new binary reads schema <new>: back up the database first`.
-10. **The file to replace** is the running binary's real file, every link resolved. A binary deleted
+10. **Indexes.** The updater reads the schema version of the index (`<data>/indexer/index.sqlite`)
+    of every selected token where one exists, from the file's header without locking it, so a
+    running indexer is read too. It judges it against the index schema of the binary to be run
+    (`index_schema:`, section 3; a binary that states none reads 6), on an install, on `--rollback`,
+    and with `--restart` or `--restart-indexer` on the release already installed. An index of
+    another schema is named with the way out below
+    (`<index>: the index has schema <old> and the new binary reads index schema <new> ...`) and
+    needs `--yes` for an install or a rollback. An index that cannot be read (an empty file, one cut
+    short, one you may not read, or a file that is not a database) never stops an update: it is
+    named as a warning (`<index>: the index cannot be read (...)`), since no role of a validator
+    reads an index. In both cases the indexer of that token is left as it is, running or stopped,
+    and named, and the other roles go on. An index just made, whose version is still only in its
+    log, reads as version 0 and is not judged.
+11. **The file to replace** is the running binary's real file, every link resolved. A binary deleted
     or replaced since it started, a file in a directory of the system's package manager (`/usr/bin`,
     `/bin` and the like) and a directory you cannot write to are refused.
 
-**An indexer: before the update to index schema 8.** The updater checks each chain store
-(`<data>/database/blockchain.db`), never an indexer's index (`<data>/indexer/index.sqlite`), and the
-updater that installs a release is the one already installed. A release that reads index schema 8 (9
-with sealed history) refuses an index of an earlier version at the indexer's start, and nothing
-names it before. On a host with an indexer, before the update to such a release from one that
-writes an earlier schema (`v0.2.0-testnet.1` writes schema 6): stop the indexer
-(`heartwood indexer stop --token <token> --network <network>`), delete `<data>/indexer` and
-`<data>/database` of the indexer's instance and nothing else, then run `heartwood update`. The
-indexer's next start rebuilds its history from its relay. `<data>` is the data directory of the
-indexer's instance (section 4; `heartwood env paths --token <token> --network <network>` prints
-it). Do this for an indexer whose token is its own, so that no relay, core or forger shares that
-directory: the directories of an instance do not depend on its role, and a relay or core of the
-same token keeps its store in the same `<data>/database`.
+**An indexer whose index the new binary does not read.** A release that reads index schema 8 (9
+with sealed history) refuses an index of an earlier version at the indexer's start, and an indexer
+does not convert its index. The way out is one order, right in every case: once the binary that
+reads the index schema is installed, stop the indexer, delete `<data>/indexer` (for an indexer whose
+token is its own, also `<data>/database`, its copy of the chain) and nothing else in the data
+directory, and start it again: it rebuilds its history from its relay. Done before the install, the
+start runs the old binary, which writes its own schema again, and the next update names the index
+again. `<data>` is the data directory of the instance (section 4;
+`heartwood env paths --token <token> --network <network>` prints it), and the updater's message
+names both paths. The directories of an instance do not depend on its role: for a token whose relay
+or core is known, `<data>/database` is that relay's or core's store, so the message names only
+`<data>/indexer` and says whose store the other directory is, and it stays (section 12). A token with
+no indexer known, such as a validator that once tried one, is named all the same: if you run no
+indexer of that token, nothing is to be done. `heartwood indexer restart` looks at the index the
+same way before it stops anything, and refuses
+(`<name>: not restarted: <index>: the index has schema <old> and <program> reads index schema <new> ...`).
+The updater that installs a release is the one already installed: `v0.2.0-testnet.1` and earlier
+do not look at the index. Their update with `--restart` stops the indexer and starts it on a binary
+that refuses its index, so the indexer ends `errored`; the same steps after the install bring it
+back. With `--no-restart` the indexer runs on until you take those steps.
 
 Then it prints `update <installed> -> <tag> (signed by the primary release key)`, the processes that
 use the binary and that it will not restart (`also uses this binary, not restarted: pid ...`), and

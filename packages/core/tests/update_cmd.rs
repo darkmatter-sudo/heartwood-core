@@ -242,13 +242,19 @@ impl Home {
     /// A node key for the test network, sealed with a passphrase file (a plain one is refused
     /// there); the passphrase file's path.
     fn sealed_node_key(&self) -> String {
+        self.sealed_node_key_of("heartwood")
+    }
+
+    /// [`Home::sealed_node_key`] of `token`.
+    fn sealed_node_key_of(&self, token: &str) -> String {
         let pass = self.dir.join("pass");
         fs::write(&pass, "a long enough passphrase").unwrap();
         fs::set_permissions(&pass, fs::Permissions::from_mode(0o600)).unwrap();
-        let config = self.dir.join("config/heartwood/testnet");
+        let config = self.dir.join("config").join(token).join("testnet");
         let (plain, sealed) = (config.join("node-key.json"), config.join("node.key"));
         let pass = pass.to_str().unwrap().to_owned();
-        ok(&self.run(&["config", "node-key", "--network", "testnet"]));
+        let at = ["--token", token, "--network", "testnet"];
+        ok(&self.run(&[&["config", "node-key"][..], &at].concat()));
         let (plain, sealed) = (plain.to_str().unwrap(), sealed.to_str().unwrap());
         ok(&self.run(&[
             "key",
@@ -263,15 +269,8 @@ impl Home {
             "--iterations",
             "2",
         ]));
-        ok(&self.run(&[
-            "config",
-            "node-key",
-            "--keystore",
-            "node.key",
-            "--force",
-            "--network",
-            "testnet",
-        ]));
+        let keystore = ["config", "node-key", "--keystore", "node.key", "--force"];
+        ok(&self.run(&[&keystore[..], &at].concat()));
         pass
     }
 
@@ -296,7 +295,20 @@ impl Home {
 
     /// Start `role` from the home's binary, as an operator does.
     fn start(&self, role: &str, pass: &str) {
-        let start = [role, "start", "-q", "--network", "testnet"];
+        self.start_of(role, "heartwood", pass);
+    }
+
+    /// [`Home::start`] of `token`.
+    fn start_of(&self, role: &str, token: &str, pass: &str) {
+        let start = [
+            role,
+            "start",
+            "-q",
+            "--token",
+            token,
+            "--network",
+            "testnet",
+        ];
         ok(&self.run(&[&start[..], &["--passphrase-file", pass]].concat()));
     }
 
@@ -333,10 +345,23 @@ impl Home {
 
     /// The pid of `role`'s node, as `status --json` gives it.
     fn pid(&self, role: &str) -> Option<u64> {
-        let status = [role, "status", "--json", "--network", "testnet"];
+        self.row(role, "heartwood")["pid"].as_u64()
+    }
+
+    /// The `status --json` row of `role` of `token` on the test network.
+    fn row(&self, role: &str, token: &str) -> serde_json::Value {
+        let status = [
+            role,
+            "status",
+            "--json",
+            "--token",
+            token,
+            "--network",
+            "testnet",
+        ];
         let out = self.built(&status).output().unwrap();
         let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        rows[0]["pid"].as_u64()
+        rows[0].clone()
     }
 
     fn inode(&self, path: &Path) -> u64 {
@@ -345,10 +370,10 @@ impl Home {
 
     /// The status of `role` on the test network, as `status --json` gives it.
     fn status(&self, role: &str) -> String {
-        let status = [role, "status", "--json", "--network", "testnet"];
-        let out = self.built(&status).output().unwrap();
-        let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        rows[0]["status"].as_str().unwrap().to_owned()
+        self.row(role, "heartwood")["status"]
+            .as_str()
+            .unwrap()
+            .to_owned()
     }
 }
 
@@ -539,12 +564,18 @@ fn rollback_command(home: &Home, args: &[&str]) -> Command {
 /// `heartwood update` with `args` and the release directory and key of `home`, run by the built
 /// binary and told to replace the home's binary.
 fn built(home: &Home, args: &[&str]) -> Output {
+    built_updater(home, args).output().unwrap()
+}
+
+/// The command of [`built`]. A release's wrapper in place runs the built binary, which would
+/// otherwise take its own file for the one to replace.
+fn built_updater(home: &Home, args: &[&str]) -> Command {
     let (dir, key) = (home.release(), home.dir.join("key.der"));
     let (dir, key) = (dir.to_str().unwrap(), key.to_str().unwrap());
     let update = ["update", "--network", "testnet", "--release-dir", dir];
     let mut built = home.built(&[&update[..], &["--release-key", key], args].concat());
     built.env("HEARTWOOD_TEST_UPDATE_TARGET", home.bin());
-    built.output().unwrap()
+    built
 }
 
 #[test]
@@ -897,8 +928,9 @@ fn an_index_of_another_schema_is_named_before_anything_stops_and_a_matching_one_
     let lines = index_lines(&out);
     assert_eq!(lines.len(), 1, "{lines:?}");
     for words in [
-        "stop the indexer, delete",
-        "section 12",
+        "stop it and delete",
+        "is the store of heartwood-testnet-relay and stays",
+        "sections 12 and 19",
         "pass --yes to go on",
     ] {
         assert!(lines[0].contains(words), "{lines:?}");
@@ -961,10 +993,10 @@ fn an_index_held_open_by_another_connection_is_read_without_locking_it() {
 }
 
 #[test]
-fn a_binary_that_does_not_state_an_index_schema_does_not_judge_the_index() {
-    // The release's binary states no index schema, as one from before the check: an update to it
-    // (as with --to) says nothing of the index; a rollback to this build, which states index
-    // schema 8, names it.
+fn a_binary_that_does_not_state_an_index_schema_is_judged_as_reading_index_schema_6() {
+    // The release's binary states no index schema, as one from before the statement, and reads
+    // index schema 6: an update to it (as with --to) says nothing of an index of 6; a rollback to
+    // this build, which states index schema 8, names it.
     let home = Home::new("index-unstated");
     home.good_release();
     index_of(&home, "heartwood", 6);
@@ -974,7 +1006,7 @@ fn a_binary_that_does_not_state_an_index_schema_does_not_judge_the_index() {
     let lines = index_lines(&out);
     assert_eq!(lines.len(), 1, "{lines:?} {}", ok(&out));
     assert!(lines[0].contains("the index has schema 6 and the new binary reads index schema 8"));
-    // A rollback to a binary that states none says nothing of the index either.
+    // A rollback to a binary that states none says nothing of an index of 6 either.
     let home = Home::new("index-unstated-rollback");
     home.good_release();
     let old = script_of("0.1.0", "v0.1.0-testnet.1", "none", "exit 0");
@@ -985,6 +1017,362 @@ fn a_binary_that_does_not_state_an_index_schema_does_not_judge_the_index() {
     index_of(&home, "heartwood", 6);
     let out = rollback_with(&home, &["--no-restart"]);
     assert_eq!(index_lines(&out), Vec::<String>::new(), "{}", ok(&out));
+}
+
+/// An updater of the tokens `heartwood` and `west` from an installed `v0.1.0-testnet.3`, with a
+/// floor that refuses no version of these tests.
+fn of_two_tokens(home: &Home, args: &[&str]) -> Command {
+    let tokens = ["--token", "heartwood", "--token", "west"];
+    let mut update = home.updater(&[&tokens[..], args].concat());
+    update.env("HEARTWOOD_TEST_INSTALLED_TAG", "v0.1.0-testnet.3");
+    update.env("HEARTWOOD_TEST_FLOOR_REFUSES", "0.0.9");
+    update
+}
+
+/// A relay of `heartwood` and an indexer of `west`, a token of its own, both started from the
+/// home's binary; the indexer's index of `version`, and the release's binary runs nodes and
+/// states index schema 8.
+fn relay_and_indexer(home: &Home, version: u32) -> PathBuf {
+    home.channel(TAG, -86_400, 180);
+    home.publish(&stating_index(&wrapper(TAG), 8), &home.key);
+    let pass = home.sealed_node_key();
+    home.sealed_node_key_of("west");
+    home.start("relay", &pass);
+    home.start_of("indexer", "west", &pass);
+    index_of(home, "west", version)
+}
+
+#[test]
+fn an_update_restarts_the_other_roles_and_leaves_an_indexer_whose_index_the_new_binary_does_not_read()
+ {
+    let home = Home::new("index-left-running");
+    let index = relay_and_indexer(&home, 6);
+    let (relay, indexer) = (
+        home.pid("relay"),
+        home.row("indexer", "west")["pid"].clone(),
+    );
+    let out = of_two_tokens(&home, &["--yes", "--restart"])
+        .output()
+        .unwrap();
+    let stdout = ok(&out);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let named = format!("{}: the index has schema 6", index.display());
+    assert!(lines[0].contains(&named), "{lines:?}");
+    assert!(
+        lines[0].contains("west-testnet-indexer is left as it is"),
+        "{lines:?}"
+    );
+    // The relay is restarted on the new binary; the indexer runs on, as it was, and is named.
+    assert!(
+        stdout.contains("restart: heartwood-testnet-relay\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("started heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("stopped west-testnet-indexer"), "{stdout}");
+    assert!(
+        stdout.contains("still on the old binary: west-testnet-indexer"),
+        "{stdout}"
+    );
+    assert_ne!(home.pid("relay"), relay);
+    let row = home.row("indexer", "west");
+    assert_eq!(
+        (row["status"].as_str(), &row["pid"]),
+        (Some("online"), &indexer)
+    );
+}
+
+#[test]
+fn an_update_with_restart_leaves_a_stopped_indexer_whose_index_the_new_binary_does_not_read_stopped()
+ {
+    let home = Home::new("index-left-stopped");
+    relay_and_indexer(&home, 6);
+    let stop = ["indexer", "stop", "--token", "west", "--network", "testnet"];
+    ok(&home.run(&stop));
+    let out = of_two_tokens(&home, &["--yes", "--restart"])
+        .output()
+        .unwrap();
+    let stdout = ok(&out);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("west-testnet-indexer is left as it is"),
+        "{lines:?}"
+    );
+    assert!(!stdout.contains("started west-testnet-indexer"), "{stdout}");
+    assert!(
+        stdout.contains("started heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert_eq!(home.row("indexer", "west")["status"], "stopped");
+}
+
+/// An indexer of `heartwood`, its token its own, started from the home's binary (which states
+/// index schema 8) and said to run an earlier build; its index of `version`.
+fn indexer_alone(home: &Home, version: u32) -> PathBuf {
+    let pass = home.sealed_node_key();
+    home.start("indexer", &pass);
+    runs_version(home, "indexer", "0.1.0");
+    index_of(home, "heartwood", version)
+}
+
+#[test]
+fn restart_indexer_on_the_current_release_leaves_an_indexer_whose_index_it_does_not_read() {
+    let home = Home::new("index-current");
+    home.channel(TAG, -86_400, 180);
+    let index = indexer_alone(&home, 6);
+    let pid = home.pid("indexer");
+    let mut update = home.updater(&["--yes", "--restart-indexer"]);
+    let out = update
+        .env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
+        .output()
+        .unwrap();
+    let stdout = ok(&out);
+    assert!(stdout.contains("up to date"), "{stdout}");
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let named = format!(
+        "{}: the index has schema 6 and the new binary reads index schema 8",
+        index.display()
+    );
+    assert!(lines[0].contains(&named), "{lines:?}");
+    assert!(
+        !stdout.contains("stopped heartwood-testnet-indexer"),
+        "{stdout}"
+    );
+    assert_eq!(
+        (home.status("indexer"), home.pid("indexer")),
+        ("online".into(), pid)
+    );
+}
+
+#[test]
+fn indexer_restart_looks_at_the_index_before_it_stops() {
+    let home = Home::new("index-restart");
+    let index = indexer_alone(&home, 6);
+    let pid = home.pid("indexer");
+    let out = home.run(&["indexer", "restart", "--network", "testnet"]);
+    let named = format!(
+        "{}: the index has schema 6 and {} reads index schema 8",
+        index.display(),
+        home.bin().display()
+    );
+    refused(&out, 1, &named);
+    assert!(
+        !text(&out.stdout).contains("restarted"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert_eq!(
+        (home.status("indexer"), home.pid("indexer")),
+        ("online".into(), pid)
+    );
+    // An index of the schema the binary reads: restarted.
+    fs::remove_file(&index).unwrap();
+    index_of(&home, "heartwood", 8);
+    ok(&home.run(&["indexer", "restart", "--network", "testnet"]));
+    assert_ne!(home.pid("indexer"), pid);
+}
+
+#[test]
+fn a_rollback_to_a_binary_that_states_no_index_schema_judges_it_as_reading_6() {
+    // The binary put back states no index schema, as every release before the statement: it
+    // reads index schema 6, and the index of 8 that this build's indexer wrote is named.
+    let home = Home::new("index-rollback-unstated");
+    home.good_release();
+    let old = script_of("0.1.0", "v0.1.0-testnet.1", "none", "exit 0");
+    fs::remove_file(home.bin()).unwrap();
+    fs::write(home.bin(), old).unwrap();
+    fs::set_permissions(home.bin(), fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&built(&home, &["--yes", "--no-restart"]));
+    let index = index_of(&home, "heartwood", 8);
+    let mut home = home;
+    home.supervise_built("indexer");
+    let pid = home.pid("indexer");
+    let named = format!(
+        "{}: the index has schema 8 and the new binary reads index schema 6",
+        index.display()
+    );
+    let mut without_yes = home.built(&["update", "--rollback", "--network", "testnet"]);
+    let out = without_yes
+        .args(["--restart"])
+        .env("HEARTWOOD_TEST_UPDATE_TARGET", home.bin())
+        .env("HEARTWOOD_TEST_FLOOR_REFUSES", "0.0.9")
+        .output()
+        .unwrap();
+    refused(&out, 1, &named);
+    assert!(text(&out.stderr).contains("pass --yes to go on"));
+    let out = rollback_with(&home, &["--restart"]);
+    let stdout = ok(&out);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with(&format!("warning: {named}")),
+        "{lines:?}"
+    );
+    assert!(stdout.contains("rolled back to"), "{stdout}");
+    assert_eq!(
+        (home.status("indexer"), home.pid("indexer")),
+        ("online".into(), pid)
+    );
+}
+
+#[test]
+fn the_way_out_of_an_index_of_another_schema_comes_after_the_install_and_the_guide_says_the_same() {
+    let home = Home::new("index-order");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&stating_index(&wrapper(TAG), 8), &home.key);
+    let index = indexer_alone(&home, 6);
+    let data = index.parent().unwrap().parent().unwrap();
+    let (dir, store) = (data.join("indexer"), data.join("database"));
+    let mut update = home.updater(&["--yes", "--no-restart"]);
+    update.env("HEARTWOOD_TEST_INSTALLED_TAG", "v0.1.0-testnet.3");
+    let out = update.output().unwrap();
+    ok(&out);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    // One order: the steps come once the binary that reads the index schema is in place.
+    let steps = format!(
+        "heartwood-testnet-indexer is left as it is: once the binary that reads index schema 8 is \
+         installed, stop it, delete {} and {} and nothing else in the data directory, and start \
+         it again",
+        dir.display(),
+        store.display()
+    );
+    assert!(lines[0].contains(&steps), "{lines:?}");
+    // Done as written after the install, the next update has nothing to say of the index.
+    ok(&home.run(&["indexer", "stop", "--network", "testnet"]));
+    fs::remove_dir_all(&dir).unwrap();
+    let _ = fs::remove_dir_all(&store);
+    let pass = home.dir.join("pass");
+    home.start("indexer", pass.to_str().unwrap());
+    let mut again = built_updater(&home, &["--yes", "--restart-indexer"]);
+    let out = again
+        .env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
+        .output()
+        .unwrap();
+    assert!(ok(&out).contains("up to date"));
+    assert_eq!(index_lines(&out), Vec::<String>::new());
+    // Section 19 of the guide gives the same order.
+    let guide = include_str!("../../../docs/operating.md");
+    let section = &guide[guide.find("## 19. ").unwrap()..];
+    let section = &section[..section.find("\n## 20. ").unwrap()];
+    let section = section.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        section.contains(
+            "once the binary that reads the index schema is installed, stop the indexer, delete"
+        ),
+        "section 19"
+    );
+}
+
+#[test]
+fn the_way_out_on_a_validator_never_names_the_relays_store_for_deletion() {
+    let home = Home::new("index-validator");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&stating_index(&script(TAG, "none"), 8), &home.key);
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    store_on_disk(&home);
+    let index = index_of(&home, "heartwood", 6);
+    let data = index.parent().unwrap().parent().unwrap();
+    let (dir, store) = (data.join("indexer"), data.join("database"));
+    let mut update = home.updater(&["--yes", "--no-restart"]);
+    update.env("HEARTWOOD_TEST_INSTALLED_TAG", "v0.1.0-testnet.3");
+    update.env("HEARTWOOD_TEST_FLOOR_REFUSES", "0.0.9");
+    let out = update.output().unwrap();
+    ok(&out);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    for words in [
+        "no indexer of this token is known: if you run none, nothing is to be done".to_owned(),
+        format!("delete {} only", dir.display()),
+        format!(
+            "{} is the store of heartwood-testnet-relay and stays",
+            store.display()
+        ),
+    ] {
+        assert!(lines[0].contains(&words), "{words}: {lines:?}");
+    }
+    assert!(
+        !lines[0].contains(&format!("and {} and nothing else", store.display())),
+        "{lines:?}"
+    );
+    assert!(
+        !lines[0].contains(&format!("delete {} and", dir.display())),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn an_index_that_cannot_be_read_never_stops_an_update_and_is_named_as_a_warning() {
+    let home = Home::new("index-unreadable");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&stating_index(&wrapper(TAG), 8), &home.key);
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    let index = index_of(&home, "heartwood", 6);
+    // Run by the built binary: the release's wrapper, once in place, runs it.
+    let update = |args: &[&str]| {
+        let mut update = built_updater(&home, args);
+        update.env("HEARTWOOD_TEST_INSTALLED_TAG", "v0.1.0-testnet.3");
+        update.env("HEARTWOOD_TEST_FLOOR_REFUSES", "0.0.9");
+        update.output().unwrap()
+    };
+    let warned = |out: &Output| {
+        let stderr = text(&out.stderr);
+        let line = format!("warning: {}: the index cannot be read", index.display());
+        assert!(stderr.contains(&line), "{stderr}");
+        assert!(
+            !stderr.contains("cannot check the index schema"),
+            "{stderr}"
+        );
+    };
+    let mut kinds: Vec<(&str, Vec<u8>)> = vec![
+        ("empty", Vec::new()),
+        ("cut short", b"SQLite format 3\0\x10\0".to_vec()),
+        ("not a database", vec![7_u8; 4096]),
+    ];
+    kinds.push(("no permission", fs::read(&index).unwrap()));
+    for (kind, bytes) in kinds {
+        fs::write(&index, &bytes).unwrap();
+        let mode = if kind == "no permission" {
+            0o000
+        } else {
+            0o600
+        };
+        fs::set_permissions(&index, fs::Permissions::from_mode(mode)).unwrap();
+        if kind == "no permission" && fs::File::open(&index).is_ok() {
+            continue; // Run as root: no file is unreadable.
+        }
+        // Without --yes the update is not refused for the index: it asks its question, and there is
+        // no terminal to ask at.
+        let out = update(&["--no-restart"]);
+        refused(&out, 1, "no terminal to confirm on");
+        warned(&out);
+        let out = update(&["--yes", "--no-restart"]);
+        ok(&out);
+        warned(&out);
+        assert!(index.exists(), "{kind}");
+    }
+    // A validator's update with --yes --restart: the relay is restarted, with a warning.
+    fs::set_permissions(&index, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&index, b"").unwrap();
+    let pid = home.pid("relay");
+    let out = update(&["--yes", "--restart"]);
+    let stdout = ok(&out);
+    warned(&out);
+    assert!(
+        stdout.contains("started heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert_ne!(home.pid("relay"), pid);
+    assert_eq!(fs::read(&index).unwrap(), b"");
 }
 
 #[test]
