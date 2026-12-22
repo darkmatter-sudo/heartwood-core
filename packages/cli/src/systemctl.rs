@@ -73,7 +73,7 @@ fn manager(scope: Scope) -> Manager {
 
 /// The values of the `<key>=` lines systemd reads for the unit whose file is `file`, each with its
 /// file, in order: the file, then its drop-ins (`drop_ins`). As systemd reads them, space around
-/// the key and the value is dropped and folded lines are joined ([`joined_lines`]). An empty value
+/// the key and the value is dropped and folded lines are joined (`joined_lines`). An empty value
 /// is kept, for the caller to read as systemd does for that key.
 pub fn unit_lines(
     file: &Path,
