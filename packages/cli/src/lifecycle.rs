@@ -15,11 +15,11 @@
 //!   roles, forgers included, as `start all --forger` does (`update_run::chosen`). The running state the plan was made from is read again by each stop: a
 //!   role found already stopped there (stopped by another hand since, such as a forger moved to
 //!   another machine) is not started, and no forger starts after a relay or core left so.
-//! - **Relay or core.** They never run together. When both have state and neither runs,
-//!   `start all` takes the one that stands (it has a unit, or its last run did not end `errored`)
-//!   when only one does, else the one started last; with no start time for either it refuses. A role that
-//!   cannot run beside the one taken (or the one running) is said and left: a split forger beside a
-//!   core, an indexer beside a relay or a core.
+//! - **Relay, core or indexer.** The relay and the roles that hold its lock ([`Role::held_by`]) never
+//!   run together. When more than one has state and none runs, `start all` takes the one that stands
+//!   (it has a unit, or its last run did not end `errored`) when only one does, else the one started
+//!   last; with no start time for any it refuses. A role that cannot run beside the one taken (or
+//!   the one running) is said and left: a split forger beside a core, the others of the three.
 //! - Every start is checked before any role is stopped or started ([`Lifecycle::check_start`]):
 //!   a role that runs starts again only as its own `restart` would start it ([`start_argv`]), and a
 //!   failed step ends the run, naming the roles it left stopped.
@@ -106,13 +106,13 @@ pub enum Step {
 /// A plan that cannot be made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PlanError {
-    /// A relay and a core of one token both have state, neither runs, and neither has a start
-    /// time.
+    /// Two or more of a token's relay, core and indexer have state, none runs, and none has a
+    /// start time.
     #[error("both {relay} and {core} have state and neither has a start time: name one")]
     RelayAndCore {
-        /// The relay's name.
+        /// The first one's name (the relay's, when it is one of them).
         relay: String,
-        /// The core's name.
+        /// The second one's name.
         core: String,
     },
     /// `--forger` without the sync wait.
@@ -423,8 +423,9 @@ pub fn plan_stop(known: &[Known]) -> Vec<Step> {
 }
 
 /// `start all`: the stopped relay or core of each token, the wait for its sync when `wait`, then
-/// the stopped indexers, then, only when `forger` is given, the stopped forgers (a core, which
-/// forges, also only with `forger`). A role that runs is said to first, and so is one left stopped,
+/// the stopped indexers (one taken in place of its token's relay or core when it ran last), then,
+/// only when `forger` is given, the stopped forgers (a core, which forges, also only with
+/// `forger`). A role that runs is said to first, and so is one left stopped,
 /// after the relay or core starts and before the wait for its sync: a forger without `forger`, and
 /// a role that cannot run beside its token's relay or core (a split forger beside a core, an
 /// indexer beside either). A running relay or core is waited for only when a forger of its token
@@ -450,12 +451,14 @@ pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>
                 .iter()
                 .find(|k| k.instance.token == token && k.instance.role == role)
         };
-        let (relay, core) = (of(Role::Relay), of(Role::Core));
-        let running = [relay, core].into_iter().flatten().find(|k| k.running);
-        let picked = match (relay, core) {
-            _ if running.is_some() => None,
-            (Some(relay), Some(core)) => Some(last_started(relay, core)?),
-            (relay, core) => relay.or(core),
+        let relay = of(Role::Relay);
+        // The relay and the roles that hold its lock (a core, an indexer): one runs at a time.
+        let lock = std::iter::once(Role::Relay).chain(Role::Relay.held_by());
+        let holders: Vec<&Known> = lock.filter_map(of).collect();
+        let running = holders.iter().copied().find(|k| k.running);
+        let picked = match running {
+            Some(_) => None,
+            None => last_started(&holders)?,
         };
         let mut started = None;
         match picked {
@@ -467,6 +470,13 @@ pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>
                 });
                 let why = "a core forges; pass --forger to start it";
                 left.push(Step::Note(format!("not started: {name}: {why}{relay}")));
+            }
+            Some(ix) if ix.instance.role == Role::Indexer => {
+                for other in holders.iter().filter(|k| k.instance != ix.instance) {
+                    let (name, ix) = (other.instance.name(), ix.instance.name());
+                    let why = format!("it cannot run beside {ix}, started in its place");
+                    left.push(Step::Note(format!("not started: {name}: {why}")));
+                }
             }
             Some(chain) => {
                 chains.push(Step::Start(chain.instance.clone()));
@@ -484,7 +494,10 @@ pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>
         };
         for k in stopped(Role::Indexer).chain(stopped(Role::Forger)) {
             let (name, role) = (k.instance.name(), k.instance.role);
-            let beside = chain.filter(|c| role == Role::Indexer || c.instance.role == Role::Core);
+            let other = |c: &&Known| c.instance != k.instance;
+            let beside = chain
+                .filter(other)
+                .filter(|c| role == Role::Indexer || c.instance.role == Role::Core);
             match beside {
                 Some(c) => {
                     let c = c.instance.name();
@@ -556,22 +569,23 @@ fn tokens(known: &[Known]) -> Vec<String> {
     tokens
 }
 
-/// The one of `relay` and `core` that stands, when only one does (a record whose node never came up
-/// loses to a role with a unit); else the one started last; refused when neither has a start time.
-fn last_started<'a>(relay: &'a Known, core: &'a Known) -> Result<&'a Known, PlanError> {
-    match (relay.standing, core.standing) {
-        (true, false) => return Ok(relay),
-        (false, true) => return Ok(core),
-        _ => {}
-    }
-    match (relay.started_at_ms, core.started_at_ms) {
-        (None, None) => Err(PlanError::RelayAndCore {
-            relay: relay.instance.name(),
-            core: core.instance.name(),
-        }),
-        (Some(r), Some(c)) if c > r => Ok(core),
-        (None, Some(_)) => Ok(core),
-        _ => Ok(relay),
+/// The one of `roles` (a relay and the roles that hold its lock, none running) that stands, when
+/// only one does (a record whose node never came up loses to a role with a unit); else the one
+/// started last, the first of a tie; refused when none of them has a start time.
+fn last_started<'a>(roles: &[&'a Known]) -> Result<Option<&'a Known>, PlanError> {
+    let standing: Vec<&Known> = roles.iter().copied().filter(|k| k.standing).collect();
+    let pool = if standing.is_empty() {
+        roles
+    } else {
+        &standing
+    };
+    let last = pool.iter().rev().max_by_key(|k| k.started_at_ms).copied();
+    match pool {
+        [a, b, ..] if last.is_some_and(|k| k.started_at_ms.is_none()) => {
+            let (relay, core) = (a.instance.name(), b.instance.name());
+            Err(PlanError::RelayAndCore { relay, core })
+        }
+        _ => Ok(last),
     }
 }
 

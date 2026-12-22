@@ -50,7 +50,7 @@ fn same_node(a: &Instance, b: &Instance) -> bool {
 }
 
 /// Include stopped roles only on an explicit `--restart`. Reuse the start planner's
-/// relay/core tie-break and exclusions (a running indexer already holds the relay lock).
+/// tie-break of a relay, core and indexer and its exclusions (a running indexer holds the relay lock).
 pub fn chosen(known: &[Known], restart: &Restart) -> Result<Vec<Known>, lifecycle::PlanError> {
     if !restart.all {
         return Ok(chosen_by(known, |i| restart.roles.contains(&i.role)));
