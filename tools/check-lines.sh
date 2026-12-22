@@ -818,7 +818,9 @@ CHECKS=(
     # heartwood-blockchain goes from 12,400 to 12,450 for a branch the node could not judge yet (the outcome of its own,
     # and the follower's retry at the slot's start or after a doubling wait instead of the ten-minute abandon); it
     # measures 12,427, nothing trimmed.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12450"
+    # heartwood-blockchain goes from 12,450 to 12,500 for the lines a start logs while it restores the stored chain (that
+    # it starts, the replay's reason and its progress, how the state was got); it measures 12,478, nothing trimmed.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12500"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"

@@ -35,6 +35,8 @@
 //! matches the header. It does not verify the block witnesses again: they were verified before the
 //! blocks were stored.
 
+use std::time::{Duration, Instant};
+
 use heartwood_crypto::Params;
 use heartwood_crypto::blocks::{BlockHeader, BlockId, header_id};
 use heartwood_crypto::transactions::Transaction;
@@ -65,6 +67,9 @@ use crate::rules::ChainRules;
 
 /// The blocks a replay writes in one chunk.
 const REPLAY_CHUNK: u32 = 1_000;
+
+/// How often a replay says how far it has got.
+const PROGRESS_EVERY: Duration = Duration::from_secs(30);
 
 /// How a start got its state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,6 +214,12 @@ pub fn restore(
     pinned: &PinnedGenesis,
     genesis_bytes: &[u8],
 ) -> Result<Restored, StartError> {
+    // Nothing else is logged while a large store is checked and read back or replayed, which
+    // takes minutes: the start says what it does, and at the end how it got its state.
+    heartwood_kernel::info!(
+        "Restoring the stored chain: the store is checked, then its saved state is read back or replayed from its blocks; a large store takes minutes"
+    );
+    let started = Instant::now();
     let restored = restore_state(store, rules, pinned, genesis_bytes)?;
     recovery_start::check_install(store.database(), rules, &restored.state)?;
     if store.database().activation().is_some() {
@@ -216,7 +227,49 @@ pub fn restore(
         db(tx.record_finality(restored.state.finalized_height().unwrap_or(0)))?;
         db(tx.commit())?;
     }
+    let (height, seconds) = (restored.state.height(), started.elapsed().as_secs());
+    match restored.path {
+        RestorePath::FirstStart => heartwood_kernel::info!(
+            "The store was empty: the stored chain starts from the genesis block"
+        ),
+        RestorePath::FromRecords => heartwood_kernel::info!(
+            "Restored the stored chain (height {height}) from its saved state in {seconds} s"
+        ),
+        RestorePath::Replayed => heartwood_kernel::info!(
+            "Restored the stored chain (height {height}) by a replay from the genesis block in {seconds} s"
+        ),
+    }
     Ok(restored)
+}
+
+/// The progress lines of a replay up to `tip`: one when [`PROGRESS_EVERY`] has passed since the
+/// replay began or since the last line.
+struct Progress {
+    tip: u32,
+    started: Instant,
+    said: Instant,
+}
+
+impl Progress {
+    fn new(tip: u32) -> Progress {
+        let now = Instant::now();
+        Progress {
+            tip,
+            started: now,
+            said: now,
+        }
+    }
+
+    /// The replay is at block `height`.
+    fn at(&mut self, height: u32) {
+        let now = Instant::now();
+        if now.duration_since(self.said) < PROGRESS_EVERY {
+            return;
+        }
+        self.said = now;
+        let (tip, seconds) = (self.tip, now.duration_since(self.started).as_secs());
+        heartwood_kernel::info!("Replaying the state: block {height} of {tip}, {seconds} s so far");
+    }
 }
 
 type Entries = Vec<heartwood_database::MilestoneEntryRow>;
@@ -572,6 +625,14 @@ fn replay(
     tip: u32,
     reason: ReplayReason,
 ) -> Result<Restored, StartError> {
+    let why = match &reason {
+        ReplayReason::NoState => "the store holds no saved state".to_owned(),
+        ReplayReason::RecordsRejected(text) => format!("its saved state cannot be used: {text}"),
+    };
+    heartwood_kernel::info!(
+        "Replaying the state from the genesis block over the {tip} stored blocks: {why}"
+    );
+    let mut progress = Progress::new(tip);
     let genesis = state_from_genesis(rules, pinned, genesis_bytes)?;
     let mut state = genesis.state;
     let fail = |height: u32, detail: String| StartError::Replay { height, detail };
@@ -594,6 +655,7 @@ fn replay(
     writer.write_genesis_state(&state)?;
     let mut in_chunk = 0_u32;
     for height in 2..=tip {
+        progress.at(height);
         if let Some(stage) = mixed.as_mut() {
             let row = writer
                 .history_at(height)?
@@ -695,6 +757,7 @@ fn replay(
 
 #[cfg(test)]
 mod tests {
+    use heartwood_kernel::log::__private::tracing;
     use heartwood_primitives::Address;
     use heartwood_state::finality::PenaltyRecord;
     use heartwood_state::finality::penalties::{KeyHistory, PenaltyDelta};
@@ -722,6 +785,59 @@ mod tests {
         let mut book = PenaltyBook::default();
         book.apply(delta);
         book
+    }
+
+    /// The messages logged on this thread.
+    struct Capture(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    struct Message(String);
+
+    impl tracing::field::Visit for Message {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" {
+                self.0 = format!("{value:?}");
+            }
+        }
+    }
+
+    impl tracing::Subscriber for Capture {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut message = Message(String::new());
+            event.record(&mut message);
+            self.0.lock().expect("the lines").push(message.0);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// A replay says how far it has got once the time between two lines has passed, and not again
+    /// before that time has passed once more.
+    #[test]
+    fn a_long_replay_says_how_far_it_has_got_at_most_once_in_the_interval() {
+        let lines = std::sync::Arc::default();
+        tracing::subscriber::with_default(Capture(std::sync::Arc::clone(&lines)), || {
+            let mut progress = Progress::new(5_000);
+            progress.at(2);
+            let back = PROGRESS_EVERY + Duration::from_secs(1);
+            let earlier = Instant::now().checked_sub(back).expect("a past instant");
+            (progress.started, progress.said) = (earlier, earlier);
+            progress.at(1_200);
+            progress.at(1_201);
+        });
+        let lines = lines.lock().expect("the lines").clone();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].starts_with("Replaying the state: block 1200 of 5000, 3"),
+            "{lines:?}"
+        );
     }
 
     /// A store of a chain with the same id and another genesis names both geneses and the remedy;
