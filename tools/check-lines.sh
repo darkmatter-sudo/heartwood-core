@@ -1159,6 +1159,10 @@ CHECKS=(
     # and the passphrase file's size refusal; it measures 18,867, nothing trimmed.
     # heartwood-cli goes from 18,900 to 18,950 for the start plan's forger left beside an indexer and the notes of the
     # update's plan, and the unit reader's joined lines and spaced keys; it measures 18,902, nothing trimmed.
+    # heartwood-cli stays at 18,950 with the devnet fixes: the releases made again by a re-stamp, the node's
+    # loader for an appended entry, the first-start flag of a core process and of a forger stopped before its first block,
+    # the old devnet kept until the addresses are free and the kill of a restart; it measures 18,939 with both, nothing
+    # trimmed.
     "heartwood-cli:packages/cli/src !packages/cli/src/bin:18950"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
