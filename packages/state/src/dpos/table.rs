@@ -13,8 +13,8 @@ use heartwood_primitives::{Address, AssetId, Name};
 
 use super::ranking::rank_by_weight;
 use super::snapshot::take_snapshot;
-use crate::accounts::{VoteWeightRules, split_shares};
 use crate::accounts::vote_weights::is_validator_account;
+use crate::accounts::{VoteWeightRules, split_shares};
 use crate::errors::StateError;
 use crate::ledger::Ledger;
 
@@ -68,7 +68,9 @@ pub fn rank_table(ledger: &Ledger, round: u32, params: &Params) -> Result<RankTa
         {
             continue;
         }
-        let vote = account.vote().unwrap_or_default();
+        let Some(vote) = account.vote() else {
+            continue;
+        };
         for (entry, share) in vote.iter().zip(split_shares(balance, vote)?) {
             if share.units() == 0 {
                 continue;
@@ -153,7 +155,11 @@ mod tests {
     fn an_account_whose_share_toward_a_validator_is_zero_is_not_its_voter() {
         let mut ledger = Ledger::new();
         let supply = Amount::new(1_000_000);
-        ledger.parts_mut().supply.record_issued(AssetId::ROOT, supply).unwrap();
+        ledger
+            .parts_mut()
+            .supply
+            .record_issued(AssetId::ROOT, supply)
+            .unwrap();
         for (byte, label) in [(1, "valpha"), (2, "vbeta")] {
             ledger.insert_validator(validator(byte, label)).unwrap();
         }
@@ -165,6 +171,11 @@ mod tests {
                 account.set_vote(both);
                 Ok(())
             })
+            .unwrap();
+        // An account that holds ROOT and has no vote is nobody's voter.
+        let silent = Address::from_bytes([8; 32]);
+        ledger
+            .credit(silent, AssetId::ROOT, Amount::new(7))
             .unwrap();
         let table = rank_table(&ledger, 1, &params()).unwrap();
         let row = |label: &str| {
