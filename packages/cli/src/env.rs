@@ -235,12 +235,13 @@ pub fn set(instance: &Instance, key: &str, value: &str) -> Result<(), EnvError> 
         }
     }
     heartwood_kernel::config::check_file_names([key]).map_err(EnvError::OldName)?;
+    let not_read = |text: String| Err(EnvError::NotRead(text));
     if env::skipped(key) {
         let why = "no part of a key may be __proto__, prototype or constructor";
-        return Err(EnvError::NotRead(format!("{key} is skipped by the node: {why}")));
+        return not_read(format!("{key} is skipped by the node: {why}"));
     }
     if let Some(how) = heartwood_kernel::config::not_read_from_file(key) {
-        return Err(EnvError::NotRead(format!("{key} is not read from .env: {how}")));
+        return not_read(format!("{key} is not read from .env: {how}"));
     }
     let breaks = ['\n', '\r', '\u{2028}', '\u{2029}'];
     if key.contains(breaks) || key.contains(['=', ':', '#']) {
@@ -254,7 +255,8 @@ pub fn set(instance: &Instance, key: &str, value: &str) -> Result<(), EnvError> 
     // The node's start refuses the whole file for an old name or a dotted key, wherever it is.
     let keys = || file.vars.iter().map(|(name, _)| name.as_str());
     heartwood_kernel::config::check_file_names(keys()).map_err(EnvError::OldName)?;
-    keys().try_for_each(env::check_file_key).map_err(EnvError::NotRead)?;
+    let refused = keys().try_for_each(env::check_file_key);
+    refused.map_err(EnvError::NotRead)?;
     let text = stringify(&file.vars);
     // What the node reads from the text must be what was set, and nothing else changed (the reader
     // trims white space and removes one pair of quotes around a value).
