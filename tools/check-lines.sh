@@ -1136,7 +1136,12 @@ CHECKS=(
     # heartwood-cli goes from 18,650 to 18,700 for one rule of the roles that hold another role's lock (the doctor's
     # roles, the relay's refusals and the pick of a relay, a core or an indexer by start all); it measures 18,661, and
     # 18,670 together with the forger and validator setup fixes, nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18700"
+    # heartwood-cli goes from 18,700 to 18,850 for the doctor's reading of the log lines the node writes (the branch
+    # switch, the forger's round off its clock, the unsigned attestation, the relay's unasked status and its lists of
+    # lines not written, asked before a pass on an absence), the start errors of a relay and of a forger with no
+    # capture, the restart pending of a unit's role, the paths of an account named like the instance and the capture's
+    # failed rotation; it measures 18,834, nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18850"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
