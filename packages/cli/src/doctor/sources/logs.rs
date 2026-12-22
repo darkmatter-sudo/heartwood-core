@@ -792,9 +792,10 @@ pub fn read_log(context: &LogContext<'_>) -> Result<LogWindow, Unknown> {
     })
 }
 
-/// The role's error capture from `since_ms` (its last start) on. The capture has no times: a
-/// file last written before the start holds nothing since it, and otherwise its end is read
-/// whole, so a start error of an earlier start may still be in it.
+/// The role's error capture from `since_ms` (its last start, or for a role that keeps restarting
+/// a while before it) on. The capture has no times: a file last written before that holds nothing
+/// since it, and otherwise its end is read whole, so a start error of an earlier start may still be
+/// in it.
 pub fn read_capture(
     context: &LogContext<'_>,
     since_ms: Option<i64>,

@@ -1239,7 +1239,7 @@ impl View for Gathered<'_> {
             slot.get_or_init(|| {
                 self.time(Source::ErrorCapture)?;
                 let since = self.process(role).ok();
-                let since = since.and_then(|facts| facts.supervisor.as_ref()?.started_at_ms);
+                let since = since.and_then(crate::doctor::checks::process::capture_since);
                 logs::read_capture(&self.log_context(role), since)
             })
         });

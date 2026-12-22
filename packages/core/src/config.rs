@@ -435,7 +435,7 @@ impl Base {
             let read = heartwood_cli::instance::read_config(&candidates);
             let (named_token, named_network) = read.map_err(|error| error.to_string())?;
             token = token.or(named_token);
-            let config = candidates.last().cloned().unwrap_or_default();
+            let config = heartwood_cli::instance::config_read(&candidates);
             let missing = heartwood_cli::errors::InstanceError::MissingNetwork { config };
             network = Some(network.or(named_network).ok_or(missing.to_string())?);
         }

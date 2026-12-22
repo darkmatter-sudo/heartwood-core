@@ -133,7 +133,7 @@ pub fn resolve(
     let network = network
         .or_else(|| discover_network(&token, env, home, cwd))
         .ok_or_else(|| InstanceError::MissingNetwork {
-            config: candidates.last().cloned().unwrap_or_default(),
+            config: config_read(&candidates),
         })?;
     check_name("token", &token)?;
     check_name("network", &network)?;
@@ -163,6 +163,13 @@ pub fn check_name(what: &'static str, value: &str) -> Result<(), InstanceError> 
         return Err(InstanceError::InvalidName { what, value });
     }
     Ok(())
+}
+
+/// The `config.json` of `candidates` that [`read_config`] reads: the first that exists, else the
+/// last place looked at.
+pub fn config_read(candidates: &[PathBuf]) -> PathBuf {
+    let found = candidates.iter().find(|path| path.exists());
+    found.or(candidates.last()).cloned().unwrap_or_default()
 }
 
 /// The token and network of the first `config.json` of `candidates` that exists; a file that is

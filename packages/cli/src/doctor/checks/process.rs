@@ -162,6 +162,18 @@ pub(super) fn restarting(facts: &ProcessFacts) -> bool {
     matches!(facts.state, RoleState::Running { .. }) && facts.row.restarts >= RESTARTS && recent
 }
 
+/// From when the error capture of the role with `facts` is read: its last start, and for a role
+/// that keeps restarting ([`restarting`]) up to [`RESTART_WINDOW`] before it, since such a role
+/// writes its start error just before each start and is started again at once.
+pub fn capture_since(facts: &ProcessFacts) -> Option<i64> {
+    let started = facts.supervisor.as_ref()?.started_at_ms?;
+    let window = i64::try_from(RESTART_WINDOW.as_millis()).unwrap_or(i64::MAX);
+    Some(match restarting(facts) {
+        true => started.saturating_sub(window),
+        false => started,
+    })
+}
+
 /// `process.core-role`: the role is not in this release.
 pub fn core_role(input: &CheckInput<'_>) -> Vec<Finding> {
     vec![Finding::skipped(input.id(), Host, keys::SKIPPED_RELEASE)]
@@ -196,8 +208,10 @@ fn last_error(view: &dyn View) -> Result<Option<StartError>, Unknown> {
 pub fn relay_start_errors(input: &CheckInput<'_>) -> Vec<Finding> {
     on_relay(input, || {
         let view = input.view;
-        let state = view.process(Role::Relay)?.state;
-        let stopped = matches!(state, RoleState::Stopped | RoleState::Errored);
+        let facts = view.process(Role::Relay)?;
+        // A relay that keeps restarting fails each start as a stopped one does.
+        let stopped = matches!(facts.state, RoleState::Stopped | RoleState::Errored);
+        let stopped = stopped || restarting(facts);
         // A stopped relay whose capture holds only lines the doctor does not sort has an error.
         let unread = |c: &CaptureWindow| c.errors.is_empty() && c.other_lines > 0;
         let other =
