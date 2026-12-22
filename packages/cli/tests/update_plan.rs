@@ -14,14 +14,14 @@ use std::time::Duration;
 
 use heartwood_cli::errors::ProcessError;
 use heartwood_cli::instance::{InstanceFlags, resolve};
-use heartwood_cli::lifecycle::{Known, Lifecycle, Step};
+use heartwood_cli::lifecycle::{Known, Lifecycle, Step, plan_start, without_held};
 use heartwood_cli::process::Stopped;
 use heartwood_cli::seams::{Instance, Role, StatusRow, SupervisedStatus};
 use heartwood_cli::supervisor::manager::Scope;
 use heartwood_cli::systemctl::{UnitNode, unit_wants};
 use heartwood_cli::update_run::{
-    Mark, Restart, UpdateOps, check_program, chosen_by, exec_start, execute, forger_start_command,
-    plan, started_after, unit_exec_start, users_of,
+    Mark, Restart, UpdateOps, check_program, chosen_by, chosen_noted, exec_start, execute,
+    forger_start_command, plan, started_after, unit_exec_start, users_of,
 };
 
 fn instance(token: &str, role: Role) -> Instance {
@@ -825,6 +825,52 @@ fn the_wants_lines_are_read_from_the_unit_file_and_its_drop_ins() {
     );
 }
 
+#[test]
+fn unit_lines_are_read_as_systemd_reads_them_spaces_around_the_equals_and_folded_lines() {
+    let dir = Scratch::new("unit-spellings");
+    let file = dir.0.join("heartwood-devnet-relay.service");
+    let run = ["/srv/bin/heartwood", "relay", "run", "--network", "devnet"];
+    // One command, spelled seven ways: each is the same line to systemd.
+    let spellings = [
+        "ExecStart=/srv/bin/heartwood relay run --network devnet",
+        "ExecStart = /srv/bin/heartwood relay run --network devnet",
+        "  ExecStart\t=\t/srv/bin/heartwood relay run --network devnet  ",
+        "ExecStart=/srv/bin/heartwood relay \\\n  run --network devnet",
+        "ExecStart=/srv/bin/heartwood \\\nrelay \\\nrun --network devnet",
+        "ExecStart=/srv/bin/heartwood relay \\\n# a comment inside the fold\nrun --network devnet",
+        "# a comment that ends in a backslash \\\nExecStart=/srv/bin/heartwood relay run --network devnet",
+    ];
+    for spelling in spellings {
+        fs::write(&file, format!("[Service]\nType=exec\n{spelling}\n")).unwrap();
+        let read = unit_exec_start(&file, &[]);
+        assert_eq!(read, Ok(run.map(String::from).to_vec()), "{spelling:?}");
+    }
+    // A drop-in with spaces around the `=` replaces the command: the old file is seen.
+    fs::write(&file, format!("[Service]\n{}\n", spellings[0])).unwrap();
+    let beside = dir.0.join("heartwood-devnet-relay.service.d");
+    fs::create_dir(&beside).unwrap();
+    let reset = "[Service]\nExecStart =\nExecStart = /opt/old/heartwood relay run\n";
+    fs::write(beside.join("override.conf"), reset).unwrap();
+    let read = unit_exec_start(&file, &[]).unwrap();
+    assert_eq!(read, ["/opt/old/heartwood", "relay", "run"]);
+    // `ExecStartPre` is another key, spaced or not.
+    let pre =
+        "[Service]\nExecStartPre = /bin/true\nExecStart=\nExecStart=/srv/bin/heartwood relay run\n";
+    fs::write(beside.join("override.conf"), pre).unwrap();
+    assert_eq!(
+        unit_exec_start(&file, &[]).unwrap()[0],
+        "/srv/bin/heartwood"
+    );
+    // `Wants=` folded over two lines names both units.
+    let forger = dir.0.join("heartwood-devnet-forger.service");
+    let wants = "[Unit]\nWants = a-devnet-relay.service \\\n  b-devnet-relay.service\n";
+    fs::write(&forger, wants).unwrap();
+    assert_eq!(
+        unit_wants(&forger, &[]),
+        ["a-devnet-relay.service", "b-devnet-relay.service"]
+    );
+}
+
 /// A scratch directory in the target directory, removed when dropped.
 struct Scratch(PathBuf);
 
@@ -1131,4 +1177,120 @@ fn a_stopped_role_started_elsewhere_during_the_update_is_never_stopped_by_rollba
         fake.acts(),
         ["swap", "start node-devnet-relay", "swap back"]
     );
+}
+
+/// Every order of `n` start times.
+fn orders(n: usize) -> Vec<Vec<i64>> {
+    if n == 0 {
+        return vec![vec![]];
+    }
+    let mut all = vec![];
+    for rest in orders(n - 1) {
+        for at in 0..n {
+            let mut order: Vec<i64> = rest
+                .iter()
+                .map(|&t| if t > at as i64 { t + 1 } else { t })
+                .collect();
+            order.push(at as i64 + 1);
+            all.push(order);
+        }
+    }
+    all
+}
+
+/// Every combination of one token's relay, core, indexer and forger: each absent, stopped or
+/// running (at most one of the relay, core and indexer runs, as they share a lock), started in
+/// every order, each standing or not (its last run errored).
+fn every_token() -> Vec<Vec<Known>> {
+    let roles = [Role::Relay, Role::Core, Role::Indexer, Role::Forger];
+    let mut all = vec![];
+    for states in 0..81u32 {
+        let state = |i: usize| states / 3u32.pow(i as u32) % 3;
+        let present: Vec<(Role, bool)> = (0..4)
+            .filter(|&i| state(i) != 0)
+            .map(|i| (roles[i], state(i) == 2))
+            .collect();
+        let chains = present.iter().filter(|(r, on)| *on && *r != Role::Forger);
+        if chains.count() > 1 {
+            continue;
+        }
+        for (order, standing) in orders(present.len())
+            .iter()
+            .flat_map(|order| (0..1u32 << present.len()).map(move |standing| (order, standing)))
+        {
+            let roles = present.iter().zip(order).enumerate();
+            let roles = roles.map(|(i, (&(role, running), &at))| Known {
+                started_at_ms: Some(at),
+                standing: standing >> i & 1 == 1,
+                ..known("t", role, running)
+            });
+            all.push(roles.collect());
+        }
+    }
+    all
+}
+
+/// The rules over one plan of `roles`: no wait for an indexer's sync; a forger that did not run
+/// starts only after its token's relay is synced, unless the token has no relay (it then drives a
+/// relay elsewhere), and never beside a core; a stopped forger not started is named in `notes`.
+fn check_rules(roles: &[Known], steps: &[Step], notes: &[String], what: &str) {
+    let of = |role| roles.iter().find(|k| k.instance.role == role);
+    let at = |step: &Step| steps.iter().position(|s| s == step);
+    for step in steps {
+        if let Step::WaitSynced(i) = step {
+            assert_ne!(i.role, Role::Indexer, "{what}: {roles:?} {steps:?}");
+        }
+    }
+    let Some(forger) = of(Role::Forger).filter(|f| !f.running) else {
+        return;
+    };
+    let start = at(&Step::Start(forger.instance.clone()));
+    let Some(start) = start else {
+        let name = forger.instance.name();
+        let named = notes.iter().any(|n| n.contains(&name));
+        assert!(
+            named,
+            "{what}: {name} left unsaid: {roles:?} {steps:?} {notes:?}"
+        );
+        return;
+    };
+    if let Some(relay) = of(Role::Relay) {
+        let wait = at(&Step::WaitSynced(relay.instance.clone()));
+        let waited = wait.is_some_and(|w| w < start);
+        assert!(
+            waited,
+            "{what}: forger with its relay stopped: {roles:?} {steps:?}"
+        );
+    }
+    if let Some(core) = of(Role::Core) {
+        let core_runs = core.running || at(&Step::Start(core.instance.clone())).is_some();
+        assert!(
+            !core_runs,
+            "{what}: forger beside a core: {roles:?} {steps:?}"
+        );
+    }
+}
+
+#[test]
+fn over_every_combination_of_a_tokens_roles_a_forger_waits_for_its_relay_and_no_plan_for_an_indexer()
+ {
+    let tokens = every_token();
+    assert_eq!(tokens.len(), 4313);
+    for roles in &tokens {
+        let roles = &without_held(roles);
+        for (forger, wait) in [(false, false), (false, true), (true, true)] {
+            let steps = plan_start(roles, forger, wait).unwrap();
+            let notes = steps.iter().filter_map(|s| match s {
+                Step::Note(n) => Some(n.clone()),
+                _ => None,
+            });
+            let notes: Vec<String> = notes.collect();
+            let what = format!("start all (forger {forger}, wait {wait})");
+            check_rules(roles, &steps, &notes, &what);
+        }
+        // `update --restart`: the plan, and the notes it prints.
+        let (chosen, notes) = chosen_noted(roles, &all()).unwrap();
+        let steps = plan(roles, &chosen);
+        check_rules(roles, &steps, &notes, "update --restart");
+    }
 }

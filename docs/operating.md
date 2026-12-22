@@ -726,18 +726,80 @@ that do not repeat a seed's address and port, and it needs no `peers.json` of it
 Current public testnet seed entries (address, port `17668`, and pinned 64-hex `nodeId`) are published at
 `https://iceroot.com/seeds.json` and in [Run a testnet node](https://docs.iceroot.com/network/run-a-testnet-node/).
 
-On a second machine of its own, with a separate token so that it does not collide with the first
-machine's instance, the follower's steps are: `config publish --token follower --network devnet-guide`,
-copy the network's `crypto` directory, make its node key (`config node-key`, as in section 6), write its
-`peers.json` with the first machine's address and node id, bind the first machine's relay to a reachable
-address (`HEARTWOOD_P2P_HOST`, default `0.0.0.0` in the template), and start it:
+**A follower on a second machine.** This example adds a follower to the practice network of section 6.
+Two machines take part, and each step below says which one it runs on: the **first machine**, which runs
+that network's relay (`relay-host`, at `10.90.0.1` in the example), and the **follower**, a second machine
+of its own (at `10.90.0.2`). The follower uses a separate token, `follower`, so that its instance does not
+collide with the first machine's.
+
+**1. On the first machine**, read the node id of its relay's node key, and the address its relay listens
+on for peers:
+
+```text
+heartwood config node-key --network devnet-guide --show-node-id
+heartwood env get --network devnet-guide --key HEARTWOOD_P2P_HOST
+```
+
+On a development network the first command prints the node id of the plaintext key that section 6
+made, with no passphrase. The relay must listen on an address the follower can reach:
+`HEARTWOOD_P2P_HOST` is `0.0.0.0` (every address) in the template. Its P2P port is
+`HEARTWOOD_P2P_PORT`, 27668 on a development network, and the first machine's firewall must let the
+follower reach it (section 15).
+
+**2. On the follower**, publish its configuration, copy the network's `crypto` directory from the first
+machine, make its node key (as in section 6) and let it accept a peer at a private address:
 
 ```text
 heartwood config publish --token follower --network devnet-guide
-scp -r ~/.config/heartwood/devnet-guide/crypto forger-host:.config/follower/devnet-guide/
+scp -r relay-host:.config/heartwood/devnet-guide/crypto ~/.config/follower/devnet-guide/
 heartwood config node-key --token follower --network devnet-guide
 heartwood env set --token follower --network devnet-guide --key HEARTWOOD_P2P_ALLOW_PRIVATE_IP_RANGES --value true
+```
+
+Only the `crypto` directory is copied: a follower needs no `validators.json`.
+
+**3. On the follower**, name the first machine's relay as its peer. `config publish` wrote
+`~/.config/follower/devnet-guide/peers.json` with an empty `list`; replace it with the first machine's
+address, its P2P port and the node id that step 1 printed (the form of section 4). An entry with a
+`nodeId` is dialled pinned to that node id:
+
+```json
+{
+    "list": [
+        {"ip": "10.90.0.1", "port": 27668, "nodeId": "<the first relay's node id, 64 hex digits>"}
+    ]
+}
+```
+
+Skip this edit and the follower has no seed: a relay of a development network with no seed starts
+alone, with a warning (section 4), and stays at the genesis block while no peer serves it the chain.
+
+**4. On the follower**, start the relay:
+
+```text
 heartwood relay start --token follower --network devnet-guide
+```
+
+**5. On both machines**, check that the follower follows the first machine's chain. Ask each relay's own
+API for its status (the port is the network's API port, 27669 on a development network):
+
+```text
+curl -fsS -X POST -H 'Content-Type: application/json' \
+    -d '{"network_identifier": {"blockchain": "iceroot", "network": "devnet-guide"}}' \
+    http://127.0.0.1:27669/api/network/status
+```
+
+On the follower, `sync_status` must hold a `target_index`: it is there only while a connected peer
+reports a height ([api.md](spec/api.md), Peer and SyncStatus). `synced: true` alone proves no
+connection: a relay with no peer at all answers it too. Once the follower's `current_block_identifier`
+has reached a height the first machine has, read the block at that height on both machines (here 5)
+and compare `block.block_identifier.hash`; it must be the same, and stay the same at later heights as
+the chain advances:
+
+```text
+curl -fsS -X POST -H 'Content-Type: application/json' \
+    -d '{"network_identifier": {"blockchain": "iceroot", "network": "devnet-guide"}, "block_identifier": {"index": 5}}' \
+    http://127.0.0.1:27669/api/block
 ```
 
 The peer in this example is at a private address, which a relay accepts only with
@@ -1505,6 +1567,10 @@ attestation. On an earlier release a relay with no list refuses the
 link of a validator that no round seats: put `validators.json` in that relay's configuration directory
 until the relay is upgraded. The refusal is logged once a request as "A forger link from ... was
 refused: the key is not the consensus key of a registered validator that has not resigned for good".
+A relay that refuses the forger's hello itself (a key of no registered validator,
+`validator_key_mismatch`; another network, `chain_id_mismatch` or `genesis_mismatch`) logs it at
+debug level only, as "Refused the hello of ...: <code>". The forger names it: "The relay at ... refused
+the link of validator ...: <code>", a warning at most once in five minutes for each relay and key.
 
 ### Bans, scores and limits by address, by node id and by block of addresses
 
@@ -1598,8 +1664,11 @@ To fix it, do one of these:
   the host firewall, and on a home connection forward the same outside port to it. Test the port from
   another machine, not from the relay's own host. Once the port answers, the nodes the relay sends
   requests to ping it back, hold it as a peer and ask for its status, usually within minutes.
-- Or link the forger to a second relay that is reachable as well (the forger's `relays`, section 9;
-  layout B of [hardening.md](hardening.md)), so that the attestation is served from there.
+- Or list a relay that is reachable first in the forger's `relays` (section 9; layout B of
+  [hardening.md](hardening.md)), so that the attestation is served from there. Each of the forger's
+  attesters serves the first relay of that list that is ready, as the slot loop does: a reachable
+  relay listed after this one serves no attestation while this one is up, and listing it first also
+  moves the forger's block calls to it.
 - A private relay behind sentries (above) is held as a peer by its sentries, which pass its
   attestations on; it does not warn while they ask for its status.
 
@@ -1645,7 +1714,16 @@ the relay's profile:
 ```
 
 The relay then opens one port, the P2P port. Nothing else of the node changes: the forger does not use
-the API, and `heartwood doctor` works without it. Use this on the primary relay of a validator.
+the API. Use this on the primary relay of a validator.
+
+`heartwood doctor` still runs on such a relay, but it reads the relay's sync state, tip and peers from
+that API only ([doctor.md](doctor.md)). With the API off, `sync.state`, `peers.count`, `peers.height`,
+`version.peers`, `version.floor` and `onboarding.sync-proof` answer `unknown`, and `disk.space` judges
+the store's growth by its planning figure instead of the measured one. `version.floor` is the check
+the election upgrade asks for (doctor.md, "Check the election upgrade"): on a relay whose API is off,
+compare the version that `heartwood relay status` shows with the announced minimum, or keep the API on
+at its default address, `127.0.0.1` (`server.http.host`), which other machines cannot reach and the
+doctor reads.
 
 **An API-only relay without validators.** A relay that serves the public API holds no consensus keys and
 serves no forger: it has no `validators.json`, no forger runs against it, and its `remoteAccess` is
@@ -1667,6 +1745,17 @@ exempt from the API's per-client connection cap and still use the global connect
 IPv6 address by its /64 prefix, so all the addresses of one /64 share one counter. The table holds at most
 100,000 clients. When it is full, a new client takes the place of the oldest window. Expired windows
 are the oldest and go first.
+
+**What one client may hold.** The API also gives each client, keyed as the rate limit keys it, a share
+of its work ([api.md](spec/api.md), section 1, Limits): one heavy request in flight among
+`/account/all-balances`, `/asset`, `/asset/list`, `/account/locks`, `/validator/voters` and
+`/finality/proof`; an eighth of `options.edge.maxInFlight` (8 of the default 64) of the requests that
+read the node or the pool at once; and 8 of the 64 submissions the node holds outstanding for the API.
+A request over a share is answered 503 `unavailable` at once, with no wait, so a wallet or explorer
+sends the heavy routes one after another. Everyone whose requests reach the API from one address (or
+one IPv6 /64) counts as one client: users behind a proxy that is not listed in `plugins.trustedProxies`
+share that proxy's one heavy request, its 8 places and its 8 submissions, as they share its rate-limit
+window. List the proxy so that the API counts each user by the address the proxy reports.
 
 **Sentries.** A relay that proves a validator's registered node key can stay private behind public
 sentry relays that carry no validator identity: see [hardening.md](hardening.md).
@@ -1769,7 +1858,10 @@ start the forger.
   started last (from the start time in its state file), and refuses with
   `both <relay> and <core> have state and neither has a start time: name one` when none has one.
   The others are said and left (`not started: <relay>: it cannot run beside <indexer>, started in
-  its place`).
+  its place`). A forger whose token's relay stays stopped so (an indexer runs or is taken in its
+  place) is left too, with `not started: <forger>: its relay <relay> stays stopped beside
+  <indexer>`; a token with no relay keeps its forger, which links to a relay elsewhere. No start
+  waits for an indexer's sync, which an indexer does not serve.
 - **Passphrases.** `start all` and `restart all` start a role with the command line its supervisor
   recorded, or its unit's. A forger or a core with sealed keys that recorded no `--passphrase-file`
   needs `--passphrase-file PATH`; a relay or an indexer with a sealed node key needs
@@ -2077,8 +2169,9 @@ release it was started from. A forger left on the previous release across an act
 the round: the relay compares the protocol version that the forger's hello states for the block after
 its tip with its own, and from the block before the activation answers the round with
 `incompatible_protocol` ([wire.md](spec/wire.md), "The forger link"). The forger writes one warning,
-"The relay refused the round", for as long as the refusal lasts and signs nothing on a refused round;
-a forger of a release before that check logs the answer as a failed request in every slot. The cure
+"The relay refused the round", for as long as the refusal lasts and signs nothing on a refused round
+(a failed attestation poll, "Attestation: ...", is written at most once a minute for each key while
+its text stays the same); a forger of a release before that check logs the answer as a failed request in every slot. The cure
 is the order above: stop the forger and the relay, replace the binary of both, start the relay, wait
 for sync, start the forger. A forger of the same release as its relay is served at every height: the
 relay judges it by the hello its link was made with, which names the first activation above the tip
@@ -2187,6 +2280,20 @@ heartwood update --network testnet --reinstall             download, check and i
     or replaced since it started, a file in a directory of the system's package manager (`/usr/bin`,
     `/bin` and the like) and a directory you cannot write to are refused.
 
+**An indexer: before the update to index schema 8.** The updater checks each chain store
+(`<data>/database/blockchain.db`), never an indexer's index (`<data>/indexer/index.sqlite`), and the
+updater that installs a release is the one already installed. A release that reads index schema 8 (9
+with sealed history) refuses an index of an earlier version at the indexer's start, and nothing
+names it before. On a host with an indexer, before the update to such a release from one that
+writes an earlier schema (`v0.2.0-testnet.1` writes schema 6): stop the indexer
+(`heartwood indexer stop --token <token> --network <network>`), delete `<data>/indexer` and
+`<data>/database` of the indexer's instance and nothing else, then run `heartwood update`. The
+indexer's next start rebuilds its history from its relay. `<data>` is the data directory of the
+indexer's instance (section 4; `heartwood env paths --token <token> --network <network>` prints
+it). Do this for an indexer whose token is its own, so that no relay, core or forger shares that
+directory: the directories of an instance do not depend on its role, and a relay or core of the
+same token keeps its store in the same `<data>/database`.
+
 Then it prints `update <installed> -> <tag> (signed by the primary release key)`, the processes that
 use the binary and that it will not restart (`also uses this binary, not restarted: pid ...`), and
 `restart: <names>`, and asks `go on?` unless `--yes` or `--force` is given. Without a terminal and
@@ -2194,10 +2301,13 @@ without `--yes` it changes nothing (`no terminal to confirm on: pass --yes`).
 
 **Which roles it restarts.** For the selected tokens, `--restart` includes stopped roles known
 from a supervisor record or service unit. It uses the same relay and core selection as
-`start all --forger`. If the installed release is already current, it starts only stopped roles.
+`start all --forger`, and prints that plan's notes: each stopped role it leaves so, and why (such as
+`not started: <forger>: its relay <relay> stays stopped beside <indexer>`). If the installed release
+is already current, it starts only stopped roles.
 **Check that no other machine is forging with the same keys before using this flag.**
 
 The individual `--restart-<role>` flags and the interactive questions select running roles only.
+A role flag also restarts its running role when the installed release is already current.
 Choosing a relay or core also restarts its own running forger. Unselected stopped forgers stay
 stopped. Without a restart flag, the terminal asks about each running instance separately.
 With `--yes` alone or with `--no-restart`, the updater restarts nothing.
@@ -2221,7 +2331,10 @@ mode 0755) and synced; the old file is kept as `heartwood.prev` in the same dire
 so a process still running from it is untouched, or a copy). All profiles using this binary share
 `<binary>.d/update/installed.json`, which records the installed tag, the previous tag, the SHA-256
 of both files and the time. The updater then renames the new file over the path. If preparation
-fails before that rename, the earlier rollback file and record stay available. Unit files that
+fails before that rename, the earlier rollback file and record stay available; after it, they are
+kept aside (`.heartwood.saved.<pid>`) until the run ends, and a failed restart that puts
+`heartwood.prev` back puts them back too, so `heartwood update --rollback` then still brings back
+the release before. Unit files that
 name the path need no change. An update stopped before its end (a kill, a power loss) can leave
 temporary files named after its process beside the binary (`.heartwood.new.<pid>`,
 `.heartwood.prev.<pid>`, `.heartwood.saved.<pid>` and the like). The next `heartwood update`
@@ -2634,8 +2747,10 @@ the round or pending for the next, of a validator that has not resigned for good
   link to the relay and the relay's load.
 - The forging gate (a local liveness rule, not a consensus rule): a forger forges only when its relay
   counts at least 27 of the 53 seated validators online through valid attestations. The forger
-  writes "The relay's quorum does not allow forging" at debug level only, one line a slot; at a
-  higher log level the line is not there. If too few are online, check the relay's peers (as for a
+  writes "The relay's quorum does not allow forging" at debug level, one line a slot, and one warning
+  "The relay ... does not allow forging now" for each run of such attempts. After two such attempts
+  in a row it takes the next relay in its `relays` that is ready, as for a relay out of sync; with no
+  other relay ready it stays. If too few are online, check the relay's peers (as for a
   relay that does not sync, above) and that your own validators' attestations are made (a validator
   that waits for a seat attests through any relay that admits its link, section 8):
   `heartwood doctor` has the `quorum.*` checks.

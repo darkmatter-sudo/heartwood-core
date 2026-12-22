@@ -518,8 +518,10 @@ struct State {
     failures_logged: (Option<i64>, Vec<String>),
     /// The slot of the forger's own clock in which a round off the clock was logged last.
     round_off_logged: Option<i64>,
-    /// How many attempts in a row ended out of sync.
+    /// How many attempts in a row ended out of sync or on a relay that does not allow forging.
     out_of_sync_ends: u32,
+    /// Whether the run of such ends was told to the operator for a relay that does not allow it.
+    gate_told: bool,
     first_check: Duration,
 }
 
@@ -1112,13 +1114,21 @@ impl<L: RelayLink + 'static> Inner<L> {
         }
     }
 
-    /// Count the attempts that end out of sync in a row: after [`PASS_OVER_AFTER`] of them the
-    /// relay is passed over for another that is ready, and the count starts again.
+    /// Count the attempts that end out of sync, or on a relay that does not allow forging, in a
+    /// row: after [`PASS_OVER_AFTER`] of them the relay is passed over for another that is ready,
+    /// and the count starts again. A relay that does not allow forging is told once for each run.
     fn count_out_of_sync(&self, end: &Result<AttemptEnd, Failure>) {
+        let gate = matches!(end, Ok(AttemptEnd::Gate));
         let pass = {
             let mut state = self.state();
+            if gate && !std::mem::replace(&mut state.gate_told, true) {
+                let relay = (self.link.relay_name()).unwrap_or_else(|| "in use".into());
+                warning!(
+                    "The relay {relay} does not allow forging now (it is not synced, or its quorum is too small): after two such attempts in a row another relay is taken if one is ready"
+                );
+            }
             match end {
-                Ok(AttemptEnd::OutOfSync) => {
+                Ok(AttemptEnd::OutOfSync | AttemptEnd::Gate) => {
                     state.out_of_sync_ends = state.out_of_sync_ends.saturating_add(1);
                     let pass = state.out_of_sync_ends >= PASS_OVER_AFTER;
                     if pass {
@@ -1127,7 +1137,7 @@ impl<L: RelayLink + 'static> Inner<L> {
                     pass
                 }
                 _ => {
-                    state.out_of_sync_ends = 0;
+                    (state.out_of_sync_ends, state.gate_told) = (0, false);
                     false
                 }
             }
@@ -1587,7 +1597,7 @@ impl<L: RelayLink + 'static> Inner<L> {
         }
         let key = match self.key_in_force(validator, read.0, number)? {
             Ok(key) => key,
-            Err(refusal) => return Ok(Some(AttemptEnd::Unsigned(refusal))),
+            Err(refusal) => return Ok(Some(self.will_not_sign(slot, refusal))),
         };
         let within = |route| self.deadline(route, block_time);
         let read = match read_chain_at(

@@ -253,7 +253,10 @@ impl Run {
         let (step, behind) = plain_step(decided, request.to.is_none())?;
         let (from, tag) = match step {
             Step::UpToDate(tag) => {
-                if self.update.restart {
+                let u = &self.update;
+                // A role flag names a running role to restart, on the current release too.
+                let named = u.restart_relay || u.restart_forger || u.restart_core;
+                if u.restart || named || u.restart_indexer {
                     self.restart(&self.target, &|| Ok(()), &|| Ok(()), say)?;
                 }
                 self.print_json(&format!(r#"{{"installed":"{tag}","up_to_date":true}}"#));
@@ -325,6 +328,9 @@ impl Run {
         ));
         let dir = self.update_dir();
         let target = &self.target;
+        // The earlier `heartwood.prev` and record are kept until the run ends, so that undoing a
+        // failed restart puts them back too and `update --rollback` still works.
+        let swapped = std::cell::RefCell::new(None);
         let swap_in = || {
             let request = InstallRequest {
                 target,
@@ -334,11 +340,14 @@ impl Run {
                 previous_tag: from,
                 now: now(),
             };
-            let installed = swap::install(&request, KeepOld::LinkOrCopy);
-            installed.map(drop).map_err(message)
+            let done = swap::install_keeping(&request, KeepOld::LinkOrCopy);
+            done.map(|i| *swapped.borrow_mut() = Some(i))
+                .map_err(message)
         };
-        let undo = || swap::rollback(target, &dir, now());
-        let swap_back = || undo().map(drop).map_err(message);
+        let swap_back = || match swapped.borrow().as_ref() {
+            Some(swapped) => swapped.put_back(&dir).map_err(message),
+            None => Err("the binary was not replaced".to_owned()),
+        };
         let restarted = self.restart(binary, &swap_in, &swap_back, say)?;
         say(format!("installed {tag} at {}", self.target.display()));
         self.print_json(&format!(
@@ -440,10 +449,16 @@ impl Run {
         swap_back: &dyn Fn() -> Result<(), String>,
         say: &mut dyn FnMut(String),
     ) -> Result<Vec<String>, String> {
-        let mut chosen = self.choice()?;
+        let (mut chosen, notes) = self.choice()?;
+        // The roles `--restart` leaves stopped, and why: said even when nothing is restarted.
+        notes.into_iter().for_each(&mut *say);
         let current = new == self.target;
         if current {
-            chosen.retain(|k| !k.running);
+            // `--restart` on the current release starts only stopped roles; a role flag restarts
+            // the running role it names.
+            if self.update.restart {
+                chosen.retain(|k| !k.running);
+            }
             if chosen.is_empty() {
                 return Ok(Vec::new());
             }
@@ -549,8 +564,9 @@ impl Run {
         Ok(names)
     }
 
-    /// The instances chosen by restart flags or individually at the terminal.
-    fn choice(&self) -> Result<Vec<Known>, String> {
+    /// The instances chosen by restart flags or individually at the terminal, and the notes of the
+    /// plan of `--restart`.
+    fn choice(&self) -> Result<(Vec<Known>, Vec<String>), String> {
         let u = &self.update;
         let flags = [
             (u.restart_relay, Role::Relay),
@@ -564,12 +580,13 @@ impl Run {
         if u.restart || !roles.is_empty() || u.no_restart || !ask {
             let all = u.restart;
             let restart = Restart { all, roles };
-            return update_run::chosen(&self.known, &restart).map_err(message);
+            return update_run::chosen_noted(&self.known, &restart).map_err(message);
         }
-        Ok(update_run::chosen_by(&self.known, |instance| {
+        let chosen = update_run::chosen_by(&self.known, |instance| {
             let question = format!("restart {} on the new binary?", instance.name());
             stdin().confirm(&question) == Some(true)
-        }))
+        });
+        Ok((chosen, Vec::new()))
     }
 
     /// Refuse a release whose version the version floor in force on this network refuses; without

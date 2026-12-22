@@ -1074,7 +1074,9 @@ CHECKS=(
     # nothing trimmed.
     # heartwood-update goes from 1,350 to 1,400 for the removal of the temporary files a stopped update left; it measures
     # 1,397.
-    "heartwood-update:packages/update/src:1400"
+    # heartwood-update goes from 1,400 to 1,450 for the install that keeps the earlier heartwood.prev and record until its
+    # run ends, so that its undo puts them back (Installed, put_back); it measures 1,449, nothing trimmed.
+    "heartwood-update:packages/update/src:1450"
     # The start check of the key file and the holder of a node key's seed take heartwood-forger from
     # 4,000 to 4,150 (3,991 before, 4,113); nothing trimmed.
     # heartwood-forger goes from 4,150 to 4,400 for the block building and signing of header version 1 and the
@@ -1093,7 +1095,11 @@ CHECKS=(
     # heartwood-forger goes from 5,050 to 5,150 for the rise bound of the signing record after a restart and the
     # split of the first-start flag (never signed against lost record); it measures 5,118.
     # heartwood-forger goes from 5,150 to 5,200 for the one network state read per attempt; it measures 5,159.
-    "heartwood-forger:packages/forger/src !packages/forger/src/malicious.rs:5350"
+    # heartwood-forger goes from 5,350 to 5,400 for the forger's links (#207, #209, #210): a relay that does not allow
+    # forging passed over and told once a run, a keyless call first on a link whose calls were answered, the relay's
+    # refusal of a key's hello named once for each relay and key, the first-start refusal of a key not in force told,
+    # and a lasting attestation failure told once a minute; it measures 5,382, nothing trimmed.
+    "heartwood-forger:packages/forger/src !packages/forger/src/malicious.rs:5400"
     "heartwood-forger loop and relay client:packages/forger/src/forger_service.rs packages/forger/src/client.rs packages/forger/src/deadlines.rs:"
     "heartwood-forger forging, keys, record and attester:packages/forger/src/signing_record.rs packages/forger/src/attestation.rs:"
     "heartwood-forger malicious mode (malicious feature only; listed apart):packages/forger/src/malicious.rs:"
@@ -1157,12 +1163,13 @@ CHECKS=(
     # heartwood-cli goes from 18,850 to 18,900 for the command-line fixes: env set's refusal of the keys the node's load
     # refuses, skips or never reads from .env, the run commands' read of config.json, the follower's read across a rotation
     # and the passphrase file's size refusal; it measures 18,867, nothing trimmed.
-    # heartwood-cli goes from 18,900 to 18,950 for the supervisor and doctor fixes: the version of the program each
+    # heartwood-cli goes from 18,900 to 18,950 for the start plan's forger left beside an indexer and the notes of the
+    # update's plan, and the unit reader's joined lines and spaced keys; it measures 18,902, nothing trimmed.
+    # heartwood-cli goes from 18,950 to 19,000 for the supervisor and doctor fixes: the version of the program each
     # start runs, a failed start tried again after a pause, an empty state file read as none, the error capture of a
     # restarting role, the attestation check past hidden sockets, a relay off loopback as a fact, the config.json named
-    # by a missing network and the rotated log written last; it measures 18,939, nothing trimmed.
-    # heartwood-cli goes from 18,950 to 19,000 for the combined tree: with the open change to start and update it
-    # measures 18,974, nothing trimmed.
+    # by a missing network and the rotated log written last; it measures 18,939 alone and 18,974 with the start and
+    # update fixes, nothing trimmed.
     "heartwood-cli:packages/cli/src !packages/cli/src/bin:19000"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
