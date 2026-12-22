@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use heartwood_update::record::InstalledRecord;
 use heartwood_update::swap::{
-    InstallRequest, KeepOld, check_writable, install, prev_path, resolve_target, rollback,
-    rollback_keeping,
+    InstallRequest, KeepOld, check_writable, install, install_keeping, prev_path, resolve_target,
+    rollback, rollback_keeping,
 };
 use heartwood_update::{UpdateError, hex, sha256_file};
 use support::{TempDir, tag};
@@ -238,6 +238,47 @@ fn a_rollback_that_kept_the_replaced_binary_is_undone_whole() {
     assert_eq!(names, 2);
     rollback(&setup.target, &setup.update_dir, 2).unwrap();
     assert_eq!(fs::read(&setup.target).unwrap(), OLD);
+}
+
+#[test]
+fn an_install_undone_after_its_swap_keeps_the_earlier_rollback_copy_and_record() {
+    const THIRD: &[u8] = b"#!/bin/sh\necho third heartwood\n";
+    let setup = setup();
+    let first = setup.install(KeepOld::LinkOrCopy).unwrap();
+    // A second install, undone after the binary was replaced (its restart failed).
+    fs::write(&setup.staged, THIRD).unwrap();
+    let (release, previous) = (tag("v0.1.0-testnet.4"), tag("v0.1.0-testnet.3"));
+    let request = InstallRequest {
+        target: &setup.target,
+        staged: &setup.staged,
+        update_dir: &setup.update_dir,
+        tag: &release,
+        previous_tag: Some(&previous),
+        now: 1_797_014_000,
+    };
+    let installed = install_keeping(&request, KeepOld::LinkOrCopy).unwrap();
+    assert_eq!(fs::read(&setup.target).unwrap(), THIRD);
+    installed.put_back(&setup.update_dir).unwrap();
+    drop(installed);
+    // The second release is in place, the first is heartwood.prev, and the record is the first
+    // install's, so that `update --rollback` brings the first back.
+    assert_eq!(fs::read(&setup.target).unwrap(), NEW);
+    assert_eq!(fs::read(prev_path(&setup.target)).unwrap(), OLD);
+    let record = InstalledRecord::read(&setup.update_dir).unwrap();
+    assert_eq!(record, Some(first));
+    assert!(setup.leftovers().is_empty(), "{:?}", setup.leftovers());
+    rollback(&setup.target, &setup.update_dir, 2).unwrap();
+    assert_eq!(fs::read(&setup.target).unwrap(), OLD);
+    // Control: an install that ends well drops the earlier copy, and its rollback brings back the
+    // binary it replaced.
+    fs::write(&setup.staged, NEW).unwrap();
+    setup.install(KeepOld::LinkOrCopy).unwrap();
+    fs::write(&setup.staged, THIRD).unwrap();
+    drop(install_keeping(&request, KeepOld::LinkOrCopy).unwrap());
+    assert!(setup.leftovers().is_empty(), "{:?}", setup.leftovers());
+    assert_eq!(fs::read(prev_path(&setup.target)).unwrap(), NEW);
+    rollback(&setup.target, &setup.update_dir, 3).unwrap();
+    assert_eq!(fs::read(&setup.target).unwrap(), NEW);
 }
 
 #[test]

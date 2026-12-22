@@ -34,6 +34,14 @@
 - **A milestones file by height that sets a different `activeValidators` in a later entry is now refused at load** (`active_validators_changed`), as a file by slot already was. An operator with such a file sets the first entry's value in every entry that names the key, or removes the key from the later entries, before starting the new release. The published testnet file sets the key once and is not affected.
 - On a chain counted by slot, a relay now counts the attestation of the previous round from a validator that waited for a seat in that round, as it already did for a seated one. Before, a newly seated validator was missing from the forging gate of other relays until its attestation of the new round arrived.
 
+- `start all --forger` and `heartwood update --restart` no longer start a forger whose token's relay stays stopped because an indexer runs, or ran last and is started in its place: the forger is left with `not started: <forger>: its relay <relay> stays stopped beside <indexer>`, as beside a core. A token with no relay keeps its forger. No plan waits for an indexer's sync any more, and `update --restart` now prints the notes of its plan.
+
+- `heartwood update` reads a unit's lines as systemd does: space around the `=` (`ExecStart = ...`) is dropped, a line that ends in `\` is joined to the next, and a comment line is skipped, inside a folded line too. Before, a drop-in that wrote `ExecStart = ` with spaces was not seen, so the update could accept a unit that went on running the old binary, and a folded command was cut at the fold and a good unit refused.
+
+- `heartwood update --restart-relay` (and the other role flags) on a release that is already installed restarts the running role it names, and says so, as on an install. Before, it printed `up to date`, exited 0 and restarted nothing, so the relay went on with the old binary. `--restart` on the current release still starts only stopped roles.
+
+- An update whose restart fails after the binary was replaced, and that puts the earlier binary back, now also puts back the earlier `heartwood.prev` and `installed.json`. Before, it had already deleted them, so a later `heartwood update --rollback` refused.
+
 ## v0.2.0-testnet.1
 
 - Upgrade all testnet nodes before height 36,000. Protocol 3 and a minimum peer version of 0.2.0 take effect at that height.

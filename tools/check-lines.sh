@@ -1068,7 +1068,9 @@ CHECKS=(
     # nothing trimmed.
     # heartwood-update goes from 1,350 to 1,400 for the removal of the temporary files a stopped update left; it measures
     # 1,397.
-    "heartwood-update:packages/update/src:1400"
+    # heartwood-update goes from 1,400 to 1,450 for the install that keeps the earlier heartwood.prev and record until its
+    # run ends, so that its undo puts them back (Installed, put_back); it measures 1,449, nothing trimmed.
+    "heartwood-update:packages/update/src:1450"
     # The start check of the key file and the holder of a node key's seed take heartwood-forger from
     # 4,000 to 4,150 (3,991 before, 4,113); nothing trimmed.
     # heartwood-forger goes from 4,150 to 4,400 for the block building and signing of header version 1 and the
@@ -1151,7 +1153,9 @@ CHECKS=(
     # heartwood-cli goes from 18,850 to 18,900 for the command-line fixes: env set's refusal of the keys the node's load
     # refuses, skips or never reads from .env, the run commands' read of config.json, the follower's read across a rotation
     # and the passphrase file's size refusal; it measures 18,867, nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18900"
+    # heartwood-cli goes from 18,900 to 18,950 for the start plan's forger left beside an indexer and the notes of the
+    # update's plan, and the unit reader's joined lines and spaced keys; it measures 18,902, nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18950"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"

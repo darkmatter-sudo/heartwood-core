@@ -1,7 +1,8 @@
 //! The restart side of `heartwood update`: which running roles it restarts, the checks it makes
 //! before anything is stopped, the order, and the rollback.
 //!
-//! - **Which roles.** `--restart` includes compatible stopped roles, as in `start all --forger`.
+//! - **Which roles.** `--restart` includes compatible stopped roles, as in `start all --forger`,
+//!   and the notes of that plan say each stopped role it leaves so ([`chosen_noted`]).
 //!   Role flags and interactive choices apply to running roles only.
 //!   A chosen relay or core takes with it the running forger of its node (its token on its
 //!   network), which stops before it and starts after its sync; a forger chosen without its relay or
@@ -52,8 +53,18 @@ fn same_node(a: &Instance, b: &Instance) -> bool {
 /// Include stopped roles only on an explicit `--restart`. Reuse the start planner's
 /// tie-break of a relay, core and indexer and its exclusions (a running indexer holds the relay lock).
 pub fn chosen(known: &[Known], restart: &Restart) -> Result<Vec<Known>, lifecycle::PlanError> {
+    Ok(chosen_noted(known, restart)?.0)
+}
+
+/// [`chosen`], and the notes of the start plan of `--restart`: each stopped role it leaves so, and
+/// why, for `update` to print.
+pub fn chosen_noted(
+    known: &[Known],
+    restart: &Restart,
+) -> Result<(Vec<Known>, Vec<String>), lifecycle::PlanError> {
     if !restart.all {
-        return Ok(chosen_by(known, |i| restart.roles.contains(&i.role)));
+        let chosen = chosen_by(known, |i| restart.roles.contains(&i.role));
+        return Ok((chosen, Vec::new()));
     }
     let mut eligible = lifecycle::without_held(known);
     eligible.retain(|k| {
@@ -66,7 +77,12 @@ pub fn chosen(known: &[Known], restart: &Restart) -> Result<Vec<Known>, lifecycl
     });
     let starts = lifecycle::plan_start(&eligible, true, true)?;
     eligible.retain(|k| k.running || starts.contains(&Step::Start(k.instance.clone())));
-    Ok(eligible)
+    // A running role is restarted: its "already running" note says nothing here.
+    let notes = starts.into_iter().filter_map(|step| match step {
+        Step::Note(line) if !line.starts_with("already running: ") => Some(line),
+        _ => None,
+    });
+    Ok((eligible, notes.collect()))
 }
 
 /// Ask about each running instance separately. The same forger dependency applies as for

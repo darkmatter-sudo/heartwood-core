@@ -1849,7 +1849,10 @@ start the forger.
   started last (from the start time in its state file), and refuses with
   `both <relay> and <core> have state and neither has a start time: name one` when none has one.
   The others are said and left (`not started: <relay>: it cannot run beside <indexer>, started in
-  its place`).
+  its place`). A forger whose token's relay stays stopped so (an indexer runs or is taken in its
+  place) is left too, with `not started: <forger>: its relay <relay> stays stopped beside
+  <indexer>`; a token with no relay keeps its forger, which links to a relay elsewhere. No start
+  waits for an indexer's sync, which an indexer does not serve.
 - **Passphrases.** `start all` and `restart all` start a role with the command line its supervisor
   recorded, or its unit's. A forger or a core with sealed keys that recorded no `--passphrase-file`
   needs `--passphrase-file PATH`; a relay or an indexer with a sealed node key needs
@@ -2262,6 +2265,20 @@ heartwood update --network testnet --reinstall             download, check and i
     or replaced since it started, a file in a directory of the system's package manager (`/usr/bin`,
     `/bin` and the like) and a directory you cannot write to are refused.
 
+**An indexer: before the update to index schema 8.** The updater checks each chain store
+(`<data>/database/blockchain.db`), never an indexer's index (`<data>/indexer/index.sqlite`), and the
+updater that installs a release is the one already installed. A release that reads index schema 8 (9
+with sealed history) refuses an index of an earlier version at the indexer's start, and nothing
+names it before. On a host with an indexer, before the update to such a release from one that
+writes an earlier schema (`v0.2.0-testnet.1` writes schema 6): stop the indexer
+(`heartwood indexer stop --token <token> --network <network>`), delete `<data>/indexer` and
+`<data>/database` of the indexer's instance and nothing else, then run `heartwood update`. The
+indexer's next start rebuilds its history from its relay. `<data>` is the data directory of the
+indexer's instance (section 4; `heartwood env paths --token <token> --network <network>` prints
+it). Do this for an indexer whose token is its own, so that no relay, core or forger shares that
+directory: the directories of an instance do not depend on its role, and a relay or core of the
+same token keeps its store in the same `<data>/database`.
+
 Then it prints `update <installed> -> <tag> (signed by the primary release key)`, the processes that
 use the binary and that it will not restart (`also uses this binary, not restarted: pid ...`), and
 `restart: <names>`, and asks `go on?` unless `--yes` or `--force` is given. Without a terminal and
@@ -2269,10 +2286,13 @@ without `--yes` it changes nothing (`no terminal to confirm on: pass --yes`).
 
 **Which roles it restarts.** For the selected tokens, `--restart` includes stopped roles known
 from a supervisor record or service unit. It uses the same relay and core selection as
-`start all --forger`. If the installed release is already current, it starts only stopped roles.
+`start all --forger`, and prints that plan's notes: each stopped role it leaves so, and why (such as
+`not started: <forger>: its relay <relay> stays stopped beside <indexer>`). If the installed release
+is already current, it starts only stopped roles.
 **Check that no other machine is forging with the same keys before using this flag.**
 
 The individual `--restart-<role>` flags and the interactive questions select running roles only.
+A role flag also restarts its running role when the installed release is already current.
 Choosing a relay or core also restarts its own running forger. Unselected stopped forgers stay
 stopped. Without a restart flag, the terminal asks about each running instance separately.
 With `--yes` alone or with `--no-restart`, the updater restarts nothing.
@@ -2296,7 +2316,10 @@ mode 0755) and synced; the old file is kept as `heartwood.prev` in the same dire
 so a process still running from it is untouched, or a copy). All profiles using this binary share
 `<binary>.d/update/installed.json`, which records the installed tag, the previous tag, the SHA-256
 of both files and the time. The updater then renames the new file over the path. If preparation
-fails before that rename, the earlier rollback file and record stay available. Unit files that
+fails before that rename, the earlier rollback file and record stay available; after it, they are
+kept aside (`.heartwood.saved.<pid>`) until the run ends, and a failed restart that puts
+`heartwood.prev` back puts them back too, so `heartwood update --rollback` then still brings back
+the release before. Unit files that
 name the path need no change. An update stopped before its end (a kill, a power loss) can leave
 temporary files named after its process beside the binary (`.heartwood.new.<pid>`,
 `.heartwood.prev.<pid>`, `.heartwood.saved.<pid>` and the like). The next `heartwood update`

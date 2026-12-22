@@ -19,7 +19,8 @@
 //!   run together. When more than one has state and none runs, `start all` takes the one that stands
 //!   (it has a unit, or its last run did not end `errored`) when only one does, else the one started
 //!   last; with no start time for any it refuses. A role that cannot run beside the one taken (or
-//!   the one running) is said and left: a split forger beside a core, the others of the three.
+//!   the one running) is said and left: a split forger beside a core, the others of the three, and
+//!   a forger whose relay stays stopped beside an indexer. No plan waits for an indexer's sync.
 //! - Every start is checked before any role is stopped or started ([`Lifecycle::check_start`]):
 //!   a role that runs starts again only as its own `restart` would start it ([`start_argv`]), and a
 //!   failed step ends the run, naming the roles it left stopped.
@@ -428,8 +429,9 @@ pub fn plan_stop(known: &[Known]) -> Vec<Step> {
 /// `forger`). A role that runs is said to first, and so is one left stopped,
 /// after the relay or core starts and before the wait for its sync: a forger without `forger`, and
 /// a role that cannot run beside its token's relay or core (a split forger beside a core, an
-/// indexer beside either). A running relay or core is waited for only when a forger of its token
-/// starts after it.
+/// indexer beside either), and a forger whose token's relay stays stopped beside an indexer (a
+/// token with no relay keeps its forger). A running relay or core is waited for only when a forger
+/// of its token starts after it; an indexer, which serves no sync, never.
 pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>, PlanError> {
     if forger && !wait {
         return Err(PlanError::ForgerWithoutWait);
@@ -487,6 +489,10 @@ pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>
         // The role that holds this token's chain, running or picked: what a split forger and an
         // indexer must not run beside.
         let chain = running.or(picked);
+        // A relay that neither runs nor starts here (an indexer or a core holds its place): this
+        // token's forger would have nothing to link to on this host, so it is left. A token with no
+        // relay keeps its forger, which drives a relay elsewhere.
+        let idle_relay = relay.filter(|r| !r.running && started != Some(*r));
         let mut forger_starts = false;
         let stopped = |role: Role| {
             let of = move |k: &&Known| k.instance.token == token && k.instance.role == role;
@@ -498,25 +504,32 @@ pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>
             let beside = chain
                 .filter(other)
                 .filter(|c| role == Role::Indexer || c.instance.role == Role::Core);
-            match beside {
-                Some(c) => {
+            let idle = idle_relay.zip(chain).filter(|_| role == Role::Forger);
+            match (beside, idle) {
+                (Some(c), _) => {
                     let c = c.instance.name();
                     left.push(Step::Note(format!(
                         "not started: {name}: it cannot run beside {c}"
                     )));
                 }
-                None if role == Role::Forger && !forger => {
+                (None, Some((r, c))) => {
+                    let (r, c) = (r.instance.name(), c.instance.name());
+                    let why = format!("its relay {r} stays stopped beside {c}");
+                    left.push(Step::Note(format!("not started: {name}: {why}")));
+                }
+                (None, None) if role == Role::Forger && !forger => {
                     let why = "pass --forger to start it";
                     left.push(Step::Note(format!("forger not started: {name}: {why}")));
                 }
-                None if role == Role::Forger => {
+                (None, None) if role == Role::Forger => {
                     forgers.push(Step::Start(k.instance.clone()));
                     forger_starts = true;
                 }
-                None => indexers.push(Step::Start(k.instance.clone())),
+                (None, None) => indexers.push(Step::Start(k.instance.clone())),
             }
         }
-        let synced = started.or(running.filter(|_| forger_starts));
+        // Only a relay or a core serves the sync a forger waits for; never an indexer.
+        let synced = started.or(running.filter(|k| forger_starts && serves_chain(k.instance.role)));
         if let Some(chain) = synced.filter(|_| wait) {
             waits.push(Step::WaitSynced(chain.instance.clone()));
         }
