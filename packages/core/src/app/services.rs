@@ -136,7 +136,7 @@ pub struct Links {
     /// Whether the node has applied a block that a peer served or posted (the node's own
     /// forger's blocks are not one).
     pub outside_applied: AtomicBool,
-    /// When the node first reported itself synced, in milliseconds since the Unix epoch.
+    /// When the node first reported itself synced, on the node's monotonic clock.
     pub first_synced: OnceLock<i64>,
     /// The blockchain's wake-up: the forger asks for it, the node thread waits on it.
     pub wakeup: Notify,
@@ -903,7 +903,7 @@ where
     }
 
     fn record_violation(&self, ip: IpAddr, violation: Violation) {
-        let (repository, now) = (&self.repository, self.clock.now_ms());
+        let (repository, now) = (&self.repository, self.clock.monotonic_ms());
         match (repository.get(ip)).or_else(|| repository.get_pending(ip)) {
             Some(peer) => scoring::record(&peer, violation, now),
             // An address that is no peer yet keeps the violation in the repository, so it is not
@@ -913,7 +913,7 @@ where
     }
 
     fn record_hello_refusal(&self, ip: IpAddr, code: &'static str) {
-        let now = self.clock.now_ms();
+        let now = self.clock.monotonic_ms();
         self.repository.note_hello_refused(ip, code, now);
     }
 

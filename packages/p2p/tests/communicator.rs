@@ -836,6 +836,25 @@ async fn a_ping_skips_ignored_and_recently_pinged_peers() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_step_of_the_wall_clock_moves_the_last_ping_neither_way() {
+    for step in [3_600_000, -3_600_000] {
+        let fixture = Fixture::new();
+        let client = &fixture.communicator;
+        let status = || Answer::Bytes(status_of(&block(10)));
+        let peer = stored(&fixture, 1);
+        let ping = |force| client.ping(&peer, Duration::from_secs(5), false, force, false);
+        fixture.transport.answer(RouteId::GetStatus, status());
+        assert!(ping(true).await.unwrap().is_some());
+        fixture.clock.step(step);
+        // Pinged a moment ago: not asked again before two minutes have passed.
+        fixture.transport.answer(RouteId::GetStatus, status());
+        assert_eq!(ping(false).await, Ok(None), "{step}");
+        fixture.clock.advance(120_000);
+        assert!(ping(false).await.unwrap().is_some(), "{step}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_ping_fails_as_the_client_names_it() {
     let fixture = Fixture::new();
     let client = &fixture.communicator;
