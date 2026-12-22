@@ -1265,3 +1265,109 @@ fn a_forger_unit_that_would_start_a_stopped_relay_is_refused_by_restart_all_befo
     let drop_ins = format!("systemctl --user show --property=DropInPaths --value {forger}");
     assert_eq!(home.calls(), [drop_ins]);
 }
+
+impl Home {
+    /// The test network's crypto files as this home's development network's, its genesis block
+    /// and exceptions stand-ins, so that a forger's signing record has a chain to be read on.
+    fn crypto(&self) {
+        let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../kernel/networks/testnet");
+        let crypto = self
+            .dir
+            .join("config")
+            .join(self.token)
+            .join("devnet/crypto");
+        fs::create_dir_all(&crypto).unwrap();
+        let network = fs::read_to_string(shipped.join("network.json")).unwrap();
+        let network = network.replace("\"testnet\"", "\"devnet\"");
+        fs::write(crypto.join("network.json"), network).unwrap();
+        fs::copy(
+            shipped.join("milestones.json"),
+            crypto.join("milestones.json"),
+        )
+        .unwrap();
+        for file in ["genesisBlock.json", "exceptions.json"] {
+            fs::write(crypto.join(file), "{}").unwrap();
+        }
+    }
+
+    /// Give the forger's signing record a file that any user may read, in the directory of each
+    /// layout, so that a forger refuses to open it; with `wide` false the files go and the empty
+    /// directories stay: a record a forger opens.
+    fn wide_record(&self, wide: bool) {
+        let forger = self.dir.join("data").join(self.token).join("devnet/forger");
+        for layout in ["signing-record-by-validator", "signing-record-by-key"] {
+            let dir = forger.join(layout);
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&dir)
+                .unwrap();
+            let file = dir.join(format!("{}.json", "00".repeat(32)));
+            let _ = fs::remove_file(&file);
+            if wide {
+                fs::write(&file, "{}").unwrap();
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+            }
+        }
+    }
+
+    /// The calls of the fake systemd that change a unit: all but the reads of its properties.
+    fn changes(&self) -> Vec<String> {
+        let calls = self.calls().into_iter();
+        calls.filter(|call| !call.contains(" show ")).collect()
+    }
+}
+
+#[test]
+fn a_unit_forger_or_core_whose_signing_record_does_not_read_is_refused_before_systemctl_acts() {
+    let mut home = Home::new("systemd-record", "u13");
+    let fake = home.fake_systemd();
+    home.crypto();
+    for role in ["relay", "forger", "core"] {
+        home.install_unit(role);
+    }
+    let (relay, forger) = (home.unit("relay"), home.unit("forger"));
+    // A relay and a forger run as their units'.
+    home.run_unsupervised("relay");
+    home.record("relay", &relay, Some("user"));
+    home.run_unsupervised("forger");
+    home.record("forger", &forger, Some("user"));
+    home.wide_record(true);
+    let wide = "its mode is 644";
+    refused(&home.run(&["forger", "restart"]), 1, wide);
+    let all = home.run(&["restart", "all"]);
+    refused(&all, 1, wide);
+    refused(&all, 1, "nothing was stopped or started");
+    assert_eq!(home.changes(), Vec::<String>::new());
+    // A record that reads restarts as before.
+    home.wide_record(false);
+    let out = home.run(&["forger", "restart"]);
+    said(&out, &format!("ran: systemctl --user restart {forger}"));
+    // A stopped forger unit is not started by `start all --forger`.
+    fs::write(fake.join("stop.pid"), home.pid("forger").to_string()).unwrap();
+    ok(&home.run(&["forger", "stop", "-q"]));
+    home.wide_record(true);
+    let start = home.run(&["start", "all", "--forger", "--sync-timeout", "1s"]);
+    refused(&start, 1, wide);
+    refused(&start, 1, "nothing was stopped or started");
+    let changed = [
+        format!("systemctl --user restart {forger}"),
+        format!("systemctl --user stop {forger}"),
+    ];
+    assert_eq!(home.changes(), changed);
+    // The core role's forger reads the same record.
+    fs::write(fake.join("stop.pid"), home.pid("relay").to_string()).unwrap();
+    ok(&home.run(&["relay", "stop", "-q"]));
+    home.run_unsupervised("core");
+    home.record("core", &home.unit("core"), Some("user"));
+    let before = home.changes();
+    refused(&home.run(&["core", "restart"]), 1, wide);
+    refused(&home.run(&["restart", "all"]), 1, wide);
+    assert_eq!(home.changes(), before);
+    home.wide_record(false);
+    let out = home.run(&["core", "restart"]);
+    said(
+        &out,
+        &format!("ran: systemctl --user restart {}", home.unit("core")),
+    );
+}
