@@ -826,7 +826,9 @@ CHECKS=(
     # command line and .env, nothing trimmed.
     # heartwood-blockchain goes from 12,550 to 12,650 for the restore's step said every 30 seconds by a thread of its own
     # and the node's own read of the stored chain told apart from the start's check; it measures 12,629, nothing trimmed.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12650"
+    # heartwood-blockchain goes from 12,650 to 12,700 for the combined tree: with the open finality proof change it
+    # measures 12,661, nothing trimmed.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12700"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
@@ -1170,7 +1172,9 @@ CHECKS=(
     # restarting role, the attestation check past hidden sockets, a relay off loopback as a fact, the config.json named
     # by a missing network and the rotated log written last; it measures 18,939 alone and 18,974 with the start and
     # update fixes, nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:19000"
+    # heartwood-cli goes from 19,000 to 19,050 for the combined tree: with the open devnet change it measures 19,011,
+    # nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:19050"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
