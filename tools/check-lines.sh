@@ -820,7 +820,11 @@ CHECKS=(
     # measures 12,427, nothing trimmed.
     # heartwood-blockchain goes from 12,450 to 12,500 for the lines a start logs while it restores the stored chain (that
     # it starts, the replay's reason and its progress, how the state was got); it measures 12,478, nothing trimmed.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12500"
+    # heartwood-blockchain goes from 12,500 to 12,550 for the key ids of the validators a round did not seat, which the
+    # committed view keeps beside each key table on a chain by slot (an attestation of the round before is verified with
+    # them), shared while a commit adds no validator; it measures 12,507, and 12,527 with the open change to the
+    # command line and .env, nothing trimmed.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12550"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
@@ -1044,7 +1048,10 @@ CHECKS=(
     # --never-signed addresses, core run's first-start statements, the refusal that names what a forced key file write
     # drops, the forger's configuration warnings and the sealed keys opened once by the start commands; it measures
     # 13,722, nothing trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13750"
+    # heartwood-core goes from 13,750 to 13,800 for the key of a validator that waited for a seat in the round before,
+    # read from the committed view on a chain by slot; it measures 13,731, and 13,751 with the open change to the command
+    # line and .env, nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:13800"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
