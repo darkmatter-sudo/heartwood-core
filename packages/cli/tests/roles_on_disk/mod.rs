@@ -21,12 +21,20 @@ pub struct Token {
     held: Vec<(PathBuf, File)>,
 }
 
+impl Drop for Token {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
 impl Token {
-    /// The roles of `token`, in a fresh directory `test` under the target's temporary directory.
+    /// The roles of `token`, in a fresh directory for `test` under the target's temporary directory.
+    /// It carries the number of this process: `tools/test_update_plan.py` runs the test program
+    /// several times at once, and each run clears its directory again and again.
     pub fn new(test: &str, token: &str) -> Token {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join("cli-roles-on-disk")
-            .join(test);
+            .join(format!("{test}-{}", std::process::id()));
         let paths = Paths {
             config: root.join("config"),
             data: root.join("data"),
