@@ -89,10 +89,7 @@ impl EvidenceChecks {
     /// its next evidence is not verified. The node's own evidence is never limited.
     pub(crate) fn budget_spent(&mut self, source: Source, height: u32, round: u32) -> bool {
         self.at(height, round);
-        match source {
-            Source::Local => false,
-            Source::Peer(peer) => self.failed.spent(&peer, EVIDENCE_CHECK_BUDGET),
-        }
+        matches!(source, Source::Peer(peer) if self.failed.spent(&peer, EVIDENCE_CHECK_BUDGET))
     }
 
     /// A verification of evidence from `source` failed.

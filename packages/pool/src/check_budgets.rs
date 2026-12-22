@@ -4,7 +4,7 @@
 //! verified first (`docs/spec/operations.md` section 3). They are rules of the pool, not of a block.
 
 use std::collections::BTreeMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
 /// How many evidence verifications of one peer may fail at one block before the pool answers that
 /// peer's next evidence `view_unavailable` (`Retry`) without verifying it.
@@ -43,10 +43,7 @@ pub enum Source {
 /// scores of the p2p server count a source the same way.
 fn source_key(peer: IpAddr) -> IpAddr {
     match peer.to_canonical() {
-        IpAddr::V6(v6) => {
-            let [a, b, c, d, ..] = v6.segments();
-            IpAddr::from([a, b, c, d, 0, 0, 0, 0])
-        }
+        IpAddr::V6(v6) => Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64)).into(),
         v4 => v4,
     }
 }
@@ -58,10 +55,8 @@ pub(crate) struct PeerCounts(BTreeMap<IpAddr, usize>);
 impl PeerCounts {
     /// Whether `peer` has used `limit`, or cannot be counted any more.
     pub(crate) fn spent(&self, peer: &IpAddr, limit: usize) -> bool {
-        match self.0.get(&source_key(*peer)) {
-            Some(count) => *count >= limit,
-            None => self.0.len() >= PEERS_KEPT,
-        }
+        let count = self.0.get(&source_key(*peer));
+        count.map_or(self.0.len() >= PEERS_KEPT, |count| *count >= limit)
     }
 
     /// One more for `peer`.
