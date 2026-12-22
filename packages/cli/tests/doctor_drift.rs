@@ -572,6 +572,8 @@ const FORGER_NOT_READ: &[&str] = &[
     "The relay's round names no id for its last block",
     // A relay that does not allow forging: the debug line of each attempt is the one read.
     "does not allow forging now",
+    // The same relay passed over at the slot check, told once for each run.
+    "is passed over: its network state does not allow forging",
     "showed its latest block at height",
 ];
 

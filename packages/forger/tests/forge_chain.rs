@@ -41,7 +41,7 @@ use heartwood_forger::errors::RelayError;
 use heartwood_forger::first_start::{self, FirstStartRefusal};
 use heartwood_forger::forger_service::{
     AttemptEnd, FirstStart, ForgeValidator, ForgerParts, ForgerService, NeverSigned, SignFailure,
-    ValidatorKey,
+    ValidatorKey, scheduled_producer,
 };
 use heartwood_forger::restart::{self, ChainFacts, ConfirmError, RestartRefusal, Skip};
 use heartwood_forger::seams::{
@@ -1986,6 +1986,258 @@ async fn a_relay_that_does_not_allow_forging_is_passed_over_and_each_slot_keeps_
     assert_eq!(by_slot.len(), on_second.len());
     let told = lines_with(&lines, "does not allow forging now");
     assert_eq!(told.len(), 1, "{:?}", lines_with(&lines, "allow forging"));
+}
+
+/// A forger's relays as the client holds them, the first cut off from the network: it answers, but
+/// it counts no validator online, so it never allows forging, and its round lists the order of its
+/// own tip turned by `cut_off` places (0: the live order). The second relay is the live chain. A
+/// selection takes the first relay that is not passed over, else the first one passed over; a
+/// pass-over lasts 30 s. With no cut-off relay the live one is the forger's only relay.
+struct CutOffLink {
+    live: Arc<ChainRelay>,
+    clock: Arc<dyn Clock>,
+    cut_off: Option<usize>,
+    using: std::sync::atomic::AtomicUsize,
+    demoted: Mutex<[Option<tokio::time::Instant>; 2]>,
+    passed_over: AtomicU64,
+    /// For each network state read: the relay read and the clock's time.
+    state_reads: Mutex<Vec<(usize, i64)>>,
+}
+
+impl CutOffLink {
+    fn count(&self) -> usize {
+        1 + usize::from(self.cut_off.is_some())
+    }
+
+    fn on_cut_off(&self) -> bool {
+        self.cut_off.is_some() && self.using.load(Ordering::SeqCst) == 0
+    }
+
+    fn select(&self) {
+        let now = tokio::time::Instant::now();
+        let demoted = *self.demoted.lock().unwrap();
+        let ready =
+            (0..self.count()).find(|relay| demoted[*relay].is_none_or(|until| now >= until));
+        self.using.store(ready.unwrap_or(0), Ordering::SeqCst);
+    }
+}
+
+impl RelayLink for CutOffLink {
+    async fn get_round(&self) -> Result<CurrentRound, RelayError> {
+        self.select();
+        let mut round = self.live.get_round().await?;
+        if let Some(turn) = self.cut_off.filter(|_| self.on_cut_off()) {
+            round.validators.rotate_left(turn);
+            round.all_validators.clone_from(&round.validators);
+            let slot = u64::try_from(round.timestamp).unwrap() / 8;
+            round.current_forger = scheduled_producer(&round.validators, slot).cloned();
+            round.next_forger = scheduled_producer(&round.validators, slot + 1).cloned();
+        }
+        Ok(round)
+    }
+
+    async fn get_slot_number(
+        &self,
+        at: Option<i64>,
+        deadline: Deadline,
+    ) -> Result<i64, RelayError> {
+        self.select();
+        self.live.get_slot_number(at, deadline).await
+    }
+
+    async fn get_network_state(
+        &self,
+        log: bool,
+        deadline: Deadline,
+    ) -> Result<NetworkState, RelayError> {
+        let read = (self.using.load(Ordering::SeqCst), self.clock.now_ms());
+        self.state_reads.lock().unwrap().push(read);
+        let mut state = self.live.get_network_state(log, deadline).await?;
+        if self.on_cut_off() {
+            state.quorum_details = QuorumDetails::default();
+        }
+        Ok(state)
+    }
+
+    async fn get_status(&self, deadline: Deadline) -> Result<StatusReply, RelayError> {
+        self.live.get_status(deadline).await
+    }
+
+    async fn get_transactions(
+        &self,
+        deadline: Deadline,
+    ) -> Result<Option<ForgingTransactions>, RelayError> {
+        self.live.get_transactions(deadline).await
+    }
+
+    async fn get_own_latest(&self, who: &Address, deadline: Deadline) -> Result<u32, RelayError> {
+        self.live.get_own_latest(who, deadline).await
+    }
+
+    async fn broadcast_block(&self, bytes: &[u8], deadline: Deadline) {
+        // A block sent to the cut-off relay does not reach the network.
+        if !self.on_cut_off() {
+            self.live.broadcast_block(bytes, deadline).await;
+        }
+    }
+
+    async fn sync_with_network(&self) -> Result<(), RelayError> {
+        self.select();
+        Ok(())
+    }
+
+    async fn emit_event(&self, _event: ForgerEvent) {}
+
+    fn pass_over(&self) {
+        self.passed_over.fetch_add(1, Ordering::SeqCst);
+        let until = tokio::time::Instant::now() + Duration::from_secs(30);
+        self.demoted.lock().unwrap()[self.using.load(Ordering::SeqCst)] = Some(until);
+    }
+
+    fn relay_name(&self) -> Option<String> {
+        Some(format!(
+            "relay-{}.test:6002",
+            self.using.load(Ordering::SeqCst)
+        ))
+    }
+
+    fn relays(&self) -> usize {
+        self.count()
+    }
+
+    fn dispose(&self) {}
+}
+
+/// The own slots of the validator a forger holds among twelve seats, as their remainder by 12.
+const OWN_SLOT: i64 = 4;
+
+/// Twelve seats, one of them held by the forger (the validator of slot 4, so of every slot 12
+/// after), its relays a [`CutOffLink`], and ten rounds of 8 s slots: the link and the live relay.
+async fn ten_rounds_beside(
+    cut_off: Option<usize>,
+    name: &str,
+) -> (Arc<CutOffLink>, Arc<ChainRelay>) {
+    let net = Arc::new(Net::new(12, 2, Limits::default()));
+    let clock: Arc<dyn Clock> = Arc::new(LoopClock {
+        base_ms: 8_100,
+        start: tokio::time::Instant::now(),
+    });
+    let live = ChainRelay::with_clock(&net, clock.clone());
+    let wallet = live.round_ahead(3).current_forger.expect("a forger");
+    let ours = wallet.address(Hrp::Tice).expect("an address");
+    let index = (net.validators.iter())
+        .position(|v| v.account.address == ours)
+        .expect("a seat");
+    let link = Arc::new(CutOffLink {
+        live: live.clone(),
+        clock: clock.clone(),
+        cut_off,
+        using: std::sync::atomic::AtomicUsize::new(0),
+        demoted: Mutex::default(),
+        passed_over: AtomicU64::new(0),
+        state_reads: Mutex::default(),
+    });
+    let scratch = Scratch::new(name);
+    let key = NetKey {
+        net: net.clone(),
+        index,
+    };
+    let service = ForgerService::new(ForgerParts {
+        link: link.clone(),
+        chain: chain_of(&net),
+        validators: vec![ForgeValidator {
+            address: ours,
+            keys: vec![ValidatorKey::new(Arc::new(key), Schedule::new(0))],
+        }],
+        milestones: Arc::new(milestones(12, Limits::default(), 5)),
+        record: Some(open_record(&scratch, &net)),
+        clock,
+        epoch_ms: 0,
+        delay: Duration::ZERO,
+    })
+    .expect("a service");
+    service.boot().await;
+    let (trigger, shutdown) = ShutdownSignal::new();
+    {
+        let run = service.run(shutdown);
+        tokio::pin!(run);
+        tokio::select! {
+            () = &mut run => panic!("the loop ended by itself"),
+            () = tokio::time::sleep(Duration::from_secs(10 * 12 * 8)) => {}
+        }
+        trigger.trigger();
+        run.await;
+    }
+    (link, live)
+}
+
+/// Every block of the live relay is in an own slot, one for each, and the processor took them all.
+fn one_block_in_each_own_slot(live: &ChainRelay) -> usize {
+    let posted = live.posted();
+    accepted(live, posted.len());
+    let mut slots: Vec<i64> = (posted.iter())
+        .map(|bytes| i64::from(decode(bytes).0.timestamp) / 8)
+        .collect();
+    assert!(slots.iter().all(|slot| slot % 12 == OWN_SLOT), "{slots:?}");
+    slots.dedup();
+    assert_eq!(slots.len(), posted.len(), "{slots:?}");
+    posted.len()
+}
+
+/// The reporter's control: the cut-off first relay still lists today's order, so it names the
+/// right slots and is passed over in them. Ten rounds, ten blocks.
+#[tokio::test(start_paused = true)]
+async fn beside_a_cut_off_first_relay_that_lists_todays_order_every_own_slot_has_its_block() {
+    let (link, live) = ten_rounds_beside(Some(0), "cut-off-today").await;
+    assert_eq!(one_block_in_each_own_slot(&live), 10);
+    assert!(link.passed_over.load(Ordering::SeqCst) >= 1);
+}
+
+/// The reporter's case: the cut-off first relay lists an older order, so its slots are not the
+/// live ones. Its network state is read outside the own slots too (when the loop comes to it, then
+/// once a round, never twice within 30 s) and it is passed over there, so the slot is read from
+/// the second relay. Ten rounds, ten blocks.
+#[tokio::test(start_paused = true)]
+async fn beside_a_cut_off_first_relay_that_lists_an_older_order_every_own_slot_has_its_block() {
+    let lines = capture_lines();
+    let (link, live) = ten_rounds_beside(Some(6), "cut-off-older").await;
+    assert_eq!(one_block_in_each_own_slot(&live), 10);
+    // The operator is told once that the first relay is passed over.
+    let told = lines_with(
+        &lines,
+        "is passed over: its network state does not allow forging",
+    );
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("relay-0.test:6002"), "{told:?}");
+    assert!(link.passed_over.load(Ordering::SeqCst) >= 1);
+    // Outside the own slots each relay is read at most once in 30 s.
+    let reads = link.state_reads.lock().unwrap().clone();
+    for relay in 0..2 {
+        let times: Vec<i64> = (reads.iter())
+            .filter(|(read, at)| *read == relay && (at / 8_000) % 12 != OWN_SLOT)
+            .map(|(_, at)| *at)
+            .collect();
+        assert!(!times.is_empty(), "relay {relay}: {reads:?}");
+        assert!(
+            times.windows(2).all(|pair| pair[1] - pair[0] >= 30_000),
+            "relay {relay}: {times:?}"
+        );
+    }
+}
+
+/// With one relay nothing changes: its network state is read in the own slots alone, as before,
+/// it is never passed over, and every own slot has its block.
+#[tokio::test(start_paused = true)]
+async fn with_one_relay_its_network_state_is_read_in_the_own_slots_alone() {
+    let (link, live) = ten_rounds_beside(None, "one-relay").await;
+    assert_eq!(one_block_in_each_own_slot(&live), 10);
+    assert_eq!(link.passed_over.load(Ordering::SeqCst), 0);
+    let reads = link.state_reads.lock().unwrap().clone();
+    assert!(!reads.is_empty());
+    assert!(
+        reads.iter().all(|(_, at)| (at / 8_000) % 12 == OWN_SLOT),
+        "{reads:?}"
+    );
 }
 
 /// On a chain whose rounds are counted by height the round is the relay's word, but it cannot be
