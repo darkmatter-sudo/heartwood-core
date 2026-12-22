@@ -14,6 +14,10 @@ use heartwood_cli::lifecycle::{
 };
 use heartwood_cli::process::Stopped;
 use heartwood_cli::seams::{Instance, Role, StatusRow, SupervisedStatus};
+use heartwood_cli::update_run::{Restart, chosen_noted, plan};
+
+mod roles_on_disk;
+use roles_on_disk::Token;
 
 fn instance(token: &str, role: Role) -> Instance {
     let flags = InstanceFlags {
@@ -30,6 +34,7 @@ fn known(token: &str, role: Role, running: bool, started: Option<i64>) -> Known 
         running,
         started_at_ms: started,
         standing: true,
+        holds: Vec::new(),
     }
 }
 
@@ -477,54 +482,73 @@ fn start_all_takes_the_indexer_that_ran_after_its_tokens_relay_or_core() {
     );
 }
 
+/// `start all --forger` and `update --restart` over the roles of `token` as a command reads them
+/// ([`roles_on_disk::Token::known`]): the acts of the start plan with its notes, and the roles the
+/// restart starts with its notes.
+fn start_and_restart(token: &Token) -> (Vec<Step>, Vec<String>, Vec<Step>, Vec<String>) {
+    let known = token.known();
+    let steps = plan_start(&known, true, true).unwrap();
+    let all = Restart {
+        all: true,
+        roles: vec![],
+    };
+    let (chosen, notes) = chosen_noted(&known, &all).unwrap();
+    let starts = plan(&known, &chosen).into_iter();
+    let starts = starts.filter(|s| matches!(s, Step::Start(_) | Step::WaitSynced(_)));
+    (acts_of(&steps), notes_of(&steps), starts.collect(), notes)
+}
+
 #[test]
 fn a_forger_is_left_while_an_indexer_holds_its_relays_place_and_no_indexer_is_waited_for() {
-    let t = "heartwood";
+    let mut t = Token::new("indexer-holds-relay", "ixheld");
     let (relay, forger, indexer) = (
-        name(t, Role::Relay),
-        name(t, Role::Forger),
-        name(t, Role::Indexer),
+        t.of(Role::Relay).clone(),
+        t.of(Role::Forger).clone(),
+        t.of(Role::Indexer).clone(),
     );
-    let left = format!("not started: {forger}: its relay {relay} stays stopped beside {indexer}");
+    let (r, f, i) = (relay.name(), forger.name(), indexer.name());
+    let left = format!("not started: {f}: its relay {r} stays stopped beside {i}");
     // All stopped, the indexer started last: the indexer, and the forger left with a note.
-    let roles = [
-        known(t, Role::Relay, false, Some(1)),
-        known(t, Role::Forger, false, Some(2)),
-        known(t, Role::Indexer, false, Some(3)),
-    ];
-    let steps = plan_start(&roles, true, true).unwrap();
-    assert_eq!(acts_of(&steps), [Step::Start(instance(t, Role::Indexer))]);
-    assert!(notes_of(&steps).contains(&left), "{steps:?}");
-    // The indexer runs: nothing starts, and its sync, which it does not serve, is not waited for.
-    let roles = [
-        known(t, Role::Relay, false, Some(1)),
-        known(t, Role::Forger, false, Some(2)),
-        known(t, Role::Indexer, true, Some(3)),
-    ];
-    let steps = plan_start(&roles, true, true).unwrap();
-    assert_eq!(acts_of(&steps), []);
-    assert!(notes_of(&steps).contains(&left), "{steps:?}");
+    t.ran(Role::Relay, 1, true);
+    t.ran(Role::Forger, 2, true);
+    t.ran(Role::Indexer, 3, true);
+    let (acts, notes, starts, said) = start_and_restart(&t);
+    assert_eq!(acts, [Step::Start(indexer.clone())]);
+    assert!(notes.contains(&left), "{notes:?}");
+    assert_eq!(starts, [Step::Start(indexer.clone())]);
+    assert!(said.contains(&left), "{said:?}");
+    // The indexer runs and holds its relay's lock, so the relay reads as running and is no role
+    // of its own: still the forger is left, with the note, and no indexer's sync is waited for.
+    t.runs(Role::Indexer);
+    let (acts, notes, starts, said) = start_and_restart(&t);
+    assert_eq!(acts, []);
+    assert!(notes.contains(&left), "{notes:?}");
+    assert_eq!(starts, [Step::Start(indexer.clone())]);
+    assert!(said.contains(&left), "{said:?}");
     // A token without a relay keeps its forger, which drives a relay elsewhere, with no wait.
-    let roles = [
-        known(t, Role::Forger, false, Some(2)),
-        known(t, Role::Indexer, true, Some(3)),
-    ];
-    let steps = plan_start(&roles, true, true).unwrap();
-    assert_eq!(acts_of(&steps), [Step::Start(instance(t, Role::Forger))]);
-    // Control: the relay started last is started, waited for, then the forger.
-    let roles = [
-        known(t, Role::Relay, false, Some(3)),
-        known(t, Role::Forger, false, Some(2)),
-        known(t, Role::Indexer, false, Some(1)),
-    ];
+    t.stop_all();
+    t.clear();
+    t.ran(Role::Forger, 2, true);
+    t.ran(Role::Indexer, 3, true);
+    t.runs(Role::Indexer);
+    let (acts, _, starts, _) = start_and_restart(&t);
+    assert_eq!(acts, [Step::Start(forger.clone())]);
     assert_eq!(
-        acts_of(&plan_start(&roles, true, true).unwrap()),
-        [
-            Step::Start(instance(t, Role::Relay)),
-            Step::WaitSynced(instance(t, Role::Relay)),
-            Step::Start(instance(t, Role::Forger)),
-        ]
+        starts,
+        [Step::Start(indexer.clone()), Step::Start(forger.clone())]
     );
+    // Control: the relay started last is started, waited for, then the forger.
+    t.stop_all();
+    t.ran(Role::Relay, 3, true);
+    t.ran(Role::Indexer, 1, true);
+    let started = [
+        Step::Start(relay.clone()),
+        Step::WaitSynced(relay.clone()),
+        Step::Start(forger.clone()),
+    ];
+    let (acts, _, starts, _) = start_and_restart(&t);
+    assert_eq!(acts, started);
+    assert_eq!(starts, started);
 }
 
 #[test]

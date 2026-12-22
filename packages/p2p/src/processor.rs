@@ -281,7 +281,7 @@ where
             && ip::is_whitelisted(&config.whitelist, &peer.ip)
             && !ip::is_blacklisted(&config.blacklist, &peer.ip)
             && self.room(address, &known, options) != Room::None
-            && !repository.has_violation(address, parts.clock.now_ms())
+            && !repository.has_violation(address, parts.clock.monotonic_ms())
             && (self.conflicts.as_ref()).is_none_or(|c| c.takes_from(address))
     }
 

@@ -3,7 +3,8 @@
 //!
 //! - **Which roles.** `--restart` includes compatible stopped roles, as in `start all --forger`,
 //!   and the notes of that plan say each stopped role it leaves so ([`chosen_noted`]).
-//!   Role flags and interactive choices apply to running roles only.
+//!   Role flags and interactive choices apply to running roles only; on the release already
+//!   installed, a role flag only to one that runs an earlier build ([`chosen_older`]).
 //!   A chosen relay or core takes with it the running forger of its node (its token on its
 //!   network), which stops before it and starts after its sync; a forger chosen without its relay or
 //!   core starts again only once that running relay or core is synced ([`plan`]).
@@ -83,6 +84,45 @@ pub fn chosen_noted(
         _ => None,
     });
     Ok((eligible, notes.collect()))
+}
+
+/// Whether the running `instance` runs an earlier build than this one, by the test of the doctor's
+/// `version.installed`: the version its process table row shows ([`process::status`]: the one its
+/// supervisor recorded, or `older` for a node started before its file was replaced) against this
+/// build's. `None` when the row shows no version.
+pub fn runs_older(instance: &Instance) -> Option<bool> {
+    let row = process::status(instance).ok()?;
+    match row.version.as_str() {
+        crate::seams::OLDER => Some(true),
+        "unknown" | "" => None,
+        version => Some(version != crate::supervisor::VERSION),
+    }
+}
+
+/// On the release already installed, what the role flags `roles` restart: [`chosen_by`] of the
+/// running roles they name that run an earlier build (`older`, [`runs_older`]), and a line for each
+/// named role left running so. A role that runs the installed release is never stopped.
+pub fn chosen_older(
+    known: &[Known],
+    roles: &[Role],
+    older: impl Fn(&Instance) -> Option<bool>,
+) -> (Vec<Known>, Vec<String>) {
+    let mut notes = Vec::new();
+    let chosen = chosen_by(known, |i| {
+        let name = i.name();
+        match roles.contains(&i.role).then(|| older(i)) {
+            Some(Some(true)) => return true,
+            Some(Some(false)) => notes.push(format!(
+                "not restarted: {name}: it already runs the installed release"
+            )),
+            Some(None) => notes.push(format!(
+                "not restarted: {name}: which release it runs cannot be read; restart it if it runs an earlier one"
+            )),
+            None => {}
+        }
+        false
+    });
+    (chosen, notes)
 }
 
 /// Ask about each running instance separately. The same forger dependency applies as for
@@ -435,7 +475,8 @@ pub fn exec_start(unit: &str) -> Option<Vec<String>> {
         .map(words)
 }
 
-/// The words of an `ExecStart=` value, unquoted as [`exec_start`] says.
+/// The words of an `ExecStart=` value, unquoted as [`exec_start`] says, a space or a tab between
+/// two words, as systemd splits them.
 fn words(line: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut chars = line.trim().chars().peekable();
@@ -448,7 +489,7 @@ fn words(line: &str) -> Vec<String> {
         while let Some(c) = chars.next() {
             match c {
                 '"' if quoted => break,
-                ' ' if !quoted => break,
+                ' ' | '\t' if !quoted => break,
                 '\\' if quoted => word.extend(chars.next()),
                 '%' | '$' if chars.peek() == Some(&c) => {
                     chars.next();
@@ -460,9 +501,7 @@ fn words(line: &str) -> Vec<String> {
         if quoted || !word.is_empty() {
             words.push(word);
         }
-        while chars.peek() == Some(&' ') {
-            chars.next();
-        }
+        while chars.next_if(|c| matches!(c, ' ' | '\t')).is_some() {}
     }
     words
 }

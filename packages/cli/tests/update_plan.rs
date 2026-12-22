@@ -14,15 +14,18 @@ use std::time::Duration;
 
 use heartwood_cli::errors::ProcessError;
 use heartwood_cli::instance::{InstanceFlags, resolve};
-use heartwood_cli::lifecycle::{Known, Lifecycle, Step, plan_start, without_held};
+use heartwood_cli::lifecycle::{Known, Lifecycle, Step, plan_start};
 use heartwood_cli::process::Stopped;
 use heartwood_cli::seams::{Instance, Role, StatusRow, SupervisedStatus};
 use heartwood_cli::supervisor::manager::Scope;
 use heartwood_cli::systemctl::{UnitNode, unit_wants};
 use heartwood_cli::update_run::{
-    Mark, Restart, UpdateOps, check_program, chosen_by, chosen_noted, exec_start, execute,
-    forger_start_command, plan, started_after, unit_exec_start, users_of,
+    Mark, Restart, UpdateOps, check_program, chosen_by, chosen_noted, chosen_older, exec_start,
+    execute, forger_start_command, plan, started_after, unit_exec_start, users_of,
 };
+
+mod roles_on_disk;
+use roles_on_disk::Token;
 
 fn instance(token: &str, role: Role) -> Instance {
     let flags = InstanceFlags {
@@ -39,6 +42,7 @@ fn known(token: &str, role: Role, running: bool) -> Known {
         running,
         started_at_ms: Some(1),
         standing: true,
+        holds: Vec::new(),
     }
 }
 
@@ -826,6 +830,32 @@ fn the_wants_lines_are_read_from_the_unit_file_and_its_drop_ins() {
 }
 
 #[test]
+fn a_unit_folded_with_tab_indented_lines_reads_as_the_same_unit_folded_with_spaces() {
+    let dir = Scratch::new("unit-tabs");
+    let file = dir.0.join("heartwood-devnet-relay.service");
+    let run = [
+        "/srv/bin/heartwood",
+        "relay",
+        "run",
+        "--token",
+        "t",
+        "--network",
+        "devnet",
+    ];
+    let spaces =
+        "ExecStart=/srv/bin/heartwood relay run \\\n    --token t \\\n    --network devnet";
+    for spelling in [
+        spaces.to_owned(),
+        spaces.replace("    ", "\t"),
+        "ExecStart=/srv/bin/heartwood\trelay run\t\t--token t --network devnet".to_owned(),
+    ] {
+        fs::write(&file, format!("[Service]\n{spelling}\n")).unwrap();
+        let read = unit_exec_start(&file, &[]);
+        assert_eq!(read, Ok(run.map(String::from).to_vec()), "{spelling:?}");
+    }
+}
+
+#[test]
 fn unit_lines_are_read_as_systemd_reads_them_spaces_around_the_equals_and_folded_lines() {
     let dir = Scratch::new("unit-spellings");
     let file = dir.0.join("heartwood-devnet-relay.service");
@@ -1198,10 +1228,14 @@ fn orders(n: usize) -> Vec<Vec<i64>> {
     all
 }
 
+/// One role of a token in [`every_token`]: whether it runs, when it started, and whether it
+/// stands (its last run did not end `errored`).
+type Spec = (Role, bool, i64, bool);
+
 /// Every combination of one token's relay, core, indexer and forger: each absent, stopped or
 /// running (at most one of the relay, core and indexer runs, as they share a lock), started in
 /// every order, each standing or not (its last run errored).
-fn every_token() -> Vec<Vec<Known>> {
+fn every_token() -> Vec<Vec<Spec>> {
     let roles = [Role::Relay, Role::Core, Role::Indexer, Role::Forger];
     let mut all = vec![];
     for states in 0..81u32 {
@@ -1219,21 +1253,25 @@ fn every_token() -> Vec<Vec<Known>> {
             .flat_map(|order| (0..1u32 << present.len()).map(move |standing| (order, standing)))
         {
             let roles = present.iter().zip(order).enumerate();
-            let roles = roles.map(|(i, (&(role, running), &at))| Known {
-                started_at_ms: Some(at),
-                standing: standing >> i & 1 == 1,
-                ..known("t", role, running)
-            });
+            let roles = roles
+                .map(|(i, (&(role, running), &at))| (role, running, at, standing >> i & 1 == 1));
             all.push(roles.collect());
         }
     }
     all
 }
 
-/// The rules over one plan of `roles`: no wait for an indexer's sync; a forger that did not run
-/// starts only after its token's relay is synced, unless the token has no relay (it then drives a
-/// relay elsewhere), and never beside a core; a stopped forger not started is named in `notes`.
-fn check_rules(roles: &[Known], steps: &[Step], notes: &[String], what: &str) {
+/// The rules over one plan of `roles` (as a command reads them) of a token that has a relay of its
+/// own when `relay` is given: no wait for an indexer's sync; a forger that did not run starts only
+/// after its token's relay is synced, unless the token has no relay (it then drives a relay
+/// elsewhere), and never beside a core; a stopped forger not started is named in `notes`.
+fn check_rules(
+    roles: &[Known],
+    relay: Option<&Instance>,
+    steps: &[Step],
+    notes: &[String],
+    what: &str,
+) {
     let of = |role| roles.iter().find(|k| k.instance.role == role);
     let at = |step: &Step| steps.iter().position(|s| s == step);
     for step in steps {
@@ -1254,8 +1292,8 @@ fn check_rules(roles: &[Known], steps: &[Step], notes: &[String], what: &str) {
         );
         return;
     };
-    if let Some(relay) = of(Role::Relay) {
-        let wait = at(&Step::WaitSynced(relay.instance.clone()));
+    if let Some(relay) = relay {
+        let wait = at(&Step::WaitSynced(relay.clone()));
         let waited = wait.is_some_and(|w| w < start);
         assert!(
             waited,
@@ -1276,8 +1314,23 @@ fn over_every_combination_of_a_tokens_roles_a_forger_waits_for_its_relay_and_no_
  {
     let tokens = every_token();
     assert_eq!(tokens.len(), 4313);
-    for roles in &tokens {
-        let roles = &without_held(roles);
+    let mut token = Token::new("every-combination", "every");
+    for specs in &tokens {
+        // The token on disk, read as `start all` and `update` read it: a running indexer or core
+        // holds its relay's lock, so that relay reads as running and is no role of its own.
+        token.stop_all();
+        token.clear();
+        for &(role, _, at, standing) in specs {
+            token.ran(role, at, standing);
+        }
+        for &(role, running, ..) in specs {
+            if running {
+                token.runs(role);
+            }
+        }
+        let roles = &token.known();
+        let has_relay = specs.iter().any(|s| s.0 == Role::Relay);
+        let relay = has_relay.then(|| token.of(Role::Relay));
         for (forger, wait) in [(false, false), (false, true), (true, true)] {
             let steps = plan_start(roles, forger, wait).unwrap();
             let notes = steps.iter().filter_map(|s| match s {
@@ -1285,12 +1338,50 @@ fn over_every_combination_of_a_tokens_roles_a_forger_waits_for_its_relay_and_no_
                 _ => None,
             });
             let notes: Vec<String> = notes.collect();
-            let what = format!("start all (forger {forger}, wait {wait})");
-            check_rules(roles, &steps, &notes, &what);
+            let what = format!("start all (forger {forger}, wait {wait}) {specs:?}");
+            check_rules(roles, relay, &steps, &notes, &what);
         }
         // `update --restart`: the plan, and the notes it prints.
         let (chosen, notes) = chosen_noted(roles, &all()).unwrap();
         let steps = plan(roles, &chosen);
-        check_rules(roles, &steps, &notes, "update --restart");
+        let what = format!("update --restart {specs:?}");
+        check_rules(roles, relay, &steps, &notes, &what);
     }
+}
+
+#[test]
+fn a_role_flag_on_the_current_release_takes_only_a_role_on_an_earlier_build_and_says_so() {
+    let roles = [
+        known("node", Role::Relay, true),
+        known("node", Role::Forger, true),
+        known("other", Role::Relay, true),
+    ];
+    let names = |chosen: &[Known]| chosen.iter().map(|k| k.instance.name()).collect::<Vec<_>>();
+    // Up to date: nothing is stopped, and each named role is said.
+    let (chosen, notes) = chosen_older(&roles, &[Role::Relay, Role::Forger], |_| Some(false));
+    assert!(chosen.is_empty(), "{chosen:?}");
+    assert_eq!(
+        notes,
+        [
+            "not restarted: node-devnet-relay: it already runs the installed release",
+            "not restarted: node-devnet-forger: it already runs the installed release",
+            "not restarted: other-devnet-relay: it already runs the installed release",
+        ]
+    );
+    // Only node's relay runs an earlier build: it is taken, with its running forger.
+    let older = |i: &Instance| Some(i.token == "node" && i.role == Role::Relay);
+    let (chosen, notes) = chosen_older(&roles, &[Role::Relay], older);
+    assert_eq!(names(&chosen), ["node-devnet-relay", "node-devnet-forger"]);
+    assert_eq!(
+        notes,
+        ["not restarted: other-devnet-relay: it already runs the installed release"]
+    );
+    // A row with no version is left, and said so; a role not named says nothing.
+    let (chosen, notes) = chosen_older(&roles, &[Role::Forger], |_| None);
+    assert!(chosen.is_empty(), "{chosen:?}");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0]
+            .starts_with("not restarted: node-devnet-forger: which release it runs cannot be read")
+    );
 }
