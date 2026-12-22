@@ -1598,10 +1598,8 @@ To fix it, do one of these:
   the host firewall, and on a home connection forward the same outside port to it. Test the port from
   another machine, not from the relay's own host. Once the port answers, the nodes the relay sends
   requests to ping it back, hold it as a peer and ask for its status, usually within minutes.
-- Or put a reachable relay first in the forger's `relays` (section 9; layout B of
-  [hardening.md](hardening.md)), so that the attestation is served from there. A forger attests
-  through the first ready relay of its list only: a reachable relay listed after this one is not
-  asked while this one is ready.
+- Or link the forger to a second relay that is reachable as well (the forger's `relays`, section 9;
+  layout B of [hardening.md](hardening.md)), so that the attestation is served from there.
 - A private relay behind sentries (above) is held as a peer by its sentries, which pass its
   attestations on; it does not warn while they ask for its status.
 

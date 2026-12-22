@@ -1271,17 +1271,22 @@ fn the_installed_and_relay_advice_says_only_what_the_doctor_can_know() {
 }
 
 /// A forger attests through the first ready relay of its list only, so the advice for a relay
-/// that no other node holds as a peer says to put a reachable relay first, not to add one.
+/// that no other node holds as a peer, the relay's own warning among it, says to list a reachable
+/// relay first, which also moves the forger's block calls to it, and not to add one.
 #[test]
-fn the_advice_for_an_unreached_relay_says_to_put_a_reachable_relay_first() {
+fn the_advice_for_an_unreached_relay_says_to_list_a_reachable_relay_first() {
+    let advice = "list a reachable relay first in the forgers' relays, which also moves their block calls to it";
     let docs = heartwood_cli::doctor::docs::docs().unwrap();
-    for id in ["net.reachable", "quorum.attestation"] {
-        let doc = docs.checks.iter().find(|doc| doc.id == id).unwrap();
-        let text = &doc.advice["unreached"];
+    let mut texts: Vec<(&str, &str)> = ["net.reachable", "quorum.attestation"]
+        .into_iter()
+        .map(|id| {
+            let doc = docs.checks.iter().find(|doc| doc.id == id).unwrap();
+            (id, doc.advice["unreached"].as_str())
+        })
+        .collect();
+    texts.push(("the relay's warning", doctor_cases::UNASKED));
+    for (id, text) in texts {
         assert!(!text.contains("as well"), "{id}: {text}");
-        assert!(
-            text.contains("first in the forgers' relays"),
-            "{id}: {text}"
-        );
+        assert!(text.contains(advice), "{id}: {text}");
     }
 }
