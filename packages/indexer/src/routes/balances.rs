@@ -83,37 +83,44 @@ fn judge(connection: &Connection, currencies: &[AskedCurrency]) -> Result<Vec<As
 }
 
 /// The assets other than ROOT that `address` holds after the block at `height`, with the balance
-/// of each (above zero), by asset id.
+/// of each (above zero), by asset id: as in `credited`, one seek on the primary key to the next
+/// asset and one to its newest row at or below the height, so the cost is the number of assets the
+/// account ever held, not the length of its history.
 fn other_assets(
     connection: &Connection,
     address: &Address,
     height: u32,
 ) -> Result<Vec<(AssetId, u128)>, ApiError> {
-    let mut statement = connection.prepare(
-        "SELECT b.asset, b.balance FROM balances b
-         WHERE b.address = ?1 AND b.height <= ?2 AND b.asset != ?3
-               AND b.height = (SELECT MAX(c.height) FROM balances c
-                               WHERE c.address = b.address AND c.asset = b.asset AND c.height <= ?2)
-         ORDER BY b.asset",
-    )?;
-    let rows = statement
-        .query_map(
-            params![
-                address.as_bytes().as_slice(),
-                i64::from(height),
-                AssetId::ROOT.as_bytes().as_slice()
-            ],
-            |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
-        )?
-        .collect::<Result<Vec<_>, _>>()?;
     let mut held = Vec::new();
-    for (asset, balance) in rows {
-        let units = u128_of(balance)?;
-        if units > 0 {
-            held.push((AssetId::from_bytes(id32(asset)?), units));
+    let mut after: Vec<u8> = Vec::new();
+    loop {
+        let next: Option<Vec<u8>> = connection
+            .query_row(
+                "SELECT asset FROM balances WHERE address = ?1 AND asset > ?2
+                 ORDER BY asset LIMIT 1",
+                params![address.as_bytes().as_slice(), after],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(asset) = next else {
+            return Ok(held);
+        };
+        if asset.as_slice() != AssetId::ROOT.as_bytes().as_slice() {
+            let newest: Option<Vec<u8>> = connection
+                .query_row(
+                    "SELECT balance FROM balances WHERE address = ?1 AND asset = ?2
+                     AND height <= ?3 ORDER BY height DESC LIMIT 1",
+                    params![address.as_bytes().as_slice(), asset, i64::from(height)],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let units = newest.map_or(Ok(0), u128_of)?;
+            if units > 0 {
+                held.push((AssetId::from_bytes(id32(asset.clone())?), units));
+            }
         }
+        after = asset;
     }
-    Ok(held)
 }
 
 /// The balance of `address` in `asset` after the block at `height`: the newest row at or below it.
@@ -475,5 +482,158 @@ mod tests {
         assert!(!credited(&connection, &address, 40).expect("a read"));
         assert!(!credited(&connection, &address, 0).expect("a read"));
         assert!(!credited(&connection, &Address::from_bytes([8; 32]), 40).expect("a read"));
+    }
+
+    /// The query of the other assets before it stepped from asset to asset: every row of the
+    /// account at or below the height, each with the newest row of its asset.
+    const OTHER_ASSETS_OF_EVERY_ROW: &str = "SELECT b.asset, b.balance FROM balances b
+         WHERE b.address = ?1 AND b.height <= ?2 AND b.asset != ?3
+               AND b.height = (SELECT MAX(c.height) FROM balances c
+                               WHERE c.address = b.address AND c.asset = b.asset AND c.height <= ?2)
+         ORDER BY b.asset";
+
+    /// A database with the schema and no rows.
+    fn empty() -> Connection {
+        let connection = Connection::open_in_memory().expect("a database");
+        connection
+            .execute_batch(crate::schema::SCHEMA)
+            .expect("the schema");
+        connection
+    }
+
+    /// The row of `address` in `asset` at `height`, of `balance`.
+    fn row(connection: &Connection, address: u8, asset: &AssetId, height: u32, balance: u128) {
+        connection
+            .execute(
+                "INSERT INTO balances (address, asset, height, balance) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    [address; 32].as_slice(),
+                    asset.as_bytes().as_slice(),
+                    i64::from(height),
+                    balance.to_be_bytes().as_slice()
+                ],
+            )
+            .expect("a row");
+    }
+
+    /// A database where account 7 has a row of ROOT and a row of asset 3 at each height from 1 to
+    /// `heights`, the balance of asset 3 being its height.
+    fn one_other_asset(heights: u32) -> Connection {
+        let connection = empty();
+        for height in 1..=heights {
+            row(&connection, 7, &AssetId::ROOT, height, 5);
+            row(
+                &connection,
+                7,
+                &AssetId::from_bytes([3; 32]),
+                height,
+                u128::from(height),
+            );
+        }
+        connection
+    }
+
+    /// The virtual machine instructions `other_assets` runs, and its answer.
+    fn other_steps(connection: &mut Connection, height: u32) -> (u64, Vec<(AssetId, u128)>) {
+        let count = Arc::new(AtomicU64::new(0));
+        let seen = Arc::clone(&count);
+        connection
+            .progress_handler(
+                1,
+                Some(move || {
+                    seen.fetch_add(1, Ordering::Relaxed);
+                    false
+                }),
+            )
+            .expect("a handler");
+        let answer =
+            other_assets(connection, &Address::from_bytes([7; 32]), height).expect("a read");
+        connection
+            .progress_handler(1, None::<fn() -> bool>)
+            .expect("a handler");
+        (count.load(Ordering::Relaxed), answer)
+    }
+
+    #[test]
+    fn the_cost_of_the_other_assets_does_not_grow_with_the_history_of_the_account() {
+        let mut short = one_other_asset(10);
+        let mut long = one_other_asset(5_000);
+        let (few, answer) = other_steps(&mut short, 10);
+        let (many, other) = other_steps(&mut long, 5_000);
+        assert_eq!(answer, vec![(AssetId::from_bytes([3; 32]), 10)]);
+        assert_eq!(other, vec![(AssetId::from_bytes([3; 32]), 5_000)]);
+        assert!(
+            many <= few + 50,
+            "{many} instructions over 5000 heights, {few} over 10"
+        );
+    }
+
+    /// The next number of a xorshift generator, from `state`: the same numbers on every run.
+    fn drawn(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    #[test]
+    fn the_other_assets_are_those_of_the_old_query_over_drawn_data() {
+        let connection = empty();
+        let assets: Vec<AssetId> = std::iter::once(AssetId::ROOT)
+            .chain([1_u8, 2, 0x80, 0xff].map(|byte| AssetId::from_bytes([byte; 32])))
+            .collect();
+        let mut state = 0x2545_f491_4f6c_dd1d;
+        // Six accounts; at each height each may get a row in each asset, of zero one time in four.
+        let mut rows: u32 = 0;
+        for height in 1..=150 {
+            for address in 0..6 {
+                for asset in &assets {
+                    if drawn(&mut state).is_multiple_of(3) {
+                        let balance = match drawn(&mut state) % 4 {
+                            0 => 0,
+                            _ => u128::from(drawn(&mut state)),
+                        };
+                        row(&connection, address, asset, height, balance);
+                        rows = rows.checked_add(1).expect("a count");
+                    }
+                }
+            }
+        }
+        assert!(rows > 1_000, "{rows} rows");
+        let mut compared: u32 = 0;
+        let mut held_some: u32 = 0;
+        let mut statement = connection
+            .prepare(OTHER_ASSETS_OF_EVERY_ROW)
+            .expect("a statement");
+        for address in 0..7_u8 {
+            for height in 0..=151 {
+                let expected: Vec<(AssetId, u128)> = statement
+                    .query_map(
+                        params![
+                            [address; 32].as_slice(),
+                            i64::from(height),
+                            AssetId::ROOT.as_bytes().as_slice()
+                        ],
+                        |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
+                    )
+                    .expect("a read")
+                    .map(|each| {
+                        let (asset, balance) = each.expect("a row");
+                        let asset = AssetId::from_bytes(id32(asset).expect("an asset"));
+                        (asset, u128_of(balance).expect("a balance"))
+                    })
+                    .filter(|(_, balance)| *balance > 0)
+                    .collect();
+                let answer = other_assets(&connection, &Address::from_bytes([address; 32]), height)
+                    .expect("a read");
+                assert_eq!(answer, expected, "account {address} at {height}");
+                compared = compared.checked_add(1).expect("a count");
+                if !answer.is_empty() {
+                    held_some = held_some.checked_add(1).expect("a count");
+                }
+            }
+        }
+        assert_eq!(compared, 7 * 152);
+        assert!(held_some > 500, "{held_some} answers with an asset");
     }
 }
