@@ -2758,11 +2758,13 @@ the round or pending for the next, of a validator that has not resigned for good
   "The relay ... does not allow forging now" for each run of such attempts. After two such attempts
   in a row it takes the next relay in its `relays` that is ready, as for a relay out of sync; with no
   other relay ready it stays. With more than one relay it also reads the relay's network state
-  outside its own slots: when it comes to a relay, then once a round, never twice within 30 seconds.
-  A relay that does not allow forging then is passed over as well, with one warning "The relay ...
-  is passed over" for each run, since a relay cut off from the network gives the forging order of
-  its own tip and would name your validator's slots wrongly. With one relay nothing changes. If too
-  few are online, check the relay's peers (as for a
+  outside its own slots: when it comes to a relay, again once 30 seconds have passed since a read at
+  which the relay did not allow forging, then once a round, never twice within 30 seconds. In its own
+  slot it leaves the network state to the attempt, which reads it itself, unless the relay did not
+  allow forging at its last read. A relay that does not allow forging then is passed over as well,
+  with one warning "The relay ... is passed over" for each run, since a relay cut off from the
+  network gives the forging order of its own tip and would name your validator's slots wrongly. With
+  one relay nothing changes. If too few are online, check the relay's peers (as for a
   relay that does not sync, above) and that your own validators' attestations are made (a validator
   that waits for a seat attests through any relay that admits its link, section 8):
   `heartwood doctor` has the `quorum.*` checks.
