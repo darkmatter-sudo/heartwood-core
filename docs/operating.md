@@ -1728,6 +1728,17 @@ IPv6 address by its /64 prefix, so all the addresses of one /64 share one counte
 100,000 clients. When it is full, a new client takes the place of the oldest window. Expired windows
 are the oldest and go first.
 
+**What one client may hold.** The API also gives each client, keyed as the rate limit keys it, a share
+of its work ([api.md](spec/api.md), section 1, Limits): one heavy request in flight among
+`/account/all-balances`, `/asset`, `/asset/list`, `/account/locks`, `/validator/voters` and
+`/finality/proof`; an eighth of `options.edge.maxInFlight` (8 of the default 64) of the requests that
+read the node or the pool at once; and 8 of the 64 submissions the node holds outstanding for the API.
+A request over a share is answered 503 `unavailable` at once, with no wait, so a wallet or explorer
+sends the heavy routes one after another. Everyone whose requests reach the API from one address (or
+one IPv6 /64) counts as one client: users behind a proxy that is not listed in `plugins.trustedProxies`
+share that proxy's one heavy request, its 8 places and its 8 submissions, as they share its rate-limit
+window. List the proxy so that the API counts each user by the address the proxy reports.
+
 **Sentries.** A relay that proves a validator's registered node key can stay private behind public
 sentry relays that carry no validator identity: see [hardening.md](hardening.md).
 

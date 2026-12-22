@@ -286,7 +286,7 @@ API.
 | `plugins.trustedProxies` | list of IP address texts | none | The addresses of the proxies in front of the node. A connection from one of them is read as the client address its `X-Forwarded-For` header reports (see `api.md`, section 8): the list is read from the right, each address that is itself a listed proxy is skipped, and the first other address is the client; a list that ends in a text that is not an address leaves the client the nearest address read. Every other connection is the client | none |
 | `options.disclosePeers` | boolean | `false` | Whether `peers` in `/network/status` lists the connected peers (`api.md`, section 8) | none |
 | `options.edge.maxConnections` | whole number, 1 to 1,000,000 | `1024` | The most connections held open at once; a further connection waits in the operating system's queue until one closes | none |
-| `options.edge.maxInFlight` | whole number, 1 to 100,000 | `64` | The most requests that read the node or the pool at once; one more is answered `unavailable` (503) | none |
+| `options.edge.maxInFlight` | whole number, 1 to 100,000 | `64` | The most requests that read the node or the pool at once; one more is answered `unavailable` (503). One client holds at most an eighth of them, rounded down, at least 1 (`api.md`, section 1) | none |
 | `options.edge.idleSeconds` | whole number, 1 to 86,400 | `30` | How long a connection may move no byte in either direction before it is closed | none |
 | `options.edge.bodySeconds` | whole number, 1 to 86,400 | `30` | How long the body of a request may take to arrive once its headers were read | none |
 
@@ -294,7 +294,9 @@ The fixed bounds of the API (the 4,194,304-byte body, the page bounds, the 40 tr
 submission) are not options; they are in `api.md`, section 1. The relay's own edge has three more
 fixed bounds: one client (an IPv4 address or an IPv6 /64 prefix) holds at most 16 connections, a
 connection lives at most 600 seconds (it is closed when it is idle between two requests after
-that), and the relay holds at most 64 MiB of request bodies in memory at once.
+that), and the relay holds at most 64 MiB of request bodies in memory at once. Its per-client shares
+of the requests in flight, of the heavy routes and of the node's submission places are in `api.md`,
+section 1.
 
 A request first reserves its declared body length up to 64 KiB, or 64 KiB if the length is unknown.
 Reservations use whole KiB, at least one, and grow as bytes arrive. Each client may hold at most

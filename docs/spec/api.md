@@ -105,9 +105,27 @@ Mesh's balance answer.
 | Request body | 4,194,304 bytes | HTTP 413, `payload_too_large` |
 | Transactions in one submission | 40 (the pool's per-request count) | `invalid_request`, refusal `submission_too_large` |
 | Requests per client address | The edge's rate limit (section 8) | HTTP 429, `rate_limited` |
+| Heavy requests per client, in flight | 1 among `/account/all-balances`, `/asset`, `/asset/list`, `/account/locks`, `/validator/voters` and `/finality/proof` | HTTP 503, `unavailable` |
+| Requests per client that read the node or the pool at once | An eighth of `options.edge.maxInFlight` (`config.md`), rounded down, at least 1: 8 of the default 64 | HTTP 503, `unavailable` |
+| Submissions per client outstanding at the relay's node | 8 of the 64 the node holds outstanding for the API | HTTP 503, `unavailable` |
 
 PROVISIONAL (api-shape): the body limit and the submission count follow the pool's configuration
 and are restated here only for the reader.
+
+The last three rows are the relay's own per-client shares; the indexer has its own (`config.md`,
+heartwood-indexer). The client is the one of the rate limit (section 8): the connection's address, or
+the address a trusted proxy reports for it, with an IPv6 address keyed by its /64 prefix. Nothing
+waits for a share: a request over one is answered `unavailable` at once, and may be sent again once
+the client's earlier request has been answered. A heavy request reads far more than a page of rows (a
+walk over many accounts, the scan of the locks of an asset or an account, the build of a proof). A
+client's second heavy request is refused while its first is in flight, after its body is read and
+before it takes a place among the requests that read the node, so a client sends these routes one
+after another, never side by side. Every request that is served, heavy or not and the cheap routes
+included, holds one of the client's places that read the node or the pool until it is answered. A submission
+(`/transaction/submit`) holds one of the node's submission places from the time it is queued until
+the node has answered it, also when the request has stopped waiting for the answer. The relay's
+buffer of request bodies has a per-client share as well (`config.md`, heartwood-api), over which a
+request is answered `unavailable` the same way.
 
 A request that has only the common fields is
 
@@ -389,7 +407,7 @@ code of the specification without a second table here.
 | 5002 | `method_not_allowed` | 405 | no | A method other than `POST` |
 | 5003 | `not_supported` | 501 | no | The route exists in Mesh or in the other process and is not served here |
 | 6000 | `internal_error` | 500 | no | A fault in the node; the cause is logged, not sent |
-| 6001 | `unavailable` | 503 | yes | The node is starting, stopping or overloaded, or the indexer cannot match its snapshot to the primary (indexer.md, section 2.16) |
+| 6001 | `unavailable` | 503 | yes | The node is starting, stopping or overloaded, the client is over one of its per-client shares (section 1, Limits), or the indexer cannot match its snapshot to the primary (indexer.md, section 2.16) |
 
 `/network/options` lists exactly this table as `allow.errors`. A response never carries an error
 that the table does not list.
