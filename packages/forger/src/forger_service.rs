@@ -11,9 +11,11 @@
 //!   the slot's attempts on their own task and check again at the slot's end. A relay's error is
 //!   logged gracefully; any other sends `forger.failed`; the next check is in 2 s. With more than
 //!   one relay, the network state of the relay in use is read at the check too, when the loop
-//!   comes to the relay and then once a round, never twice within 30 s: a relay that does not
-//!   allow forging is passed over and the round loaded again, since a relay cut off from the
-//!   network gives the forging order of its own tip, and a validator's slot there is not its slot.
+//!   comes to the relay, again while it did not allow forging at its last read, and then once a
+//!   round, never twice within 30 s: a relay that does not allow forging is passed over and the
+//!   round loaded again, since a relay cut off from the network gives the forging order of its own
+//!   tip, and a validator's slot there is not its slot. An own slot is left to the attempt, which
+//!   reads the state itself, unless the relay did not allow forging at its last read.
 //! - **An attempt**: the slot's producer from the round's forging order (the relay's current forger
 //!   must be the same validator), the relay's network state (its tip must be the round's, its
 //!   slot must have no block yet, and its quorum must allow forging), the round of the block's
@@ -529,7 +531,7 @@ struct State {
     /// Whether the run of such ends was told to the operator for a relay that does not allow it.
     gate_told: bool,
     /// The relay the slot check used last, and for each relay when the slot check last read its
-    /// network state and whether it was told that the relay does not allow forging.
+    /// network state and whether the relay did not allow forging at that read (and was told so).
     checked_relay: Option<Option<String>>,
     network_checks: Vec<(Option<String>, tokio::time::Instant, bool)>,
     first_check: Duration,
@@ -1052,7 +1054,9 @@ impl<L: RelayLink + 'static> Inner<L> {
         mut round: CurrentRound,
     ) -> Result<CurrentRound, Failure> {
         for _ in 0..self.link.relays() {
-            let Some(relay) = self.network_check_due(&round) else {
+            // A round that contradicts itself is no own slot here: its relay is read all the same.
+            let own = (self.scheduled(&round, 0)).is_ok_and(|who| self.ours(who).is_some());
+            let Some(relay) = self.network_check_due(&round, own) else {
                 break;
             };
             let height = round.last_block.height.saturating_add(1);
@@ -1085,9 +1089,12 @@ impl<L: RelayLink + 'static> Inner<L> {
     }
 
     /// The relay in use, when the slot check is to read its network state: with more than one
-    /// relay, when the loop has come to it since the last check, or a round has passed since its
-    /// state was last read, and never within [`CHECK_GAP`] of that read.
-    fn network_check_due(&self, round: &CurrentRound) -> Option<Option<String>> {
+    /// relay, when the loop has come to it since the last check, when it did not allow forging at
+    /// its last read, or when a round has passed since that read, and never within [`CHECK_GAP`]
+    /// of it.
+    /// In an own slot (`own`) the attempt reads the state itself: the check reads it there only
+    /// when the relay did not allow forging at its last read.
+    fn network_check_due(&self, round: &CurrentRound, own: bool) -> Option<Option<String>> {
         if self.link.relays() < 2 {
             return None;
         }
@@ -1100,6 +1107,10 @@ impl<L: RelayLink + 'static> Inner<L> {
         let round_time = Duration::from_secs(round_time);
         let now = tokio::time::Instant::now();
         let mut state = self.state();
+        let refused = (state.network_checks.iter()).any(|(name, .., no)| *name == relay && *no);
+        if own && !refused {
+            return None;
+        }
         let came = state.checked_relay.replace(relay.clone()) != Some(relay.clone());
         let checks = &mut state.network_checks;
         let Some(check) = checks.iter_mut().find(|(name, ..)| *name == relay) else {
@@ -1107,7 +1118,7 @@ impl<L: RelayLink + 'static> Inner<L> {
             return Some(relay);
         };
         let since = now.saturating_duration_since(check.1);
-        let due = since >= CHECK_GAP && (came || since >= round_time);
+        let due = since >= CHECK_GAP && (came || refused || since >= round_time);
         due.then(|| {
             check.1 = now;
             relay
