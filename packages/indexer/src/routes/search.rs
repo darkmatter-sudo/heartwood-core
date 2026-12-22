@@ -508,8 +508,9 @@ impl TxQuery {
         // transaction; neither goes into the search as it came.
         let memo = fields.text("memo")?;
         let long_memo = memo.is_some_and(|memo| memo.len() > MEMO_MAX_BYTES);
-        let kind = fields.text("type")?;
-        never |= kind.is_some_and(|kind| !is_operation_type(kind));
+        let asked_kind = fields.text("type")?;
+        let kind = asked_kind.filter(|kind| is_operation_type(kind));
+        never |= asked_kind.is_some() && kind.is_none();
         Ok(TxQuery {
             or,
             id,
@@ -520,7 +521,7 @@ impl TxQuery {
             account,
             asked,
             asset: None,
-            kind: kind.filter(|kind| is_operation_type(kind)).map(str::to_owned),
+            kind: kind.map(str::to_owned),
             never,
             success,
         })

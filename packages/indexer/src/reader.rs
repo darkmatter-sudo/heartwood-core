@@ -388,13 +388,15 @@ pub(crate) mod tests {
         let keys: usize = (counts.totals.keys())
             .map(|key| AsRef::<[u8]>::as_ref(key).len())
             .sum();
-        (counts.totals.capacity() * slot(&counts.totals)).saturating_add(keys)
+        (counts.totals.capacity())
+            .saturating_mul(slot(&counts.totals))
+            .saturating_add(keys)
     }
 
     /// A search text as long as the largest body, ending in `tail`.
     fn long_key(tail: usize) -> String {
         let tail = format!("{tail:08}");
-        let mut key = "x".repeat(MAX_BODY_BYTES - tail.len());
+        let mut key = "x".repeat(MAX_BODY_BYTES.saturating_sub(tail.len()));
         key.push_str(&tail);
         key
     }
