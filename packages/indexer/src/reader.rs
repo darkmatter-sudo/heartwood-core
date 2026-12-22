@@ -377,7 +377,7 @@ mod tests {
             freed: Condvar::new(),
             limit: 1,
             budget: READ_BUDGET,
-            names: Mutex::new(None),
+            names: Mutex::default(),
             counts: Mutex::new(Counts::default()),
             answers: Mutex::new(HashMap::new()),
         }
