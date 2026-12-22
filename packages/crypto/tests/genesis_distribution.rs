@@ -7,6 +7,8 @@
 //! another ceremony by a valid key. A case that needs an altered byte, a changed signature or a
 //! changed block is not here; a separate list of cases to run by hand holds it.
 
+#[path = "common/distribution_v1.rs"]
+mod distribution_v1;
 #[path = "common/distribution_world.rs"]
 mod distribution_world;
 
@@ -883,4 +885,45 @@ fn idref_refuses_the_seat_count_and_the_donation_count_of_the_milestones() {
         &world.plan,
         "distribution_donations",
     );
+}
+
+// ---- the format heartwood-genesis-distribution/1 -----------------------------------------------
+
+/// The manifest's `distribution` digest of `distribution_v1::plan`: the labels, the accounts and the
+/// amounts of the pools in their order, then the bound lines.
+const V1_DISTRIBUTION: &str = "7219d828474138839789cbd2bbaa3f3e4df89c1e1eb336aa683f562657144224";
+
+/// The genesis hash of `distribution_v1::world` on the rehearsal network, and with the chain id of the
+/// public test network.
+const V1_GENESIS_HASHES: [(u64, &str); 2] = [
+    (
+        27_668,
+        "31507ba6a309333e3fdb13bf01cf1b4d09d235287969e41d231ec4a0aa3b8c4e",
+    ),
+    (
+        17_668,
+        "7c25632b67b3340cc3563bce4ca247a9ea0020002688f9112a634ca5f5bb44ba",
+    ),
+];
+
+#[test]
+fn a_genesis_of_format_1_keeps_its_hash_and_its_digest_and_verifies() {
+    // The public test network was started from a genesis of this format. Another value here means that
+    // such a genesis no longer verifies.
+    let mut found = Vec::new();
+    for (chain_id, _) in V1_GENESIS_HASHES {
+        let world = distribution_v1::world(distribution_v1::network_of(chain_id));
+        verify_distribution(&world.output, &world.inputs, &world.plan, &fixture())
+            .unwrap_or_else(|error| panic!("{chain_id}: {error}"));
+        let mut entries = world.output.manifest.inputs.iter();
+        let digest = entries.find(|entry| entry.name == "distribution");
+        found.push((
+            chain_id,
+            digest.expect("the entry").sha256.clone(),
+            hex::encode(&world.output.genesis_hash),
+        ));
+    }
+    let kept = V1_GENESIS_HASHES
+        .map(|(chain_id, hash)| (chain_id, V1_DISTRIBUTION.to_owned(), hash.to_owned()));
+    assert_eq!(found, kept);
 }
