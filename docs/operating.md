@@ -2183,6 +2183,20 @@ heartwood update --network testnet --reinstall             download, check and i
     or replaced since it started, a file in a directory of the system's package manager (`/usr/bin`,
     `/bin` and the like) and a directory you cannot write to are refused.
 
+**An indexer: before the update to index schema 8.** The updater checks each chain store
+(`<data>/database/blockchain.db`), never an indexer's index (`<data>/indexer/index.sqlite`), and the
+updater that installs a release is the one already installed. A release that reads index schema 8 (9
+with sealed history) refuses an index of an earlier version at the indexer's start, and nothing
+names it before. On a host with an indexer, before the update to such a release from one that
+writes an earlier schema (`v0.2.0-testnet.1` writes schema 6): stop the indexer
+(`heartwood indexer stop --token <token> --network <network>`), delete `<data>/indexer` and
+`<data>/database` of the indexer's instance and nothing else, then run `heartwood update`. The
+indexer's next start rebuilds its history from its relay. `<data>` is the data directory of the
+indexer's instance (section 4; `heartwood env paths --token <token> --network <network>` prints
+it). Do this for an indexer whose token is its own, so that no relay, core or forger shares that
+directory: the directories of an instance do not depend on its role, and a relay or core of the
+same token keeps its store in the same `<data>/database`.
+
 Then it prints `update <installed> -> <tag> (signed by the primary release key)`, the processes that
 use the binary and that it will not restart (`also uses this binary, not restarted: pid ...`), and
 `restart: <names>`, and asks `go on?` unless `--yes` or `--force` is given. Without a terminal and
