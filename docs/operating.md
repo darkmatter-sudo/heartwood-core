@@ -354,6 +354,9 @@ symbolic link where the file should be. It refuses a key with a line break, `=`,
 with a line break, a carriage return or a Unicode line separator, and anything the node would read
 differently from what you gave (a value with white space at its ends, one inside double quotes, or
 digits the node reads as a number that prints otherwise, such as `007`), so that what `env get` shows is what you set.
+It also refuses a key that the node's start refuses or skips (a key with a dot, or with a part named
+`__proto__`, `prototype` or `constructor`), and a file that already holds a key the start refuses (a dotted
+key or a name of the earlier node): fix that line by hand first.
 
 The ports of a network come from its name when `config publish` writes `.env`: 27668 for a
 development network (`devnet`, `devnet-<name>`), 17668 for `testnet`, 7668 for any other name; the API

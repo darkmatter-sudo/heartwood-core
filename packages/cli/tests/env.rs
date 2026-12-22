@@ -307,6 +307,21 @@ fn set_refuses_what_the_node_would_read_differently() {
         );
         assert_eq!(fs::read_to_string(file(&instance)).unwrap(), "A=1\n");
     }
+    // A key the node's load refuses (a dot) or skips (a part named as the prototype) is refused
+    // here too, and the file stays as it was.
+    for key in ["a.b", "constructor", "prototype", "a.constructor", "__proto__.x"] {
+        let refused = set(&instance, key, "1").unwrap_err().to_string();
+        assert!(refused.starts_with(key), "{key:?}: {refused}");
+        assert_eq!(fs::read_to_string(file(&instance)).unwrap(), "A=1\n");
+    }
+    // A file that already holds a key the node's start refuses is not written again either.
+    for held in ["a.b=1", "CORE_P2P_PORT=1"] {
+        let poisoned = with_env("poisoned", Some(&format!("A=1\n{held}\n")));
+        let refused = set(&poisoned, "B", "2").unwrap_err().to_string();
+        assert!(refused.contains(&held[..held.len() - 2]), "{refused}");
+        let text = fs::read_to_string(file(&poisoned)).unwrap();
+        assert_eq!(text, format!("A=1\n{held}\n"));
+    }
     // What survives the reader is written, and read back as it was set.
     set(&instance, "B", "two words").unwrap();
     assert_eq!(get(&instance, "B").unwrap().as_deref(), Some("two words"));

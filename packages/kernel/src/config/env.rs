@@ -111,12 +111,10 @@ pub fn load(
     names::check_file_names(pairs.iter().map(|(key, _)| key.as_str()))
         .map_err(|old| refused(&path, old))?;
     for (key, value) in pairs {
-        let parts: Vec<&str> = key.split('.').collect();
-        if parts.iter().any(|part| PROTOTYPE.contains(part)) || vars.contains_key(&key) {
+        if skipped(&key) || vars.contains_key(&key) {
             continue;
-        } else if parts.len() > 1 {
-            return Err(fail(format!("{key} cannot be set as a variable")));
         }
+        check_file_key(&key).map_err(fail)?;
         let text = match value {
             EnvValue::Number(number) => js::number_to_string(number),
             EnvValue::Bool(flag) => flag.to_string(),
@@ -125,6 +123,21 @@ pub fn load(
         vars.insert(key, text);
     }
     Ok(Env { vars })
+}
+
+/// Whether the node's load skips `key`, a key of its `.env` file: a dotted part of it names
+/// `__proto__`, `prototype` or `constructor`.
+pub fn skipped(key: &str) -> bool {
+    key.split('.').any(|part| PROTOTYPE.contains(&part))
+}
+
+/// The start's refusal of `key`, a key of its `.env` file that it does not skip ([`skipped`]):
+/// any key with a dot refuses the file. `env set` applies it to every key of the file it writes.
+pub fn check_file_key(key: &str) -> Result<(), String> {
+    match key.contains('.') && !skipped(key) {
+        true => Err(format!("{key} cannot be set as a variable")),
+        false => Ok(()),
+    }
 }
 
 #[cfg(test)]
