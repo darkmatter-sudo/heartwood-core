@@ -1121,7 +1121,10 @@ fn a_lock_held_by_an_indexer_or_a_core_is_no_role_of_its_own() {
     };
     let roles = |world: &FakeWorld| {
         let report = run(world, &scope, &DoctorOptions::default());
-        let found = report.findings.iter().filter(|f| f.id.as_str() == "process.roles");
+        let found = report
+            .findings
+            .iter()
+            .filter(|f| f.id.as_str() == "process.roles");
         let found: Vec<_> = found.map(|f| (f.subject, f.status)).collect();
         (report.scope.roles, found)
     };
@@ -1153,12 +1156,18 @@ fn a_lock_held_by_an_indexer_or_a_core_is_no_role_of_its_own() {
     }
     let (present, found) = roles(&world);
     assert!(present.is_empty(), "{present:?}");
-    assert!(found.iter().all(|(_, s)| *s == Status::Unknown), "{found:?}");
+    assert!(
+        found.iter().all(|(_, s)| *s == Status::Unknown),
+        "{found:?}"
+    );
     // Stopped, the core's lock files stay: no relay or forger to start.
     world.processes.rows.clear();
     let (present, found) = roles(&world);
     assert!(present.is_empty(), "{present:?}");
-    assert!(found.iter().all(|(_, s)| *s == Status::Unknown), "{found:?}");
+    assert!(
+        found.iter().all(|(_, s)| *s == Status::Unknown),
+        "{found:?}"
+    );
     // A relay of its own still counts: running, or with its pid or state file.
     files(&[Role::Relay], &mut world);
     let pid = scope.instance(Role::Relay).pid_path();
