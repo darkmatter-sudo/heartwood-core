@@ -548,7 +548,7 @@ fn held_line(hold: &Hold, tip: u32) -> String {
     );
     if tip >= height {
         line.push_str(&format!(
-            " The node already holds blocks up to height {tip}: if the new release refuses to start, run `heartwood snapshot rollback --height {height}`."
+            " The node already holds blocks up to height {tip}: if the new release refuses to start, run `heartwood snapshot rollback --network <network> --height {height}`."
         ));
     }
     line

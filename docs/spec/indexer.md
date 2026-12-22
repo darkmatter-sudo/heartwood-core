@@ -46,9 +46,10 @@ mixture of the two; and the event stream carries the reverted events, newest fir
 replacing blocks, oldest first, with ids that have no gap. PROVISIONAL (reorg-in-steps).
 
 **Chain pinning.** At its first block the indexer records the chain id, the genesis hash and the
-ceremony id. A relay of another chain is refused, and `/indexer/status` says so. A client holds an
-indexer to its chain by reading `/indexer/status` (and `/network/configuration`) the way it holds
-a relay.
+ceremony id. A relay of another chain is refused at the handshake, so the indexer does not follow
+it and `/indexer/status` stays `catching_up`; an index file of another chain stops the start. A
+client holds an indexer to its chain by reading `/indexer/status` (and `/network/configuration`)
+the way it holds a relay.
 
 **The index file and its schema version.** The file holds its schema version, and an indexer opens only
 a file of the version it reads. A file of another version is refused at the start, with a message that
@@ -776,7 +777,7 @@ Request: `network_identifier`. Response:
 |---|---|
 | `chain_id`, `genesis_hash`, `ceremony_id` | The chain the indexer is bound to |
 | `indexed_block_identifier`, `indexed_timestamp` | The indexed tip |
-| `state` | `following`, `catching_up`, `chain_mismatch` (the configured relay is of another chain) or `halted` (a block was refused by the state rules) |
+| `state` | `following`, `catching_up`, `chain_mismatch` (the index file belongs to another chain; the start refuses such a file, so a running indexer does not serve this state) or `halted` (a block was refused by the state rules) |
 | `relay` | `{ "tip_index": number, "synced": boolean }` from the configured relay in this run, absent until a fresh response and when stale |
 | `events` | `{ "oldest_id": number, "newest_id": number }`: the retained range of the event stream, absent while empty |
 | `software_version` | The indexer's software version |

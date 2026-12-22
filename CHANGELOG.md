@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Doc and message fixes: the hold's `/network/status` stage in the operating guide, the log level of the refused hello, the signing record after a regenerated network, the indexer's `chain_mismatch`, the checks of the private relay's doctor run, and `--network <network>` in the rollback hint of a hold (its log line and `wire.md`).
 - The doctor's `sync.state` judges the lag first. A relay that was in sync and is now more than 53 blocks behind fails with `fell-behind` whether or not seated validators announce an activation its software does not know; the announcement is then a second finding (a warning).
 - The relay's record of announced activations is written one snapshot at a time, in the order the record changed, and each write uses a temporary file of its own, so writes from several peers no longer fail with "File exists" or "No such file" or leave an older record in place of a newer one.
 - `env set` refuses a key the node's start refuses or skips (a dotted key, or one with a part named `__proto__`, `prototype` or `constructor`), and a `.env` that already holds a dotted key or a name of the earlier node; the message names the key. Before, it wrote them and `env get` showed them.

@@ -164,8 +164,9 @@ what makes a block valid. Keys not named here keep the defaults of the operating
    private relay's firewall and add node ids where an address can change.
 6. **Check it.** From a host that is not a sentry, a peer list taken from a sentry (`p2p.peer.getPeers`) does
    not hold the private relay, and the sentry's `/network/status` answer has no `peers` field. `heartwood doctor` on the
-   private relay reports the forger's link, the relay's attestation of its forger and `remoteAccess`
-   (checks `forger.link`, `quorum.attestation`, `net.remote-access`). Measured live-network sentry validation
+   private relay reports `remoteAccess` (check `net.remote-access`); the forger's link and the relay's
+   attestation of its forger (checks `forger.link`, `quorum.attestation`) skip there, because no forger
+   runs on that host, and report on the forger's host. Measured live-network sentry validation
    results will be recorded here from public testnet telemetry.
 
 `pinnedPeers` is a separate tool: entries `<ip>@<node id>` that make a connection to or from that address

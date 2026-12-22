@@ -513,3 +513,19 @@ fn the_attested_words_come_back_as_they_were_kept() {
     assert_eq!(count(&again, &seated), count(&record, &seated));
     assert_eq!(count(&again, &seated)[0].seats, 39);
 }
+
+#[test]
+fn the_rollback_hint_of_a_hold_below_the_tip_names_the_network() {
+    let seated = own_relays(53);
+    let record = ActivationRecord::holding(supermajority);
+    for n in 0..40 {
+        record.note(id(n), &hello(id(n), 2, Some(A)), &seated, OWN);
+    }
+    let hold = holding(&count(&record, &seated), supermajority).expect("the hold");
+    assert!(!held_line(&hold, A.0 - 1).contains("rollback"));
+    let line = held_line(&hold, A.0);
+    assert!(
+        line.contains("`heartwood snapshot rollback --network <network> --height 36000`"),
+        "{line}"
+    );
+}
