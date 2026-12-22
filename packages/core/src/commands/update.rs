@@ -449,13 +449,13 @@ impl Run {
         swap_back: &dyn Fn() -> Result<(), String>,
         say: &mut dyn FnMut(String),
     ) -> Result<Vec<String>, String> {
-        let (mut chosen, notes) = self.choice()?;
-        // The roles `--restart` leaves stopped, and why: said even when nothing is restarted.
-        notes.into_iter().for_each(&mut *say);
         let current = new == self.target;
+        let (mut chosen, notes) = self.choice(current)?;
+        // The roles left as they are, and why: said even when nothing is restarted.
+        notes.into_iter().for_each(&mut *say);
         if current {
             // `--restart` on the current release starts only stopped roles; a role flag restarts
-            // the running role it names.
+            // the running role it names while that role runs an earlier build ([`Run::choice`]).
             if self.update.restart {
                 chosen.retain(|k| !k.running);
             }
@@ -567,8 +567,9 @@ impl Run {
     }
 
     /// The instances chosen by restart flags or individually at the terminal, and the notes of the
-    /// plan of `--restart`.
-    fn choice(&self) -> Result<(Vec<Known>, Vec<String>), String> {
+    /// plan of `--restart`. On the `current` release a role flag takes only a role that runs an
+    /// earlier build, and says so of each one it leaves.
+    fn choice(&self, current: bool) -> Result<(Vec<Known>, Vec<String>), String> {
         let u = &self.update;
         let flags = [
             (u.restart_relay, Role::Relay),
@@ -579,6 +580,10 @@ impl Run {
         let enabled = flags.into_iter().filter_map(|(on, r)| on.then_some(r));
         let roles: Vec<_> = enabled.collect();
         let ask = !self.yes() && stdin().is_terminal();
+        if current && !u.restart && !roles.is_empty() {
+            let older = update_run::runs_older;
+            return Ok(update_run::chosen_older(&self.known, &roles, older));
+        }
         if u.restart || !roles.is_empty() || u.no_restart || !ask {
             let all = u.restart;
             let restart = Restart { all, roles };

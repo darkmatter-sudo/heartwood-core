@@ -1677,30 +1677,49 @@ fn restart_on_the_current_release_starts_a_stopped_relay_without_reinstalling() 
 }
 
 #[test]
-fn a_role_flag_on_the_current_release_restarts_that_running_role() {
+fn a_role_flag_on_the_current_release_restarts_that_running_role_only_on_an_earlier_build() {
     let home = Home::new("up-to-date-role");
     let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
     home.start("relay", &pass);
-    let before = home.pid("relay");
+    home.start("forger", &pass);
     home.channel(TAG, -86_400, 180);
     let update = |args: &[&str]| {
-        let mut cmd = home.updater(args);
+        let mut cmd = home.updater(&[args, &["--sync-timeout", "2s"]].concat());
         ok(&cmd
             .env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
             .output()
             .unwrap())
     };
+    let (relay, forger) = ("heartwood-testnet-relay", "heartwood-testnet-forger");
+    // Both run the installed release: as from a timer, no flag stops either, and each says so.
+    let before = (home.pid("relay"), home.pid("forger"));
+    for flag in ["--restart-relay", "--restart-forger"] {
+        let out = update(&["--yes", flag]);
+        assert!(!out.contains("stopped heartwood-testnet-"), "{out}");
+        assert!(out.contains("up to date"), "{out}");
+        let name = if flag == "--restart-relay" {
+            relay
+        } else {
+            forger
+        };
+        let left = format!("not restarted: {name}: it already runs the installed release");
+        assert!(out.contains(&left), "{out}");
+    }
+    assert_eq!((home.pid("relay"), home.pid("forger")), before);
+    // A relay an earlier release started is restarted, once: the second run has nothing to do.
+    ok(&home.run(&["forger", "stop", "--network", "testnet"]));
+    relay_runs(&home, "0.1.0");
+    let before = home.pid("relay");
     let out = update(&["--yes", "--restart-relay"]);
-    assert!(out.contains("restart: heartwood-testnet-relay"), "{out}");
-    assert!(out.contains("stopped heartwood-testnet-relay"), "{out}");
-    assert!(out.contains("started heartwood-testnet-relay"), "{out}");
-    assert!(out.contains("up to date"), "{out}");
+    assert!(out.contains(&format!("restart: {relay}")), "{out}");
+    assert!(out.contains(&format!("stopped {relay}")), "{out}");
+    assert!(out.contains(&format!("started {relay}")), "{out}");
     assert_eq!(home.status("relay"), "online");
     assert_ne!(home.pid("relay"), before);
-    // Control: `--restart` on the current release leaves a running role as it is.
     let before = home.pid("relay");
-    let out = update(&["--yes", "--restart"]);
-    assert!(!out.contains("stopped heartwood-testnet-relay"), "{out}");
+    let out = update(&["--yes", "--restart-relay"]);
+    assert!(!out.contains(&format!("stopped {relay}")), "{out}");
     assert_eq!(home.pid("relay"), before);
 }
 

@@ -20,8 +20,8 @@ use heartwood_cli::seams::{Instance, Role, StatusRow, SupervisedStatus};
 use heartwood_cli::supervisor::manager::Scope;
 use heartwood_cli::systemctl::{UnitNode, unit_wants};
 use heartwood_cli::update_run::{
-    Mark, Restart, UpdateOps, check_program, chosen_by, chosen_noted, exec_start, execute,
-    forger_start_command, plan, started_after, unit_exec_start, users_of,
+    Mark, Restart, UpdateOps, check_program, chosen_by, chosen_noted, chosen_older, exec_start,
+    execute, forger_start_command, plan, started_after, unit_exec_start, users_of,
 };
 
 mod roles_on_disk;
@@ -1321,4 +1321,41 @@ fn over_every_combination_of_a_tokens_roles_a_forger_waits_for_its_relay_and_no_
         let what = format!("update --restart {specs:?}");
         check_rules(roles, relay, &steps, &notes, &what);
     }
+}
+
+#[test]
+fn a_role_flag_on_the_current_release_takes_only_a_role_on_an_earlier_build_and_says_so() {
+    let roles = [
+        known("node", Role::Relay, true),
+        known("node", Role::Forger, true),
+        known("other", Role::Relay, true),
+    ];
+    let names = |chosen: &[Known]| chosen.iter().map(|k| k.instance.name()).collect::<Vec<_>>();
+    // Up to date: nothing is stopped, and each named role is said.
+    let (chosen, notes) = chosen_older(&roles, &[Role::Relay, Role::Forger], |_| Some(false));
+    assert!(chosen.is_empty(), "{chosen:?}");
+    assert_eq!(
+        notes,
+        [
+            "not restarted: node-devnet-relay: it already runs the installed release",
+            "not restarted: node-devnet-forger: it already runs the installed release",
+            "not restarted: other-devnet-relay: it already runs the installed release",
+        ]
+    );
+    // Only node's relay runs an earlier build: it is taken, with its running forger.
+    let older = |i: &Instance| Some(i.token == "node" && i.role == Role::Relay);
+    let (chosen, notes) = chosen_older(&roles, &[Role::Relay], older);
+    assert_eq!(names(&chosen), ["node-devnet-relay", "node-devnet-forger"]);
+    assert_eq!(
+        notes,
+        ["not restarted: other-devnet-relay: it already runs the installed release"]
+    );
+    // A row with no version is left, and said so; a role not named says nothing.
+    let (chosen, notes) = chosen_older(&roles, &[Role::Forger], |_| None);
+    assert!(chosen.is_empty(), "{chosen:?}");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0]
+            .starts_with("not restarted: node-devnet-forger: which release it runs cannot be read")
+    );
 }
