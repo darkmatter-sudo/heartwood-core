@@ -6,6 +6,7 @@
 - `forger start` and `restart`, `core start` and `restart`, `start all --forger`, `restart all` and `heartwood update` refuse a signing record folder (`<data>/forger`) that the forger's start could not use: a link that leads nowhere (a disk that is not mounted), a folder that does not open, and one that cannot be written when the start has to make its record there. Before, they said `restarted`, and the new forger was started again and again. No folder at all, a full folder that cannot be written and a link to a folder that is there are no refusal.
 - The doctor's `forger.start-errors` and `relay.start-errors` count a role that keeps restarting as started once it has run for a minute when its log's level hides info lines (`HEARTWOOD_LOG_LEVEL_FILE=warning`). Before, a repaired role kept failing with "did not start" for up to ten minutes.
 - A core whose profile in `app.json` does not list `heartwood-forger` starts and restarts without the forger's key file and signing record, as `core run` starts it. Before, `core start`, `core restart` and `restart all` refused it for a forger it does not run.
+- A relay whose first start was stopped while SQLite was making its store starts at the next try. Before, the store's version check, which only reads, could not roll back the journal the stopped write left, and every start failed with `attempt to write a readonly database` until the store was deleted.
 
 ## v0.2.1-testnet.1
 
