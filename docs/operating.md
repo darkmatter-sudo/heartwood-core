@@ -2312,24 +2312,32 @@ heartwood update --network testnet --reinstall             download, check and i
 
 **An indexer whose index the new binary does not read.** A release that reads index schema 8 (9
 with sealed history) refuses an index of an earlier version at the indexer's start, and an indexer
-does not convert its index. The way out is one order, right in every case: once the binary that
-reads the index schema is installed, stop the indexer, delete `<data>/indexer` (for an indexer whose
-token is its own, also `<data>/database`, its copy of the chain) and nothing else in the data
+does not convert its index. The way out is one order: once the binary that reads the index schema is
+installed, stop the indexer, delete `<data>/indexer` and `<data>/database` (its copy of the chain: an
+empty index beside a store that holds blocks halts as `behind_store`) and nothing else in the data
 directory, and start it again: it rebuilds its history from its relay. Done before the install, the
 start runs the old binary, which writes its own schema again, and the next update names the index
 again. `<data>` is the data directory of the instance (section 4;
 `heartwood env paths --token <token> --network <network>` prints it), and the updater's message
-names both paths. The directories of an instance do not depend on its role: for a token whose relay
-or core is known, `<data>/database` is that relay's or core's store, so the message names only
-`<data>/indexer` and says whose store the other directory is, and it stays (section 12). A token with
-no indexer known, such as a validator that once tried one, is named all the same: if you run no
-indexer of that token, nothing is to be done. `heartwood indexer restart` looks at the index the
-same way before it stops anything, and refuses
+names the paths. The directories of an instance do not depend on its role: for a token whose relay
+or core is known, `<data>/database` is also that relay's or core's store. If the relay or core is the
+role of that token that runs, and you no longer run its indexer, nothing is to be done. If the
+indexer is the role that runs, stop every role of the token (`heartwood stop all`) before you delete:
+the relay or core then syncs the chain again from the network when it next runs, and the forger's
+signing record and `<data>/finality-anchor.json` stay (section 12). A token with no indexer known,
+such as a validator that once tried one, is named all the same: if you run no indexer of that token,
+nothing is to be done. `heartwood indexer restart` looks at the index the same way before it stops
+anything, and refuses
 (`<name>: not restarted: <index>: the index has schema <old> and <program> reads index schema <new> ...`).
+
 The updater that installs a release is the one already installed: `v0.2.0-testnet.1` and earlier
-do not look at the index. Their update with `--restart` stops the indexer and starts it on a binary
-that refuses its index, so the indexer ends `errored`; the same steps after the install bring it
-back. With `--no-restart` the indexer runs on until you take those steps.
+do not look at the index. Their update with `--restart` stops a running indexer and starts it on a
+binary that refuses its index: the indexer ends `errored`, the update ends with status 1, and a forger
+that the same run would start after the indexer is left stopped (its start command is printed under
+`left stopped:`). So for an update from such a release, stop the indexer **before** the update, and
+after the install delete and start as above. If the indexer ran during `--restart`, the same steps
+bring it back; then start each forger named under `left stopped:` once its relay is in sync. With
+`--no-restart` the indexer runs on until you take those steps.
 
 Then it prints `update <installed> -> <tag> (signed by the primary release key)`, the processes that
 use the binary and that it will not restart (`also uses this binary, not restarted: pid ...`), and
