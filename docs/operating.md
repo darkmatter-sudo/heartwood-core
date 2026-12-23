@@ -1263,14 +1263,19 @@ same machine that connects over loopback:
 }
 ```
 
-The indexer reads the header only from a listed proxy, so a client that reaches the indexer
-directly cannot choose its own address. Make the proxy set or append the header (most reverse
-proxies do by default); a request through a listed proxy without the header counts against the
-proxy. The IPv4-mapped form of a listed address (`::ffff:127.0.0.1`) is the same proxy. Without a
-listed proxy, users behind one proxy share one client's 64 connections, 8 event streams and 3
-requests in flight and one heavy read. Give an explorer or portal backend a separate indexer.
-`options.clients.trustLoopback` instead exempts `127.0.0.1` and `::1` from every per-client bound.
-Set it to `true` only where outside clients cannot reach the indexer through an exempt proxy.
+The indexer reads the header only from a listed proxy, so a client that reaches the indexer directly
+cannot choose its own address. Make the proxy set or append the header; a request through a listed
+proxy without the header counts against the proxy, so if the header is missing all users still share
+one client's places. nginx, for one, adds the client's address only when told to, with
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` in the block that passes requests to
+the indexer; without that line it passes on only what the client itself sent, if anything. The
+IPv4-mapped form of a listed address (`::ffff:127.0.0.1`) is the same proxy. Without a listed proxy,
+users behind one proxy share one client's 64 connections, 8 event streams and 3 requests in flight
+and one heavy read. Give an explorer or portal backend a separate indexer.
+`options.clients.trustLoopback` instead exempts the clients `127.0.0.1` and `::1` from every
+per-client bound: a proxy on loopback that is not listed then has no per-client bound. It does not
+exempt the clients that a listed proxy reports: those are counted whether `trustLoopback` is on or
+off. Set it to `true` only where outside clients cannot reach the indexer through an exempt proxy.
 IPv4-mapped addresses are treated as their IPv4 addresses.
 
 At most two heavy reads (unnarrowed searches, measurements, deep pages, asset holders) run at once,
@@ -1285,10 +1290,11 @@ in `options.clients.trustedProxies`, the indexer holds each user the proxy repor
 share, and the edge's per-address limits add to it. With the proxy not listed and
 `options.clients.trustLoopback` off, all users of a same-machine proxy are one client to the
 indexer (3 requests in flight and one heavy read between them), so the edge's per-address limits
-are what keeps one user from using that share. With `trustLoopback` on, the indexer applies no per-client bound
-to the proxy, and the edge's limits are the only fairness; the indexer then protects only itself
-(32 requests, 2 heavy reads and 4 read connections in all). Serve routes that many users ask for
-the same way (lists, holders) from an edge cache when the edge has one.
+are what keeps one user from using that share. With the proxy not listed and `trustLoopback` on,
+the indexer applies no per-client bound to the proxy, and the edge's limits are the only fairness;
+the indexer then protects only itself (32 requests, 2 heavy reads and 4 read connections in all).
+Serve routes that many users ask for the same way (lists, holders) from an edge cache when the edge
+has one.
 
 The shipped profile asks the relay once at boot (`skipDiscovery`) and keeps the follower's retry on: it
 sets `minimumNetworkReach` to 1, the number of relays in `peers.json`, and does not set
@@ -1867,7 +1873,9 @@ for an unattended restart, it also starts compatible stopped roles, forgers incl
 validator use `--restart-<role>`, which selects running roles only. A relay that is not in sync
 within `--sync-timeout` leaves its forgers stopped and the command exits with status 1
 (`<name> not synced after 10m (...): no forger was started`); a wait that no forger follows says the
-same without the last words. A relay that serves no API (a relay profile without `heartwood-api`) can
+same without the last words. A relay under the supervisor that its supervisor gives up on during the
+wait (the role is `errored`) ends the wait at its next look, with the reason of a failed start
+(`<name>: it exited at its start (exit status: N): <the last line of its error log>`). A relay that serves no API (a relay profile without `heartwood-api`) can
 never be read for its sync, nor can one whose API is bound to an address that is not loopback (a
 `host` set to a private address: these commands read the API on loopback only): the wait fails at
 once, with `--no-wait` named when no forger follows.
@@ -1917,8 +1925,10 @@ start the forger.
 - **Signals.** `restart all`, and `<role> restart` under the supervisor, hold SIGHUP, SIGINT and
   SIGTERM from the first stop to the last start, and a closed terminal or reader does not end them:
   a lost connection or Ctrl-C does not leave a role stopped. Ctrl-C or SIGTERM during the wait for a
-  relay's sync ends the wait as a timeout does. A supervisor started as a daemon drops a Ctrl-C or
-  hang-up that reached it before it left the terminal's session.
+  relay's sync ends the wait as a timeout does. One that the command ignores (a script's
+  `trap '' INT TERM`, or a background job of a script) ends nothing, and the run goes on. A
+  supervisor started as a daemon drops a Ctrl-C or hang-up that reached it before it left the
+  terminal's session.
 - **A node that dies at its start.** `heartwood <role> start` and `restart` under the supervisor, and
   the starts of `start all`, `restart all` and `heartwood update`, ask the supervisor's own record
   (its state file) how the start went, for at most 10 seconds. The role is started once the node the
@@ -2396,6 +2406,13 @@ that update where the terminal stays open (tmux, screen or the machine's console
 passphrase file is where the role's recorded command names it. Start what is stopped with
 `heartwood start all --forger`, only if no other machine forges with these keys.
 
+**The update from `v0.2.1-testnet.1`.** That update is done by the updater of `v0.2.1-testnet.1`. It
+holds no signal: a terminal that closes, Ctrl-C, or a reader that ends (`| head`) during the update
+leaves stopped the roles it had stopped. So run it where the terminal stays open (tmux, screen or
+the machine's console), without a pipe, and check with `heartwood status` that every role runs
+before the update and again after it. If it was broken off, run `heartwood update --yes --restart`
+again, only if no other machine forges with these keys.
+
 **Which roles it restarts.** For the selected tokens, `--restart` includes stopped roles known
 from a supervisor record or service unit. It uses the same relay and core selection as
 `start all --forger`, and prints that plan's notes: each stopped role it leaves so, and why (such as
@@ -2438,14 +2455,18 @@ never reads the node's own `/proc/<pid>/exe`: a node that holds keys is not dump
 and the program its restart runs (its unit's `ExecStart`, or the command line its supervisor
 recorded) is the file replaced. A stop that fails ends the update before the binary is replaced. A role
 that another hand stopped meanwhile is not started. A relay that is not in sync within
-`--sync-timeout` leaves its forger stopped, and the exit status is 1. Under `left stopped:` the updater
-prints the command to start each affected forger once its relay is synced. From the first stop
-to the last start the updater holds SIGHUP, SIGINT and SIGTERM, and a closed terminal or reader does
-not stop its output from going on: a terminal that closes does not end it, and Ctrl-C or SIGTERM
-end only the wait for a relay's sync, as a timeout does (`... the wait was ended by SIGINT ...`,
-`left stopped:` and the start commands). After a run that was killed all the same, or a power
-cut, the next `heartwood update` names each known role that does not run
-(`<name> is not running: update leaves it stopped`), also when it says `up to date`.
+`--sync-timeout` leaves its forger stopped, and the exit status is 1. A relay that the update
+started and that its supervisor gives up on during that wait is a failed start: the update is
+undone (the earlier binary is put back and the roles are started on it), as for a relay that does
+not come up on the new binary. Under `left stopped:` the updater prints the command to start each
+affected forger once its relay is synced. From the first stop to the last start the updater of this
+release holds SIGHUP, SIGINT and SIGTERM, and a closed terminal or reader does not stop its output
+from going on: a terminal that closes does not end it, and Ctrl-C or SIGTERM end only the wait for a
+relay's sync, as a timeout does (`... the wait was ended by SIGINT ...`, `left stopped:` and the
+start commands); one that the updater ignores (a script's `trap '' INT TERM`) ends nothing. After a
+run that was killed all the same, or a power cut, the next `heartwood update` names each known role
+that does not run (`<name> is not running: update leaves it stopped`), also when it says
+`up to date`.
 
 **The replacement** is atomic: the new file is written beside the old one (`.heartwood.new.<pid>`,
 mode 0755) and synced; the old file is kept as `heartwood.prev` in the same directory (a hard link,

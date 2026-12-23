@@ -187,6 +187,13 @@ pub trait Lifecycle {
         None
     }
 
+    /// The failed start of the relay or core `instance` when its supervisor has given up on it
+    /// (the role is `errored`), as [`crate::process::given_up`] says it: a wait for its sync then
+    /// ends at once, with that reason. `None` otherwise and by default.
+    fn given_up(&self, _instance: &Instance) -> Option<String> {
+        None
+    }
+
     /// How `instance` is started: `supervisor`, or `systemd` for a node its unit runs.
     fn how(&self, _instance: &Instance) -> &'static str {
         "supervisor"
@@ -809,7 +816,8 @@ fn steps_after(steps: &[Step], step: &Step) -> Vec<String> {
 
 /// Wait until `instance` is synced, at most `timeout`; `forger` says that a forger starts after
 /// the wait, which a failed wait then reports as not started. A relay that serves no API fails the
-/// wait at once.
+/// wait at once, and one whose supervisor has given up on it ([`Lifecycle::given_up`]) at the next
+/// look, with the reason of a failed start.
 ///
 /// A network that has halted leaves every relay with a tip too old to be synced, and no relay
 /// becomes synced until a forger moves the chain on. The wait therefore also ends when the relay
@@ -846,6 +854,9 @@ pub fn wait_synced(
             Ok(false) => "behind its peers".to_owned(),
             Err(why) => why,
         };
+        if let Some(why) = ops.given_up(instance) {
+            return Err(format!("{why}{after}"));
+        }
         level = match (ops.level_on_old_tip(instance), level) {
             (Some(height), Some((at, reads))) if height == at => {
                 Some((at, reads.saturating_add(1)))

@@ -132,9 +132,10 @@ pub async fn get_finality_view(
 /// getNetworkState: a forced fast cleanse without common blocks, then the network state's
 /// analysis. The answer waits for the peers that can change the quorum and for no other: a slow
 /// peer that carries no validator (an indexer, an explorer, a wallet) is pinged in the background
-/// and costs the forger no time of its slot. When a block moved the own tip during a cleanse of
-/// less than a second, the peers may have named their heights before it reached them: they are
-/// asked once more, once only. A carrier still counts only at the own tip.
+/// and costs the forger no time of its slot. When a block moved or replaced the own tip (another
+/// id, at a new height or at the same one) during a cleanse of less than a second, the peers may
+/// have named their tips before it reached them: they are asked once more, once only. A carrier
+/// still counts only at the own tip.
 pub async fn get_network_state(
     parts: &ControllerParts,
     request: &ServerRequest,
@@ -149,9 +150,9 @@ pub async fn get_network_state(
         skip_common_blocks: true,
         quorum_only: true,
     };
-    let (before, started) = (parts.node.chain().last_block().height(), Instant::now());
+    let (before, started) = (parts.node.chain().last_block().id, Instant::now());
     parts.peers.cleanse(cleanse).await;
-    let moved = parts.node.chain().last_block().height() != before;
+    let moved = parts.node.chain().last_block().id != before;
     if moved && started.elapsed() < ASK_AGAIN_WITHIN {
         parts.peers.cleanse(cleanse).await;
     }

@@ -1287,6 +1287,56 @@ fn the_start_commands_and_restart_all_look_at_the_index_before_they_start_an_ind
     );
 }
 
+/// A first start broken off while SQLite made the index leaves it empty. With no store beside it,
+/// or a store with no block after the genesis block, nothing was indexed yet: `indexer start` and
+/// `start all` start it, and the indexer makes its index. An index emptied beside a store with
+/// blocks is still refused, since that indexer would halt.
+#[test]
+fn an_empty_index_left_by_a_broken_off_first_start_is_started_unless_its_store_has_blocks() {
+    let home = Home::new("index-empty-first-start");
+    let index = indexer_alone(&home, 8);
+    ok(&home.run(&["indexer", "stop", "--network", "testnet"]));
+    let pass = home.dir.join("pass");
+    let start = [
+        "indexer",
+        "start",
+        "--network",
+        "testnet",
+        "--passphrase-file",
+        pass.to_str().unwrap(),
+    ];
+    let all = ["start", "all", "--network", "testnet"];
+    let store = home.dir.join("data/heartwood/testnet/database");
+    for (case, tip) in [("no store", None), ("the genesis block only", Some(1))] {
+        if let Some(tip) = tip {
+            store_with_tip(&home, tip);
+        }
+        fs::write(&index, b"").unwrap();
+        ok(&home.run(&start));
+        assert_eq!(home.status("indexer"), "online", "{case}");
+        ok(&home.run(&["indexer", "stop", "--network", "testnet"]));
+        let stdout = ok(&home.run(&all));
+        assert!(
+            stdout.contains("started heartwood-testnet-indexer"),
+            "{case}: {stdout}"
+        );
+        ok(&home.run(&["indexer", "stop", "--network", "testnet"]));
+    }
+    fs::remove_dir_all(&store).unwrap();
+    store_with_tip(&home, 3);
+    let named = format!(
+        "{}: the index cannot be read (the file is empty)",
+        index.display()
+    );
+    refused(&home.run(&start), 1, &format!("not started: {named}"));
+    let stdout = ok(&home.run(&all));
+    assert!(
+        stdout.contains(&format!("not started: {named}")),
+        "{stdout}"
+    );
+    assert_eq!(home.status("indexer"), "stopped");
+}
+
 #[test]
 fn a_rollback_to_a_binary_that_states_no_index_schema_judges_it_as_reading_6() {
     // The binary put back states no index schema, as every release before the statement: it
@@ -2969,6 +3019,162 @@ fn a_sigterm_during_the_sync_wait_ends_it_naming_the_forger_and_a_hang_up_ends_n
     assert_eq!(home.status("forger"), "stopped");
 }
 
+/// A relay that this update started stays up for its first second, and its supervisor then gives
+/// up on it during the wait for its sync (as when another program takes its P2P port as soon as it
+/// stopped): the wait ends at its next look with the reason a failed start gives, not at
+/// `--sync-timeout`, and the update is undone: the earlier binary is put back and the relay is
+/// started on it.
+#[test]
+fn a_relay_given_up_during_the_sync_wait_of_an_update_ends_the_wait_and_the_update_is_undone() {
+    use heartwood_cli::seams::SupervisedStatus;
+    use heartwood_cli::supervisor::state::SupervisorState;
+    use std::io::{BufRead, BufReader, Read, Write};
+    let home = Home::new("given-up-in-wait");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&wrapper(TAG), &home.key);
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    let old = home.inode(&home.bin());
+    let restart = ["--yes", "--restart", "--sync-timeout", "8s"];
+    let mut update = home.updater(&[&restart[..], &["--passphrase-file", &pass]].concat());
+    let mut child = update
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let started = "started heartwood-testnet-relay";
+    let mut stdout = String::new();
+    for line in lines.by_ref() {
+        let line = line.unwrap();
+        stdout.push_str(&line);
+        stdout.push('\n');
+        if line.starts_with(started) {
+            break;
+        }
+    }
+    assert!(stdout.contains(started), "{stdout}");
+    // Past the check of the file the relay runs: the update waits for its sync.
+    std::thread::sleep(Duration::from_secs(1));
+    // The supervisor gives up: it ends, its lock is released and its record says `errored`, with
+    // the node's last words in the error log.
+    let path = home.dir.join("data/heartwood/testnet/run/relay.state.json");
+    let mut state = SupervisorState::read(&path).unwrap().unwrap();
+    let group = format!("-{}", state.supervisor_pid);
+    let killed = Command::new("kill")
+        .args(["-s", "KILL", "--", &group])
+        .status();
+    assert!(killed.unwrap().success());
+    let gone = Path::new("/proc").join(state.supervisor_pid.to_string());
+    for _ in 0..100 {
+        if !gone.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    state.status = SupervisedStatus::Errored;
+    state.pid = None;
+    state.last_exit = Some("exit status: 1".into());
+    state.write(&path).unwrap();
+    let why = "the P2P server cannot listen on 127.0.0.1:27668: Address already in use";
+    let log = home
+        .dir
+        .join("state/heartwood/testnet/heartwood-testnet-relay-error.log");
+    let mut log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+        .unwrap();
+    writeln!(log, "{why}").unwrap();
+    lines.for_each(|line| stdout.push_str(&format!("{}\n", line.unwrap())));
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(1), "{stdout}\n{stderr}");
+    let failed = format!("heartwood-testnet-relay: it exited at its start (exit status: 1): {why}");
+    assert!(stderr.contains(&failed), "{stderr}");
+    assert!(stdout.contains("put the previous binary back"), "{stdout}");
+    assert!(
+        stderr.contains("rolled back to the previous binary"),
+        "{stderr}"
+    );
+    assert_eq!(home.inode(&home.bin()), old);
+    assert_eq!(home.status("relay"), "online");
+}
+
+/// A Ctrl-C or SIGTERM that the caller ignores (a script's `trap '' INT TERM`, or a background job
+/// of a script) does not end the wait for a relay's sync: the run goes on as if none came, here to
+/// its timeout, since the stub relay never syncs.
+#[test]
+fn a_signal_the_caller_ignores_never_ends_the_sync_wait() {
+    use std::io::{BufRead, BufReader, Read};
+    let (home, pass) = running_relay("signals-ignored");
+    home.sealed_forger_key(&pass);
+    home.start("forger", &pass);
+    let all = [
+        "restart",
+        "all",
+        "--network",
+        "testnet",
+        "--sync-timeout",
+        "6s",
+    ];
+    let restart = home.command(&[&all[..], &["--passphrase-file", &pass]].concat());
+    let mut cmd = home.command_of(
+        Path::new("sh"),
+        &["-c", "trap '' INT TERM; exec \"$0\" \"$@\""],
+    );
+    let mut child = cmd
+        .arg(restart.get_program())
+        .args(restart.get_args())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id().to_string();
+    let kill = |signal: &str| {
+        let status = Command::new("kill").args(["-s", signal, &pid]).status();
+        assert!(status.unwrap().success());
+    };
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let started = "started heartwood-testnet-relay";
+    let mut stdout = String::new();
+    for line in lines.by_ref() {
+        let line = line.unwrap();
+        stdout.push_str(&line);
+        stdout.push('\n');
+        if line.starts_with(started) {
+            break;
+        }
+    }
+    assert!(stdout.contains(started), "{stdout}");
+    std::thread::sleep(Duration::from_millis(500));
+    kill("INT");
+    kill("TERM");
+    lines.for_each(|line| stdout.push_str(&format!("{}\n", line.unwrap())));
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(1), "{stdout}\n{stderr}");
+    assert!(!stderr.contains("the wait was ended by"), "{stderr}");
+    assert!(
+        stderr.contains("heartwood-testnet-relay not synced after 6s"),
+        "{stderr}"
+    );
+}
+
 /// A reader that ended (or a terminal that closed) does not end a restart between a stop and its
 /// start, and the next update names each known role that does not run, also when it is up to date.
 #[test]
@@ -3006,8 +3212,8 @@ fn a_closed_reader_never_ends_a_restart_and_the_next_update_names_every_stopped_
     assert!(stdout.contains("up to date"), "{stdout}");
     let named = "heartwood-testnet-relay is not running: update leaves it stopped";
     assert!(stdout.contains(named), "{stdout}");
-    assert!(
-        stdout.contains("start what is stopped with `heartwood start all`"),
-        "{stdout}"
-    );
+    // The commands name the token and the network, as the other start commands the updater
+    // prints: a config.json that names no network would leave `heartwood start all` without one.
+    let advice = "start what is stopped with `heartwood start all --token heartwood --network testnet`, and a forger or a core with `heartwood start all --token heartwood --network testnet --forger` only if";
+    assert!(stdout.contains(advice), "{stdout}");
 }

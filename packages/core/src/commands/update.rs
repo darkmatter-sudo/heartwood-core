@@ -641,20 +641,37 @@ impl Run {
     /// so already, and how to start them: after a run that was broken off (a kill, a power cut),
     /// the next update says what is left stopped, also when it has nothing to install.
     fn name_stopped(&self, taken: &[Known], notes: &[String], say: &mut dyn FnMut(String)) {
-        let stopped = self
-            .known
-            .iter()
-            .filter(|k| !k.running && !taken.contains(k));
-        let lines = stopped.map(|k| {
-            format!(
-                "{} is not running: update leaves it stopped",
-                k.instance.name()
-            )
-        });
-        let lines: Vec<String> = lines.filter(|line| !notes.contains(line)).collect();
-        if !lines.is_empty() {
-            lines.into_iter().for_each(&mut *say);
-            say("start what is stopped with `heartwood start all`, and a forger or a core with `heartwood start all --forger` only if no other machine forges with its keys".into());
+        let stopped: Vec<&Instance> = (self.known.iter())
+            .filter(|k| !k.running && !taken.contains(k))
+            .map(|k| &k.instance)
+            .collect();
+        let line = |i: &&Instance| format!("{} is not running: update leaves it stopped", i.name());
+        let lines: Vec<String> = stopped.iter().map(line).collect();
+        let lines: Vec<String> = lines.into_iter().filter(|l| !notes.contains(l)).collect();
+        if lines.is_empty() {
+            return;
+        }
+        lines.into_iter().for_each(&mut *say);
+        // One command per network, naming each token and the network, as the other start commands
+        // printed here do: `start all` alone reads them from config.json, which may name neither.
+        let mut networks: Vec<&str> = Vec::new();
+        for i in &stopped {
+            if !networks.contains(&i.network.as_str()) {
+                networks.push(&i.network);
+            }
+        }
+        for network in networks {
+            let mut tokens: Vec<&str> = Vec::new();
+            for i in stopped.iter().filter(|i| i.network == network) {
+                if !tokens.contains(&i.token.as_str()) {
+                    tokens.push(&i.token);
+                }
+            }
+            let tokens: String = tokens.iter().map(|t| format!(" --token {t}")).collect();
+            let all = format!("heartwood start all{tokens} --network {network}");
+            say(format!(
+                "start what is stopped with `{all}`, and a forger or a core with `{all} --forger` only if no other machine forges with its keys"
+            ));
         }
     }
 
@@ -856,8 +873,16 @@ fn way_out(known: &[Known], instance: &Instance, reads: u32) -> String {
 /// The line that names the index of the indexer `i` when the binary its start runs does not read
 /// it, or it cannot be read: `program`, by default the program its restart runs (its unit's or its
 /// supervisor's). `None` otherwise, and for a program that does not answer `version --verbose`:
-/// its start says why it fails.
+/// its start says why it fails. An empty index is what a first start broken off while SQLite made
+/// the file leaves: with no store beside it, a store with no block after the genesis block, or one
+/// this binary cannot read (the start then says why), nothing was indexed yet and the start makes
+/// the index, so it is `None`; beside a store with blocks it is named, as that indexer would halt.
 pub(crate) fn unread_index_of(i: &Instance, program: Option<PathBuf>) -> Option<String> {
+    let index = crate::app::indexer::index_path(&i.paths.data);
+    let empty = fs::metadata(&index).is_ok_and(|m| m.is_file() && m.len() == 0);
+    if empty && store_tip(i).is_none_or(|tip| tip <= heartwood_crypto::blocks::GENESIS_HEIGHT) {
+        return None;
+    }
     let recorded = || {
         update_run::restart_argv(i, None)
             .ok()?
@@ -917,8 +942,9 @@ fn index_version(path: &Path) -> std::io::Result<Option<u32>> {
     }
 }
 
-/// The tip of the store of `relay`, opened read-only; `None` when there is no store, no block or
-/// the store cannot be read by this binary.
+/// The tip of the store of `relay` (or of an indexer, which keeps one in its data directory too),
+/// opened read-only; `None` when there is no store, no block or the store cannot be read by this
+/// binary.
 fn store_tip(relay: &Instance) -> Option<u32> {
     use heartwood_database::ChainRead;
     let settings = Settings::in_data_dir(&relay.paths.data);
