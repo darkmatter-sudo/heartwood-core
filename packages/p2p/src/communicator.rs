@@ -43,7 +43,7 @@ use heartwood_p2p_wire::RouteId;
 use heartwood_p2p_wire::codecs::{blocks, peer as peer_codecs, transactions};
 use heartwood_p2p_wire::errors::{DecodeError, ReplyRefused, RequestError};
 use heartwood_p2p_wire::limits::{self, BlockParams};
-use heartwood_p2p_wire::replies::{CommonBlock, PeerAddress};
+use heartwood_p2p_wire::replies::{CommonBlock, DiscoveryCandidate};
 use heartwood_p2p_wire::requests::{BlockLimit, ClientRequest, CommonBlockIds, Headers};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep};
@@ -236,7 +236,7 @@ where
         let raw = parts
             .transport
             .emit(
-                peer.address(),
+                peer,
                 route,
                 payload,
                 parts.options.get_blocks_timeout,
@@ -292,9 +292,7 @@ where
         let payload = parts.rules.encode_request(&request, &self.headers);
         parts.transport.forget_error(ip);
         let started = Instant::now();
-        let reply = parts
-            .transport
-            .emit(peer.address(), route, payload, timeout, limit);
+        let reply = parts.transport.emit(peer, route, payload, timeout, limit);
         let answered = || {
             let latency = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
             peer.with(|peer| {
@@ -653,7 +651,7 @@ where
         Ok(Some(state))
     }
 
-    async fn get_peers(&self, peer: &SharedPeer, silent: bool) -> Option<Vec<PeerAddress>> {
+    async fn get_peers(&self, peer: &SharedPeer, silent: bool) -> Option<Vec<DiscoveryCandidate>> {
         let shared = &self.shared;
         if shared.violator(peer) {
             return None;

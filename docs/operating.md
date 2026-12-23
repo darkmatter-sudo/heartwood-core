@@ -1258,6 +1258,16 @@ Set `options.clients.trustLoopback` to `true` only where outside clients cannot 
 through an exempt proxy. The exemption covers `127.0.0.1` and `::1`. IPv4-mapped addresses
 are treated as their IPv4 addresses.
 
+The edge in front of an indexer should limit the number of requests each client address has in
+flight, and how long a request may take, as well as the rate of requests. A rate limit alone does
+not keep a few slow reads from holding the indexer's four read connections. With
+`options.clients.trustLoopback` off, all users of a same-machine proxy are one client to the
+indexer (3 requests in flight and one heavy read between them), so the edge's per-address limits
+are what keeps one user from using that share. With it on, the indexer applies no per-client bound
+to the proxy, and the edge's limits are the only fairness; the indexer then protects only itself
+(32 requests, 2 heavy reads and 4 read connections in all). Serve routes that many users ask for
+the same way (lists, holders) from an edge cache when the edge has one.
+
 The shipped profile asks the relay once at boot (`skipDiscovery`) and keeps the follower's retry on: it
 sets `minimumNetworkReach` to 1, the number of relays in `peers.json`, and does not set
 `ignoreMinimumNetworkReach`. A relay answers peers as not ready until its own boot has ended, so an
@@ -1627,7 +1637,7 @@ default devnet block does) should raise `maxSubnetHandshakes` to the node count 
 once. These limits are provisional defaults and will be tuned using public testnet flood telemetry (see
 [hardening.md](hardening.md)).
 
-A relay that a peer asks to judge a fork block that opens a later round (the peer verifier, [finality.md](finality.md) section 7) works within local limits that are set in the code and are not rules of the chain: it rewinds its own copy of the state by at most 5,000 blocks, and never below its finalized height on a network that enforces finality: a question about a block below that height is answered at once as a conflict with local finality ([finality.md](finality.md) section 7, Conflicting peers), with no copy; it makes at most one such copy at a time, and after a copy that took a time `t` it makes no further copy for the longer of one second and ten times `t`, at most sixty seconds; and it turns away the subnet that caused the last copy while another subnet's question is waiting. The fork choice's replay of a candidate branch ([finality.md](finality.md) section 7) has its own bound: one branch at a time, the best claim first; it does not take the verifier's turn, and the verifier's copies do not take its turn. A candidate that ends without the relay reaching its tip is remembered by the id of that tip, in memory only, and is not chosen again for 600 seconds after it ended, whichever peer names it; at most 64 such tips are remembered, the oldest forgotten first, and another tip that the same peer names is judged afresh. A candidate that ends because one of its blocks could not be judged yet is not a failed one: a block whose slot has not started by the relay's clock is fetched again once the slot has started (at most 600 seconds on), and a block the relay could not judge (its signature verifier unavailable) or holds for an activation it does not know is fetched again after one second, a wait that doubles with each such end in a row for the same tip, up to 64 seconds. Ending a candidate blames no peer: a peer is held to account only for what it served ([finality.md](finality.md) section 7, Bad objects and bad branches), never for a branch that grew too deep, did not link or did not win. Another implementation may choose other limits.
+A relay that a peer asks to judge a fork block that opens a later round (the peer verifier, [finality.md](finality.md) section 7) works within local limits that are set in the code and are not rules of the chain: it rewinds its own copy of the state by at most 5,000 blocks, and never below its finalized height on a network that enforces finality: a question about a block below that height is answered at once as a conflict with local finality ([finality.md](finality.md) section 7, Conflicting peers), with no copy; it makes at most one such copy at a time, and after a copy that took a time `t` it makes no further copy for the longer of one second and ten times `t`, at most sixty seconds; and it turns away the subnet that caused the last copy while another subnet's question is waiting. The fork choice's replay of a candidate branch ([finality.md](finality.md) section 7) has its own bound: one branch at a time, the best claim first; it does not take the verifier's turn, and the verifier's copies do not take its turn. A candidate that ends without the relay reaching its tip is remembered by the id of that tip, in memory only, and is not chosen again for 600 seconds after it ended, whichever peer names it; at most 64 such tips are remembered, the oldest forgotten first, and another tip that the same peer names is judged afresh. A candidate whose peer served no page of its branch (gone, or answering nothing) is remembered for that peer only: another peer that names the same tip is asked for the branch at once. A candidate that ends because one of its blocks could not be judged yet is not a failed one: a block whose slot has not started by the relay's clock is fetched again once the slot has started (at most 600 seconds on), and a block the relay could not judge (its signature verifier unavailable) or holds for an activation it does not know is fetched again after one second, a wait that doubles with each such end in a row for the same tip, up to 64 seconds. A branch that the relay's copy of the state took but its live state then refused (the old chain is restored) is fetched again in the same way. Ending a candidate blames no peer: a peer is held to account only for what it served ([finality.md](finality.md) section 7, Bad objects and bad branches), never for a branch that grew too deep, did not link or did not win. Another implementation may choose other limits.
 
 ### The other peer-to-peer options
 
@@ -1761,8 +1771,8 @@ are the oldest and go first.
 
 **What one client may hold.** The API also gives each client, keyed as the rate limit keys it, a share
 of its work ([api.md](spec/api.md), section 1, Limits): one heavy request in flight among
-`/account/all-balances`, `/asset`, `/asset/list`, `/account/locks`, `/validator/voters` and
-`/finality/proof`; an eighth of `options.edge.maxInFlight` (8 of the default 64) of the requests that
+`/account/all-balances`, `/asset`, `/asset/list`, `/account/locks`, `/validator/voters`,
+`/finality/evidence` and `/finality/proof`; an eighth of `options.edge.maxInFlight` (8 of the default 64) of the requests that
 read the node or the pool at once; and 8 of the 64 submissions the node holds outstanding for the API.
 A request over a share is answered 503 `unavailable` at once, with no wait, so a wallet or explorer
 sends the heavy routes one after another. Everyone whose requests reach the API from one address (or
@@ -1894,7 +1904,7 @@ start the forger.
 - **A token twice.** `--token` given twice with the same token (from `config.json` and on the command
   line) is one token: its roles are stopped, started and listed once.
 - **A node that dies at its start.** `heartwood <role> start`, `restart` and `start all` watch the node
-  for a third of a second after the supervisor starts it. A node that has exited and left the role
+  for one second after the supervisor starts it. A node that has exited and left the role
   `errored` in that time is not a started node: the command exits with status 1 and says
   `it exited at its start (exit status: N): <the last line of its error log>`, then names
   `heartwood <role> log --error`.
@@ -2344,6 +2354,20 @@ use the binary and that it will not restart (`also uses this binary, not restart
 `restart: <names>`, and asks `go on?` unless `--yes` or `--force` is given. Without a terminal and
 without `--yes` it changes nothing (`no terminal to confirm on: pass --yes`).
 
+**The update from `v0.2.0-testnet.1`.** That update is done by the updater of `v0.2.0-testnet.1`,
+which differs from the one described in this section. With `--restart` it restarts only the roles
+that run: it starts no stopped role, and it names a stopped forger but not a stopped relay. It
+checks that a role's command line names a passphrase file, but it does not open the file, so a role
+whose file is missing can be reported as started and then ends `errored`. Its wait for a relay's
+sync has no end for a halted network: it lasts the whole `--sync-timeout` (10 minutes by default),
+and the forger is then left stopped, with its start command. It does not remove the files of an
+update that was broken off, and it does not look at the index (above). It blocks no signal, so a
+terminal that closes, or Ctrl-C, during the update leaves stopped the roles it had stopped. So run
+that update where the terminal stays open (tmux, screen or the machine's console), check with
+`heartwood status` that every role runs before the update and again after it, and check that each
+passphrase file is where the role's recorded command names it. Start what is stopped with
+`heartwood start all --forger`, only if no other machine forges with these keys.
+
 **Which roles it restarts.** For the selected tokens, `--restart` includes stopped roles known
 from a supervisor record or service unit. It uses the same relay and core selection as
 `start all --forger`, and prints that plan's notes: each stopped role it leaves so, and why (such as
@@ -2368,7 +2392,9 @@ such a node can be stopped and started once although it runs the installed relea
 earlier build is restarted, after the relay's or core's sync when that one runs, even when the relay
 or core is left, and each role a flag covers that is stopped is named
 (`<name> is not running: update leaves it stopped`), such as a forger that an earlier run left
-stopped because its relay did not sync in time.
+stopped because its relay did not sync in time. On the installed release, a relay or core that keeps
+running is waited for before its forger stops: when it is not in sync within `--sync-timeout`, the
+update ends with `<relay> not synced after <t> (...): nothing was stopped`, and the forger runs on.
 Choosing a relay or core also restarts its own running forger. Unselected stopped forgers stay
 stopped. Without a restart flag, the terminal asks about each running instance separately.
 With `--yes` alone or with `--no-restart`, the updater restarts nothing.
@@ -2426,6 +2452,16 @@ chain rollback or change the forger's signing record. A release that changes the
 by a rollback: when step 9 warns, or the announcement says the store changes, stop the forger and the
 relay (`heartwood stop all`), copy `<data>/database` as in step 3 above, run
 `heartwood update --yes`, then `heartwood start all --forger`.
+
+**When the installed program does not start at all.** After an install that restarted nothing
+(`--no-restart`, or `--yes` without a restart flag), no role has tried the new file yet, and the
+running roles still run the earlier one. If the new file does not start at all,
+`heartwood update --rollback` cannot run either, since it is a command of that file. Put the earlier
+file back by hand: in the binary's directory, `mv heartwood.prev heartwood` (the binary's own name,
+and that name with `.prev`), then run `heartwood restart all` and check `heartwood status`. Start a
+role that is stopped with `heartwood start all --forger`, only if no other machine forges with these
+keys. Until the next update installs a release, there is no `heartwood.prev`, and `--rollback`
+refuses.
 
 If an older updater installed the current binary, select the token used for that update on the
 first rollback. When no shared record exists, the updater accepts a selected token's earlier

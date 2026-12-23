@@ -137,19 +137,34 @@ fn a_known_activation_or_one_at_or_below_the_own_protocol_is_not_counted() {
 }
 
 #[test]
-fn a_peer_that_has_crossed_counts_toward_the_activation_of_its_version() {
+fn a_peer_that_announced_the_activation_and_crossed_it_still_counts_toward_it() {
     let seated = own_relays(53);
     let record = ActivationRecord::new();
-    record.note(id(0), &hello(id(0), 2, Some(A)), &seated, OWN);
-    // Peers that already run version 3 (refused as incompatible_protocol) count toward A.
-    for n in 1..5 {
+    for n in 0..5 {
+        record.note(id(n), &hello(id(n), 2, Some(A)), &seated, OWN);
+    }
+    // Peers that then run version 3 (refused as incompatible_protocol) still count toward A.
+    for n in 0..5 {
         record.note(id(n), &hello(id(n), 3, None), &seated, OWN);
     }
     assert_eq!(count(&record, &seated)[0].seats, 5);
+    assert_eq!(record.stated(id(0)).unwrap().crossed, [A]);
+}
+
+#[test]
+fn a_peer_that_runs_the_version_without_having_named_the_height_counts_for_nothing() {
+    let seated = own_relays(53);
     // Crossed peers alone name no height: nothing to count toward.
     let alone = ActivationRecord::new();
     alone.note(id(1), &hello(id(1), 3, None), &seated, OWN);
     assert!(count(&alone, &seated).is_empty());
+    // Nor do they count toward the activation another seat names.
+    let record = ActivationRecord::new();
+    record.note(id(0), &hello(id(0), 2, Some(A)), &seated, OWN);
+    for n in 1..50 {
+        record.note(id(n), &hello(id(n), 3, None), &seated, OWN);
+    }
+    assert_eq!(count(&record, &seated)[0].seats, 1);
 }
 
 #[test]
@@ -207,10 +222,12 @@ fn the_hold_needs_the_supermajority_of_the_seats_and_no_fewer() {
         (hold.height(), hold.quorum, hold.announced.seats),
         (36_000, 36, 36)
     );
-    // Peers that have crossed count toward it too.
+    // Peers that announced it and have crossed it count toward it too.
     let crossed = ActivationRecord::holding(supermajority);
-    crossed.note(id(0), &hello(id(0), 2, Some(A)), &seated, OWN);
-    for n in 1..36 {
+    for n in 0..36 {
+        crossed.note(id(n), &hello(id(n), 2, Some(A)), &seated, OWN);
+    }
+    for n in 0..36 {
         crossed.note(id(n), &hello(id(n), 3, None), &seated, OWN);
     }
     assert!(holding(&count(&crossed, &seated), supermajority).is_some());
@@ -512,6 +529,209 @@ fn the_attested_words_come_back_as_they_were_kept() {
     assert_eq!(again.contents(), kept);
     assert_eq!(count(&again, &seated), count(&record, &seated));
     assert_eq!(count(&again, &seated)[0].seats, 39);
+}
+
+/// The hold of `record` as the node judges it: the height of the lowest activation of `own` at
+/// the quorum, over `known` activations.
+fn hold_of(
+    record: &ActivationRecord,
+    seated: &[SeatKeys],
+    own: Own,
+    known: &dyn Fn(u32, u16) -> bool,
+) -> Option<u32> {
+    let found = record.tally(own, seated, 53, known);
+    holding(&found, supermajority).map(|hold| hold.height())
+}
+
+/// The seats 0 to 39 announce `A` and then cross it, as after an activation.
+fn crossed_seats(seated: &[SeatKeys]) -> ActivationRecord {
+    let record = ActivationRecord::holding(supermajority);
+    for n in 0..40 {
+        record.note(id(n), &hello(id(n), 2, Some(A)), seated, OWN);
+    }
+    for n in 0..40 {
+        record.note(id(n), &hello(id(n), 3, None), seated, OWN);
+    }
+    record
+}
+
+#[test]
+fn one_seat_announcing_another_height_does_not_move_the_hold_of_an_old_node() {
+    let seated = own_relays(53);
+    let record = crossed_seats(&seated);
+    assert_eq!(hold_of(&record, &seated, OWN, &nothing_known), Some(A.0));
+    // Seat 52 alone announces (1, 3), a height no other seat names.
+    record.note(id(52), &hello(id(52), 2, Some((1, 3))), &seated, OWN);
+    let found = count(&record, &seated);
+    assert_eq!(
+        found
+            .iter()
+            .map(|a| (a.height, a.seats))
+            .collect::<Vec<_>>(),
+        [(36_000, 40), (1, 1)]
+    );
+    assert_eq!(hold_of(&record, &seated, OWN, &nothing_known), Some(A.0));
+    // The same by the seat's own attestation.
+    attest(&record, 51, ROUND, Some((2, 3)));
+    assert_eq!(hold_of(&record, &seated, OWN, &nothing_known), Some(A.0));
+}
+
+#[test]
+fn a_syncing_node_is_not_held_below_a_height_one_seat_announces() {
+    // The node's milestones schedule A and its tip is below it: own protocol 2, own next A.
+    let seated = own_relays(53);
+    let own = Own {
+        protocol: 2,
+        next: Some(A),
+    };
+    let known = |height: u32, version: u16| (height, version) == A;
+    let record = ActivationRecord::holding(supermajority);
+    // Forty relays that announced A before the node met them have crossed it since.
+    for n in 0..40 {
+        record.note(id(n), &hello(id(n), 2, Some(A)), &seated, OWN);
+        record.note(id(n), &hello(id(n), 3, None), &seated, own);
+    }
+    assert_eq!(hold_of(&record, &seated, own, &known), None);
+    // One seat announces (5, 3): it has one seat, whatever the others have crossed.
+    record.note(id(52), &hello(id(52), 2, Some((5, 3))), &seated, own);
+    attest(&record, 51, ROUND, Some((6, 3)));
+    let found = record.tally(own, &seated, 53, &known);
+    assert_eq!(
+        found
+            .iter()
+            .map(|a| (a.height, a.seats))
+            .collect::<Vec<_>>(),
+        [(5, 1), (6, 1)]
+    );
+    assert_eq!(hold_of(&record, &seated, own, &known), None);
+    // Crossed seats that never named a height do not help it either.
+    let bare = ActivationRecord::holding(supermajority);
+    for n in 0..40 {
+        bare.note(id(n), &hello(id(n), 3, None), &seated, own);
+    }
+    bare.note(id(52), &hello(id(52), 2, Some((5, 3))), &seated, own);
+    assert_eq!(hold_of(&bare, &seated, own, &known), None);
+}
+
+#[test]
+fn a_supermajority_that_announces_the_same_height_still_holds_a_node_below_it() {
+    let seated = own_relays(53);
+    let record = ActivationRecord::holding(supermajority);
+    for n in 0..36 {
+        record.note(id(n), &hello(id(n), 2, Some((5, 3))), &seated, OWN);
+    }
+    assert_eq!(hold_of(&record, &seated, OWN, &nothing_known), Some(5));
+    // One seat announcing another height changes nothing: the lowest one that has the seats holds.
+    record.note(id(52), &hello(id(52), 2, Some((1, 3))), &seated, OWN);
+    assert_eq!(hold_of(&record, &seated, OWN, &nothing_known), Some(5));
+}
+
+#[test]
+fn thirty_five_seats_that_announce_a_height_do_not_hold_and_thirty_six_do() {
+    let seated = own_relays(53);
+    // By the hello of their relays.
+    let record = ActivationRecord::holding(supermajority);
+    for n in 0..35 {
+        record.note(id(n), &hello(id(n), 2, Some(A)), &seated, OWN);
+    }
+    assert_eq!(hold_of(&record, &seated, OWN, &nothing_known), None);
+    record.note(id(35), &hello(id(35), 2, Some(A)), &seated, OWN);
+    assert_eq!(hold_of(&record, &seated, OWN, &nothing_known), Some(A.0));
+    // Crossed seats among the 35 do not make a 36th out of a seat that named another height.
+    let record = ActivationRecord::holding(supermajority);
+    for n in 0..35 {
+        record.note(id(n), &hello(id(n), 2, Some(A)), &seated, OWN);
+        record.note(id(n), &hello(id(n), 3, None), &seated, OWN);
+    }
+    record.note(id(35), &hello(id(35), 2, Some((1, 3))), &seated, OWN);
+    assert_eq!(hold_of(&record, &seated, OWN, &nothing_known), None);
+    record.note(id(35), &hello(id(35), 2, Some(A)), &seated, OWN);
+    assert_eq!(hold_of(&record, &seated, OWN, &nothing_known), Some(A.0));
+    // By a mix of hello and attestation, a seat once.
+    let record = ActivationRecord::holding(supermajority);
+    for n in 0..20 {
+        record.note(id(n), &hello(id(n), 2, Some(A)), &seated, OWN);
+    }
+    for n in 15..35 {
+        attest(&record, n, ROUND, Some(A));
+    }
+    assert_eq!(hold_of(&record, &seated, OWN, &nothing_known), None);
+    attest(&record, 35, ROUND, Some((1, 3)));
+    assert_eq!(hold_of(&record, &seated, OWN, &nothing_known), None);
+}
+
+#[test]
+fn the_hold_stays_when_the_seats_that_crossed_announce_the_next_activation() {
+    let seated = own_relays(53);
+    let record = crossed_seats(&seated);
+    let next = (50_000, 4);
+    for n in 0..40 {
+        record.note(id(n), &hello(id(n), 3, Some(next)), &seated, OWN);
+    }
+    let found = count(&record, &seated);
+    assert_eq!(
+        found
+            .iter()
+            .map(|a| (a.height, a.seats))
+            .collect::<Vec<_>>(),
+        [(36_000, 40), (50_000, 40)]
+    );
+    // The lowest height holds: the old node does not run past A on rules it does not know.
+    assert_eq!(hold_of(&record, &seated, OWN, &nothing_known), Some(A.0));
+    // The seats cross that one too: both are still remembered.
+    for n in 0..40 {
+        record.note(id(n), &hello(id(n), 4, None), &seated, OWN);
+    }
+    assert_eq!(record.stated(id(0)).unwrap().crossed, [A, next]);
+    assert_eq!(hold_of(&record, &seated, OWN, &nothing_known), Some(A.0));
+    // A node that learned A knows it no more as unknown and holds at the next.
+    let knows = |height: u32, version: u16| (height, version) == A;
+    let upgraded = Own {
+        protocol: 3,
+        next: None,
+    };
+    assert_eq!(hold_of(&record, &seated, upgraded, &knows), Some(next.0));
+}
+
+#[test]
+fn what_a_peer_remembers_of_its_crossings_is_bounded_and_dropped_once_known() {
+    let seated = own_relays(53);
+    let record = ActivationRecord::new();
+    for version in 3..9_u16 {
+        let next = (u32::from(version) * 1_000, version);
+        record.note(id(0), &hello(id(0), version - 1, Some(next)), &seated, OWN);
+        record.note(id(0), &hello(id(0), version, None), &seated, OWN);
+    }
+    let crossed = record.stated(id(0)).unwrap().crossed;
+    assert_eq!(crossed.len(), MOST_CROSSED);
+    assert_eq!(crossed.last(), Some(&(8_000, 8)));
+    // A node at protocol 7 has no use for what is at or below version 7.
+    let own = Own {
+        protocol: 7,
+        next: None,
+    };
+    record.note(id(0), &hello(id(0), 8, None), &seated, own);
+    assert_eq!(record.stated(id(0)).unwrap().crossed, [(8_000, 8)]);
+}
+
+#[test]
+fn the_statements_of_keys_no_seat_registers_any_more_are_let_go() {
+    let seated = own_relays(53);
+    let record = ActivationRecord::new();
+    for n in 0..30 {
+        record.note(id(n), &hello(id(n), 2, Some(A)), &seated, OWN);
+    }
+    assert_eq!(record.entries().len(), 30);
+    // Seats 0 to 9 leave, or rotate their node keys: the next hello of any seat lets them go, and
+    // that is a change to keep.
+    let fewer: Vec<SeatKeys> = seated[10..].to_vec();
+    assert!(record.note(id(40), &hello(id(40), 2, Some(A)), &fewer, OWN));
+    let kept: Vec<NodeId> = record.entries().into_iter().map(|(id, _)| id).collect();
+    assert!(kept.iter().all(|key| *key >= id(10)));
+    assert_eq!(kept.len(), 21);
+    assert_eq!(count(&record, &fewer)[0].seats, 21);
+    // Nothing more to let go: a hello that changes nothing is no change.
+    assert!(!record.note(id(40), &hello(id(40), 2, Some(A)), &fewer, OWN));
 }
 
 #[test]

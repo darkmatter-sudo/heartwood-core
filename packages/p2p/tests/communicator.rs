@@ -41,7 +41,7 @@ use heartwood_p2p_wire::limits;
 use heartwood_p2p_wire::messages::blocks::PostBlockResponse;
 use heartwood_p2p_wire::messages::peer::{Common, GetCommonBlocksResponse, Peer as ListedPeer};
 use heartwood_p2p_wire::messages::transactions::GetUnconfirmedTransactionsResponse;
-use heartwood_p2p_wire::replies::{CommonBlock, PeerAddress};
+use heartwood_p2p_wire::replies::{CommonBlock, DiscoveryCandidate, PeerAddress};
 use heartwood_p2p_wire::requests::ClientRequest;
 use peer_fakes::*;
 use tokio::time::Instant;
@@ -180,9 +180,12 @@ async fn each_route_sends_its_request_with_its_limit_and_timeout() {
     let addresses = client.get_peers(&peer, true).await.unwrap();
     assert_eq!(
         addresses,
-        [PeerAddress {
-            ip: "192.0.2.9".into(),
-            port: 4002
+        [DiscoveryCandidate {
+            address: PeerAddress {
+                ip: "192.0.2.9".into(),
+                port: 4002
+            },
+            node_id: None,
         }]
     );
     let expected = CommonBlock {

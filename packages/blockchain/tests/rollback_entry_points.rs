@@ -176,13 +176,14 @@ const LOWERING: &[(&str, &[(&str, usize)])] = &[
     // release), the devnet's reset of a node's data directory (feature `devnet`, never in a
     // release build: the store and the anchor file go together, a fresh node) and the timers of
     // the idle limits of the API and of the indexer's edge, which delete nothing (the timer of a
-    // connection is set again after progress and when it fires early, J7-10).
+    // connection is set again after progress and when it fires early, J7-10; the edge's also when
+    // a write waits for a client that reads nothing).
     (
         "reset",
         &[
             ("packages/core/src/commands/devnet.rs", 2),
             ("packages/api/src/limits.rs", 2),
-            ("packages/indexer/src/edge.rs", 2),
+            ("packages/indexer/src/edge.rs", 3),
         ],
     ),
     // The store's own rollback: the operator's `snapshot rollback` (refused below the finality

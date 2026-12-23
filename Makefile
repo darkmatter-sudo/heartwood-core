@@ -201,6 +201,7 @@ test: ## cargo test: each library crate alone, with no features and with all
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-indexer --lib history_v1_vectors
 	cd vectors/sealed-v1 && sha256sum -c SHA256SUMS
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-blockchain --features recorder-switch --test fin25_recorder_identity
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-blockchain --features list-override --test start_name_lists
 	$(TOOLCHAIN) && for package in $(NODE_CRATES); do \
 	    cargo test --locked -p "$$package" && cargo test --locked -p "$$package" --all-features || exit 1; \
 	done
@@ -674,6 +675,7 @@ SEAMS         += heartwood-core:devnet heartwood-core:difftest heartwood-cli:dev
 SEAMS         += heartwood-core:test-program
 SEAMS         += heartwood-crypto:migration-drill heartwood-state:migration-drill
 SEAMS         += heartwood-blockchain:recorder-switch
+SEAMS         += heartwood-crypto:list-override heartwood-blockchain:list-override
 
 # The migration drill: the state half and the node half, in process, with the test-only feature that
 # makes header version 2 and the milestone key `drill.migration` exist. The feature is a release seam

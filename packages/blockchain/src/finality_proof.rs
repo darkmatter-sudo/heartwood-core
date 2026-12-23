@@ -42,9 +42,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use heartwood_crypto::Milestones;
 use heartwood_crypto::blocks::BlockId;
 use heartwood_crypto::blocks::merkle::inclusion_proof;
+use heartwood_crypto::transactions::Transaction;
 use heartwood_crypto::transactions::registry::OperationKind;
 use heartwood_crypto::transactions::types::{Operation, RotateTarget};
-use heartwood_crypto::transactions::{Transaction, TxRules};
 use heartwood_database::{BlockRow, ChainRead, DatabaseError, TransactionRow};
 use heartwood_finality::proof::codec::{Entry, Event, Proof, TxRef};
 use heartwood_finality::proof::verify::ProofParams;
@@ -154,8 +154,11 @@ impl From<DatabaseError> for Halt {
     }
 }
 
+/// A stored transaction, read with the rules of the store (every kind a block can hold): its block
+/// judged it when it was applied, whatever kinds the default rules leave off.
 fn decoded(row: &TransactionRow) -> Result<Held, Halt> {
-    let tx = Tx::decode(&row.bytes, &TxRules::default()).map_err(|_| corrupt("a transaction"))?;
+    let rules = crate::sealing::storage_rules();
+    let tx = Tx::decode(&row.bytes, &rules).map_err(|_| corrupt("a transaction"))?;
     Ok((row.block_height, row.sequence, tx))
 }
 

@@ -61,6 +61,16 @@ start it again, so that the chain is indexed again from the relay. The data dire
 roles that run under one token and network: it also holds the forger's signing record and the validator
 records, which stay. A file of a newer version is the newer indexer's.
 
+**The holders table.** Beside the tables of its version the file holds `asset_holders`, one row for
+each account and asset whose balance at the indexed tip is above zero, and the `meta` key
+`holders_tip` that names the tip (height and block id) the table is exact for. The table is derived
+from `balances`: the writer updates it in the commit of every block and every revert, and when it
+opens a file whose table is missing or whose marker is not the indexed tip (a file an indexer
+without the table wrote to) it rebuilds the table in one pass over `balances` before it serves. The
+table has no schema version of its own, an indexer that does not know it ignores it, and it can be
+dropped at any time. The first start on a large existing file takes time proportional to the history
+of its balances, with the writer lock held.
+
 **Transaction history v1.** Sealing is **not active on any network**. A configured indexer
 requires a [stopped upgrade](../sealing.md#stopped-migration) of existing stores, first its own
 primary chain database from v4 to v5, then the index from v8 to v9. This in-place upgrade preserves
@@ -116,9 +126,13 @@ protocol value under the plain name with the suffix `_seconds`.
 
 ### Heavy reads
 
-Every request to `/name/list`, `/validator/snapshot`, `/validator/sharing`, `/validator/funding` or
-`/validator/reliability` is a heavy read. Each search below is heavy if it names none of its key
-fields, its `offset` is at least 1,000, or it uses `operator: or`.
+Every request to `/name/list`, `/validator/snapshot`, `/validator/sharing`, `/validator/funding`,
+`/validator/reliability` or `/asset/holders` is a heavy read. The last is heavy whatever page it asks
+for, because a block below the indexed tip is read by scanning the whole history of the asset. A
+request to `/asset/transactions`, `/lock/list`, `/swap/list`, `/finality/rounds`,
+`/validator/penalties`, `/validator/rounds` or `/account/received` is heavy if its `offset` is at
+least 1,000, because the rows before the page are read and dropped. Each search below is heavy if it
+names none of its key fields, its `offset` is at least 1,000, or it uses `operator: or`.
 
 | Search | Key fields |
 |---|---|
@@ -130,8 +144,14 @@ fields, its `offset` is at least 1,000, or it uses `operator: or`.
 Heavy reads use the shared pool of four read connections. After reading the request body, the
 indexer checks for one of two concurrent heavy read permits and, for a counted client, its one
 heavy read permit. If either required permit is unavailable, the indexer answers `unavailable`
-(503) immediately, before waiting for a reader. It remembers up to 256 search totals at the
-newest indexed tip.
+(503) immediately, before waiting for a reader. It remembers up to 256 totals of searches and lists
+(and of holders) at the newest indexed tip: the same request at the same tip is counted once.
+
+Three routes read every row of one subject and page the answer in memory: `/validator/terms` and
+`/validator/declarations` (the terms and the memos one validator sent) and `/account/keys` (the key
+events of one account, which a replay needs whole). Their cost is bounded by the number of
+transactions that validator or account paid fees for, so it grows with that subject's own use and not
+with the history of the chain; they are not heavy reads.
 
 ## 2. Routes
 
@@ -816,7 +836,7 @@ Errors: none beyond the common ones.
   "state": "following",
   "relay": { "tip_index": 2, "synced": true },
   "events": { "oldest_id": 1, "newest_id": 3 },
-  "software_version": "0.2.0"
+  "software_version": "0.2.1"
 }
 ```
 
@@ -858,7 +878,12 @@ order of the chain (block, then position). Errors: `asset_not_found`, `indexer_b
 Served where the asset layer is in force. Request: `asset_id`, optional `block_identifier`, `offset`, `limit`.
 Response: the stamp, `asset_id`, `holders` (each `{ "address", "balance" }`, the accounts whose liquid balance of
 the asset is above zero, ordered by balance descending and then by the bytes of the address; units in escrow belong to
-no holder), `total_count` and `next_offset`. Errors: `asset_not_found`, `indexer_behind`.
+no holder), `total_count` and `next_offset`. Errors: `asset_not_found`, `indexer_behind`. A request is
+a heavy read (section 1, "Heavy reads"), and its `total_count` is remembered for the indexed tip.
+At the indexed tip the page is read from the holders table in the order of its index, so the work
+is the offset and the limit, not the history of the asset. A block below the tip is read by scanning
+the balances up to it, and so is a request on a file whose table does not match the tip; the answers
+are the same.
 
 ### 2.21 `/lock/list`
 
@@ -1000,7 +1025,10 @@ The three numbers are the options `options.clients.maxConnections`, `maxStreams`
 `options.clients.trustLoopback` is on (it is off by default), so an indexer behind a proxy on the same
 machine sees one client, the proxy, for all its users. The indexer uses the connection's peer
 address even if the proxy sends a forwarded-client header. The proxy's users share the default
-three requests in flight. Use a separate indexer for an explorer or portal backend. Turn on
+three requests in flight and one heavy read, and one slow request makes the others of that proxy wait or
+be answered `unavailable`. The indexer has no request rate limit: whatever fronts it should limit
+the requests in flight per client address, not only their rate (`operating.md`, the indexer
+section). Use a separate indexer for an explorer or portal backend. Turn on
 `options.clients.trustLoopback` only where outside clients cannot reach the indexer through an
 exempt proxy. It exempts `127.0.0.1` and `::1` after IPv4-mapped addresses are treated as their
 IPv4 addresses.

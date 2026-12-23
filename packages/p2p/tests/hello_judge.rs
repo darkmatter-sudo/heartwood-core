@@ -402,3 +402,16 @@ fn a_forger_link_is_judged_by_the_two_hellos_alone() {
         Err(JudgeError::Refused(HelloRefusal::IncompatibleProtocol))
     );
 }
+
+#[test]
+fn an_in_sync_pair_keeps_each_other_across_the_first_of_two_scheduled_steps() {
+    // At the first step the node that applied it states (2, next 200 -> 3) while its neighbour
+    // one block behind still states (1, next 100 -> 2): the block the neighbour needs is on the
+    // other side of that hello.
+    for (behind, ahead) in [(99, 100), (98, 101), (199, 200)] {
+        assert!(
+            admitted_both_ways(&TWO_STEPS, behind, ahead),
+            "a node at {behind} and one at {ahead}"
+        );
+    }
+}

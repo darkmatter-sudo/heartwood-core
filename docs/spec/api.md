@@ -105,7 +105,7 @@ Mesh's balance answer.
 | Request body | 4,194,304 bytes | HTTP 413, `payload_too_large` |
 | Transactions in one submission | 40 (the pool's per-request count) | `invalid_request`, refusal `submission_too_large` |
 | Requests per client address | The edge's rate limit (section 8) | HTTP 429, `rate_limited` |
-| Heavy requests per client, in flight | 1 among `/account/all-balances`, `/asset`, `/asset/list`, `/account/locks`, `/validator/voters` and `/finality/proof` | HTTP 503, `unavailable` |
+| Heavy requests per client, in flight | 1 among `/account/all-balances`, `/asset`, `/asset/list`, `/account/locks`, `/validator/voters`, `/finality/evidence` and `/finality/proof` | HTTP 503, `unavailable` |
 | Requests per client that read the node or the pool at once | An eighth of `options.edge.maxInFlight` (`config.md`), rounded down, at least 1: 8 of the default 64 | HTTP 503, `unavailable` |
 | Submissions per client outstanding at the relay's node | 8 of the 64 the node holds outstanding for the API | HTTP 503, `unavailable` |
 
@@ -117,7 +117,8 @@ heartwood-indexer). The client is the one of the rate limit (section 8): the con
 the address a trusted proxy reports for it, with an IPv6 address keyed by its /64 prefix. Nothing
 waits for a share: a request over one is answered `unavailable` at once, and may be sent again once
 the client's earlier request has been answered. A heavy request reads far more than a page of rows (a
-walk over many accounts, the scan of the locks of an asset or an account, the build of a proof). A
+walk over many accounts, the scan of the locks of an asset or an account, the walk over the stored
+evidence, the build of a proof). A
 client's second heavy request is refused while its first is in flight, after its body is read and
 before it takes a place among the requests that read the node, so a client sends these routes one
 after another, never side by side. Every request that is served, heavy or not and the cheap routes
@@ -513,7 +514,7 @@ Served by relay and indexer. Request: `network_identifier`, optional `metadata`.
 | `metadata` | `{ "chain_id": number, "protocol_version": number, "software_version": text, "round": number, "seats": number }`, optional `release` (text), `finalized_height` (number, on a network that enforces finality) and `unknown_activation` (object, on a relay) |
 
 `metadata.software_version` is the answering process's software version. Its optional
-`metadata.release` is the exact build stamp, for example `v0.2.0-testnet.1`. The field is absent
+`metadata.release` is the exact build stamp, for example `v0.2.1-testnet.1`. The field is absent
 when the stamp is missing or cannot be announced under the length and character rules in
 [wire.md](wire.md#online-attestation-version-2). The stamp has no role in peer admission.
 
@@ -541,7 +542,7 @@ block, its forgers sign nothing, and `sync_status` says `synced: false` with sta
   "current_block_timestamp": 1767225608000,
   "genesis_block_identifier": { "index": 1, "hash": "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb" },
   "sync_status": { "current_index": 2, "target_index": 2, "stage": "idle", "synced": true },
-  "metadata": { "chain_id": 27668, "protocol_version": 1, "software_version": "0.2.0", "round": 2, "seats": 1 }
+  "metadata": { "chain_id": 27668, "protocol_version": 1, "software_version": "0.2.1", "round": 2, "seats": 1 }
 }
 ```
 
@@ -577,7 +578,7 @@ under the same rule as in `operation_types`.
 
 ```json
 {
-  "version": { "api_version": "2", "node_version": "0.2.0" },
+  "version": { "api_version": "2", "node_version": "0.2.1" },
   "allow": {
     "operation_statuses": [ { "status": "SUCCESS", "successful": true } ],
     "operation_types": [ "GENESIS_ISSUE", "SECOND_KEY_REGISTER", "VALIDATOR_REGISTER", "TRANSFER", "VALIDATOR_RESIGN", "BURN", "VOTE", "KEY_ROTATE", "VALIDATOR_UPDATE", "MULTISIG_REGISTER", "NAME_REGISTER", "NAME_CLAIM", "SHARE_DECLARE", "FEE", "REWARD", "DONATION" ],
@@ -1122,7 +1123,7 @@ By slot, the parent of the round opener supplies the snapshot, with genesis for 
 By height, the last block of each round takes the next round's snapshot.
 
 On both `/validator/list` and `/validator`, the version belongs to the validator's forger.
-For example, `"software_version": "0.2.0"` can appear alongside `"release": "v0.2.0-testnet.1"`.
+For example, `"software_version": "0.2.1"` can appear alongside `"release": "v0.2.1-testnet.1"`.
 The validator signs both values in the [attestation](wire.md#online-attestation-version-2).
 This is a self-report. The signature does not establish which executable the validator ran.
 For display use `attestation.release` when present and `attestation.software_version` otherwise.
@@ -1171,7 +1172,7 @@ Errors: none beyond the common ones.
         "node": { "key_id": "8e75a64d756e57041a1b1814dc4b812da7a229b7f5708e3074d2aed9b6b78249", "since_height": 1 }
       },
       "ranking": { "round": 2, "rank": 1, "within_cutoff": true, "seated": true, "vote_weight": "250000000000000000000", "voters": 2 },
-      "attestation": { "round": 2, "software_version": "0.2.0" },
+      "attestation": { "round": 2, "software_version": "0.2.1" },
       "vote_offline": false
     }
   ],

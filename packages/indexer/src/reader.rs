@@ -37,10 +37,12 @@ const STEPS_PER_LOOK: i32 = 2_000;
 const COUNT_ENTRIES: usize = 256;
 
 /// The totals of searches at one indexed tip, so a repeated search counts its range once per block.
+/// A search is kept by the SHA-256 of its text, so a total holds the same few bytes however long
+/// the request was.
 #[derive(Debug, Default)]
 struct Counts {
     tip: Option<(u32, [u8; 32])>,
-    totals: HashMap<String, u64>,
+    totals: HashMap<[u8; 32], u64>,
 }
 
 /// The most computed answers a reader remembers.
@@ -68,8 +70,8 @@ pub struct Reader {
     limit: usize,
     /// How long one read may run.
     budget: Duration,
-    /// Registered names as of one block, shared across pages.
-    pub(crate) names: Mutex<Option<(Tip, crate::routes::names::Registry)>>,
+    /// Registered names as of a few blocks, shared across pages, the most recently read first.
+    pub(crate) names: Mutex<crate::routes::names::Registries>,
     /// The totals counted at the newest tip seen.
     counts: Mutex<Counts>,
     /// The answers of routes that measure, by the block they were read at and the request.
@@ -188,6 +190,7 @@ impl Reader {
         count: impl FnOnce() -> Result<u64, E>,
     ) -> Result<u64, E> {
         let at = (tip.height, tip.id);
+        let key = heartwood_primitives::hash::sha256(key.as_bytes());
         // The count runs with the lock released, also for an older tip: a count can take the
         // whole read budget, and every other search (a remembered total too) takes the lock.
         let older = {
@@ -366,8 +369,67 @@ impl Drop for Lease<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::routes::MAX_BODY_BYTES;
+
+    /// How many totals `reader` remembers.
+    pub(crate) fn remembered(reader: &Reader) -> usize {
+        reader.counts.lock().unwrap().totals.len()
+    }
+
+    /// The bytes the remembered totals of `reader` hold: their slots and the bytes of each key
+    /// (a key held in its slot is counted twice).
+    fn held(reader: &Reader) -> usize {
+        fn slot<K>(_: &HashMap<K, u64>) -> usize {
+            std::mem::size_of::<(K, u64)>()
+        }
+        let counts = reader.counts.lock().unwrap();
+        let keys: usize = (counts.totals.keys())
+            .map(|key| AsRef::<[u8]>::as_ref(key).len())
+            .sum();
+        (counts.totals.capacity())
+            .saturating_mul(slot(&counts.totals))
+            .saturating_add(keys)
+    }
+
+    /// A search text as long as the largest body, ending in `tail`.
+    fn long_key(tail: usize) -> String {
+        let tail = format!("{tail:08}");
+        let mut key = "x".repeat(MAX_BODY_BYTES.saturating_sub(tail.len()));
+        key.push_str(&tail);
+        key
+    }
+
+    #[test]
+    fn the_totals_of_the_largest_searches_hold_little_memory() {
+        let reader = reader();
+        for i in 0..COUNT_ENTRIES {
+            let total: Result<u64, ()> = reader.cached_count(tip(2), long_key(i), || Ok(1));
+            assert_eq!(total, Ok(1));
+        }
+        assert_eq!(remembered(&reader), COUNT_ENTRIES);
+        assert!(held(&reader) < 64 * 1024, "{} bytes", held(&reader));
+    }
+
+    #[test]
+    fn an_equal_long_search_takes_the_remembered_total() {
+        let reader = reader();
+        let first: Result<u64, ()> = reader.cached_count(tip(2), long_key(1), || Ok(5));
+        assert_eq!(first, Ok(5));
+        let again: Result<u64, ()> =
+            reader.cached_count(tip(2), long_key(1), || panic!("counted twice"));
+        assert_eq!(again, Ok(5));
+    }
+
+    #[test]
+    fn searches_that_differ_late_in_a_long_text_have_their_own_totals() {
+        let reader = reader();
+        let first: Result<u64, ()> = reader.cached_count(tip(2), long_key(1), || Ok(5));
+        let second: Result<u64, ()> = reader.cached_count(tip(2), long_key(2), || Ok(9));
+        assert_eq!((first, second), (Ok(5), Ok(9)));
+        assert_eq!(remembered(&reader), 2);
+    }
 
     fn reader() -> Reader {
         Reader {
@@ -377,7 +439,7 @@ mod tests {
             freed: Condvar::new(),
             limit: 1,
             budget: READ_BUDGET,
-            names: Mutex::new(None),
+            names: Mutex::default(),
             counts: Mutex::new(Counts::default()),
             answers: Mutex::new(HashMap::new()),
         }
@@ -408,7 +470,8 @@ mod tests {
         // The older tip's total is not remembered, and the newer tip's total is still there.
         let counts = reader.counts.lock().unwrap_or_else(PoisonError::into_inner);
         assert_eq!(counts.tip, Some((2, tip(2).id)));
-        assert_eq!(counts.totals.get("search"), Some(&7));
+        let key = heartwood_primitives::hash::sha256(b"search");
+        assert_eq!(counts.totals.get(&key), Some(&7));
     }
 
     #[test]

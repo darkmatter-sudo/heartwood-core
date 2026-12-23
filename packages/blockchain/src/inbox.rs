@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use heartwood_pool::{BatchResult, Entry};
+use heartwood_pool::{BatchResult, Entry, Source};
 use tokio::sync::{oneshot, watch};
 
 use heartwood_crypto::blocks::BlockId;
@@ -108,6 +108,7 @@ pub(crate) enum PoolWork {
     },
     /// Admit a batch.
     Post {
+        source: Source,
         entries: Vec<Entry>,
         reply: oneshot::Sender<Result<BatchResult, NodeError>>,
     },
@@ -495,6 +496,7 @@ mod tests {
     fn post() -> PoolWork {
         let (reply, _receiver) = oneshot::channel();
         PoolWork::Post {
+            source: Source::Local,
             entries: Vec::new(),
             reply,
         }

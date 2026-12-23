@@ -248,12 +248,16 @@ peer's `next` is not the node's own, `v` is above the node's `protocolVersion`, 
 node's milestones sets `v` from `H`. The node counts
 such announcements in seats, not in peers. A seated validator of the node's round counts toward
 `(H, v)` when one of the node keys it registered (role 3) is the key the transport authenticated
-for a peer whose hello announces `(H, v)`, or whose hello states a `protocolVersion` of `v` or
-more (a peer that has crossed, which the node refuses as `incompatible_protocol`). A relay that
-hosts several validators counts once for each of them; a peer whose key no seated validator
-registered counts for nothing. What a peer stated is kept after its session closes and is replaced
-by its next hello; once a peer has crossed the activation it announced, its hello names it no
-more and the node keeps it.
+for a peer whose hello announces `(H, v)`, or who announced exactly `(H, v)` and has since crossed
+it (its hello states a `protocolVersion` of `v` or more, which the node refuses as
+`incompatible_protocol`). A seat counts only toward an activation it named: a peer that runs `v`
+or later without the node ever having heard it name `(H, v)` names no height and counts for
+nothing through its hello (its own attestation, below, carries the height). A relay that hosts
+several validators counts once for each of them; a peer whose key no seated validator registered
+counts for nothing. What a peer stated is kept after its session closes and is replaced by its
+next hello; once a peer has crossed the activation it announced, its hello names it no more (or
+names a later one) and the node keeps the crossed activation, up to four, the highest versions.
+The statements of keys that no seated validator registers any more are dropped.
 
 A seat also announces for itself, in the online attestation its consensus key signs (see "Online
 attestation, version 2"). A forger whose milestones schedule an activation names it in the version

@@ -405,6 +405,33 @@ CREATE TABLE stream_events (
 );
 ";
 
+/// The table of the current holders of each asset, added to a file of [`SCHEMA_VERSION`] (or of
+/// its sealed version) when the writer opens it: no schema version of its own, since it is
+/// derived, it is rebuilt from `balances` whenever it does not match the indexed tip, and an
+/// indexer that does not know it ignores it.
+///
+/// A row is an account whose balance of the asset at the indexed tip is above zero, with the
+/// height of the `balances` row it copies. Amounts are 16-byte big-endian blobs, so the order of
+/// the blobs is the numeric order and the index serves `ORDER BY balance DESC, address`. The table
+/// is not in [`DERIVED`]: a revert does not delete it by height but puts back the rows of the
+/// accounts the taken back blocks changed.
+pub const HOLDERS_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS asset_holders (
+    asset   BLOB NOT NULL,
+    address BLOB NOT NULL,
+    height  INTEGER NOT NULL,
+    balance BLOB NOT NULL,
+    PRIMARY KEY (asset, address)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS asset_holders_by_balance ON asset_holders (asset, balance DESC, address);
+";
+
+/// The `meta` key that says which block `asset_holders` is exact for: the height (4 bytes, big
+/// endian) and the id (32 bytes) of the indexed tip. It is saved in the commit of each block and
+/// of each revert, so it names the tip the table matches; a file whose tip is another one has a
+/// stale table, which is rebuilt when the writer opens the file and is not read.
+pub const HOLDERS_TIP_KEY: &str = "holders_tip";
+
 /// The tables that hold what a block derived: each has a `height` column, and a revert to height
 /// `h` deletes the rows above `h` from each of them.
 pub const DERIVED: [&str; 25] = [
