@@ -3019,6 +3019,72 @@ fn a_sigterm_during_the_sync_wait_ends_it_naming_the_forger_and_a_hang_up_ends_n
     assert_eq!(home.status("forger"), "stopped");
 }
 
+/// A Ctrl-C or SIGTERM that the caller ignores (a script's `trap '' INT TERM`, or a background job
+/// of a script) does not end the wait for a relay's sync: the run goes on as if none came, here to
+/// its timeout, since the stub relay never syncs.
+#[test]
+fn a_signal_the_caller_ignores_never_ends_the_sync_wait() {
+    use std::io::{BufRead, BufReader, Read};
+    let (home, pass) = running_relay("signals-ignored");
+    home.sealed_forger_key(&pass);
+    home.start("forger", &pass);
+    let all = [
+        "restart",
+        "all",
+        "--network",
+        "testnet",
+        "--sync-timeout",
+        "6s",
+    ];
+    let restart = home.command(&[&all[..], &["--passphrase-file", &pass]].concat());
+    let mut cmd = home.command_of(
+        Path::new("sh"),
+        &["-c", "trap '' INT TERM; exec \"$0\" \"$@\""],
+    );
+    let mut child = cmd
+        .arg(restart.get_program())
+        .args(restart.get_args())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id().to_string();
+    let kill = |signal: &str| {
+        let status = Command::new("kill").args(["-s", signal, &pid]).status();
+        assert!(status.unwrap().success());
+    };
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let started = "started heartwood-testnet-relay";
+    let mut stdout = String::new();
+    for line in lines.by_ref() {
+        let line = line.unwrap();
+        stdout.push_str(&line);
+        stdout.push('\n');
+        if line.starts_with(started) {
+            break;
+        }
+    }
+    assert!(stdout.contains(started), "{stdout}");
+    std::thread::sleep(Duration::from_millis(500));
+    kill("INT");
+    kill("TERM");
+    lines.for_each(|line| stdout.push_str(&format!("{}\n", line.unwrap())));
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(1), "{stdout}\n{stderr}");
+    assert!(!stderr.contains("the wait was ended by"), "{stderr}");
+    assert!(
+        stderr.contains("heartwood-testnet-relay not synced after 6s"),
+        "{stderr}"
+    );
+}
+
 /// A reader that ended (or a terminal that closed) does not end a restart between a stop and its
 /// start, and the next update names each known role that does not run, also when it is up to date.
 #[test]
@@ -3056,8 +3122,8 @@ fn a_closed_reader_never_ends_a_restart_and_the_next_update_names_every_stopped_
     assert!(stdout.contains("up to date"), "{stdout}");
     let named = "heartwood-testnet-relay is not running: update leaves it stopped";
     assert!(stdout.contains(named), "{stdout}");
-    assert!(
-        stdout.contains("start what is stopped with `heartwood start all`"),
-        "{stdout}"
-    );
+    // The commands name the token and the network, as the other start commands the updater
+    // prints: a config.json that names no network would leave `heartwood start all` without one.
+    let advice = "start what is stopped with `heartwood start all --token heartwood --network testnet`, and a forger or a core with `heartwood start all --token heartwood --network testnet --forger` only if";
+    assert!(stdout.contains(advice), "{stdout}");
 }

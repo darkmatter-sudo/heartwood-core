@@ -641,20 +641,37 @@ impl Run {
     /// so already, and how to start them: after a run that was broken off (a kill, a power cut),
     /// the next update says what is left stopped, also when it has nothing to install.
     fn name_stopped(&self, taken: &[Known], notes: &[String], say: &mut dyn FnMut(String)) {
-        let stopped = self
-            .known
-            .iter()
-            .filter(|k| !k.running && !taken.contains(k));
-        let lines = stopped.map(|k| {
-            format!(
-                "{} is not running: update leaves it stopped",
-                k.instance.name()
-            )
-        });
-        let lines: Vec<String> = lines.filter(|line| !notes.contains(line)).collect();
-        if !lines.is_empty() {
-            lines.into_iter().for_each(&mut *say);
-            say("start what is stopped with `heartwood start all`, and a forger or a core with `heartwood start all --forger` only if no other machine forges with its keys".into());
+        let stopped: Vec<&Instance> = (self.known.iter())
+            .filter(|k| !k.running && !taken.contains(k))
+            .map(|k| &k.instance)
+            .collect();
+        let line = |i: &&Instance| format!("{} is not running: update leaves it stopped", i.name());
+        let lines: Vec<String> = stopped.iter().map(line).collect();
+        let lines: Vec<String> = lines.into_iter().filter(|l| !notes.contains(l)).collect();
+        if lines.is_empty() {
+            return;
+        }
+        lines.into_iter().for_each(&mut *say);
+        // One command per network, naming each token and the network, as the other start commands
+        // printed here do: `start all` alone reads them from config.json, which may name neither.
+        let mut networks: Vec<&str> = Vec::new();
+        for i in &stopped {
+            if !networks.contains(&i.network.as_str()) {
+                networks.push(&i.network);
+            }
+        }
+        for network in networks {
+            let mut tokens: Vec<&str> = Vec::new();
+            for i in stopped.iter().filter(|i| i.network == network) {
+                if !tokens.contains(&i.token.as_str()) {
+                    tokens.push(&i.token);
+                }
+            }
+            let tokens: String = tokens.iter().map(|t| format!(" --token {t}")).collect();
+            let all = format!("heartwood start all{tokens} --network {network}");
+            say(format!(
+                "start what is stopped with `{all}`, and a forger or a core with `{all} --forger` only if no other machine forges with its keys"
+            ));
         }
     }
 
