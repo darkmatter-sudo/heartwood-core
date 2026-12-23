@@ -8,6 +8,7 @@
 - A core whose profile in `app.json` does not list `heartwood-forger` starts and restarts without the forger's key file and signing record, as `core run` starts it. Before, `core start`, `core restart` and `restart all` refused it for a forger it does not run.
 - A relay whose first start was stopped while SQLite was making its store starts at the next try. Before, the store's version check, which only reads, could not roll back the journal the stopped write left, and every start failed with `attempt to write a readonly database` until the store was deleted.
 - On a network with a sealing height, the indexer and the stopped upgrade both say that an index of version 6 or 7 is not converted and is to be built again. Before, the indexer said to upgrade the primary first, and the upgrade refused the pair as unsupported. No network has a sealing height yet.
+- The doctor's redaction replaces a longer run of dotted numbers in which four in a row make an IP address (such as `1.2.3.4.5`) whole. Before, such a run was printed as it was.
 
 ## v0.2.1-testnet.1
 
