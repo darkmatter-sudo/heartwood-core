@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `/mempool` reads its page and its `total_count` in one moment of the pool. Before, the count was read before the page, so while a block or a transaction came in an answer could hold more ids than `total_count` allows, or be an empty page whose `next_offset` was the offset asked.
+
 ## v0.2.1-testnet.1
 
 - No deadline and no activation: this release changes no rule for blocks or transactions and schedules no height. Install it on every testnet relay, sentry, forger and indexer when it suits you, one validator at a time. **An indexer rebuilds its index from genesis** (index schema 8, below). **Stop the indexer before the update:** the update is run by the updater of `v0.2.0-testnet.1`, which does not look at the index: with `--restart` it restarts a running indexer on the new binary, which refuses the index, and the indexer ends `errored`. Once the new binary is installed, delete `<data>/indexer` and `<data>/database` and start the indexer. An indexer that shares its token with a relay or core shares its `<data>/database` too: read section 19 of the operating guide before you delete anything.
