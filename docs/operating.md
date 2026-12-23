@@ -1917,8 +1917,10 @@ start the forger.
 - **Signals.** `restart all`, and `<role> restart` under the supervisor, hold SIGHUP, SIGINT and
   SIGTERM from the first stop to the last start, and a closed terminal or reader does not end them:
   a lost connection or Ctrl-C does not leave a role stopped. Ctrl-C or SIGTERM during the wait for a
-  relay's sync ends the wait as a timeout does. A supervisor started as a daemon drops a Ctrl-C or
-  hang-up that reached it before it left the terminal's session.
+  relay's sync ends the wait as a timeout does. One that the command ignores (a script's
+  `trap '' INT TERM`, or a background job of a script) ends nothing, and the run goes on. A
+  supervisor started as a daemon drops a Ctrl-C or hang-up that reached it before it left the
+  terminal's session.
 - **A node that dies at its start.** `heartwood <role> start` and `restart` under the supervisor, and
   the starts of `start all`, `restart all` and `heartwood update`, ask the supervisor's own record
   (its state file) how the start went, for at most 10 seconds. The role is started once the node the
@@ -2443,7 +2445,8 @@ prints the command to start each affected forger once its relay is synced. From 
 to the last start the updater holds SIGHUP, SIGINT and SIGTERM, and a closed terminal or reader does
 not stop its output from going on: a terminal that closes does not end it, and Ctrl-C or SIGTERM
 end only the wait for a relay's sync, as a timeout does (`... the wait was ended by SIGINT ...`,
-`left stopped:` and the start commands). After a run that was killed all the same, or a power
+`left stopped:` and the start commands); one that the updater ignores (a script's
+`trap '' INT TERM`) ends nothing. After a run that was killed all the same, or a power
 cut, the next `heartwood update` names each known role that does not run
 (`<name> is not running: update leaves it stopped`), also when it says `up to date`.
 
