@@ -2354,6 +2354,20 @@ use the binary and that it will not restart (`also uses this binary, not restart
 `restart: <names>`, and asks `go on?` unless `--yes` or `--force` is given. Without a terminal and
 without `--yes` it changes nothing (`no terminal to confirm on: pass --yes`).
 
+**The update from `v0.2.0-testnet.1`.** That update is done by the updater of `v0.2.0-testnet.1`,
+which differs from the one described in this section. With `--restart` it restarts only the roles
+that run: it starts no stopped role, and it names a stopped forger but not a stopped relay. It
+checks that a role's command line names a passphrase file, but it does not open the file, so a role
+whose file is missing can be reported as started and then ends `errored`. Its wait for a relay's
+sync has no end for a halted network: it lasts the whole `--sync-timeout` (10 minutes by default),
+and the forger is then left stopped, with its start command. It does not remove the files of an
+update that was broken off, and it does not look at the index (above). It blocks no signal, so a
+terminal that closes, or Ctrl-C, during the update leaves stopped the roles it had stopped. So run
+that update where the terminal stays open (tmux, screen or the machine's console), check with
+`heartwood status` that every role runs before the update and again after it, and check that each
+passphrase file is where the role's recorded command names it. Start what is stopped with
+`heartwood start all --forger`, only if no other machine forges with these keys.
+
 **Which roles it restarts.** For the selected tokens, `--restart` includes stopped roles known
 from a supervisor record or service unit. It uses the same relay and core selection as
 `start all --forger`, and prints that plan's notes: each stopped role it leaves so, and why (such as
@@ -2378,7 +2392,9 @@ such a node can be stopped and started once although it runs the installed relea
 earlier build is restarted, after the relay's or core's sync when that one runs, even when the relay
 or core is left, and each role a flag covers that is stopped is named
 (`<name> is not running: update leaves it stopped`), such as a forger that an earlier run left
-stopped because its relay did not sync in time.
+stopped because its relay did not sync in time. On the installed release, a relay or core that keeps
+running is waited for before its forger stops: when it is not in sync within `--sync-timeout`, the
+update ends with `<relay> not synced after <t> (...): nothing was stopped`, and the forger runs on.
 Choosing a relay or core also restarts its own running forger. Unselected stopped forgers stay
 stopped. Without a restart flag, the terminal asks about each running instance separately.
 With `--yes` alone or with `--no-restart`, the updater restarts nothing.
@@ -2436,6 +2452,16 @@ chain rollback or change the forger's signing record. A release that changes the
 by a rollback: when step 9 warns, or the announcement says the store changes, stop the forger and the
 relay (`heartwood stop all`), copy `<data>/database` as in step 3 above, run
 `heartwood update --yes`, then `heartwood start all --forger`.
+
+**When the installed program does not start at all.** After an install that restarted nothing
+(`--no-restart`, or `--yes` without a restart flag), no role has tried the new file yet, and the
+running roles still run the earlier one. If the new file does not start at all,
+`heartwood update --rollback` cannot run either, since it is a command of that file. Put the earlier
+file back by hand: in the binary's directory, `mv heartwood.prev heartwood` (the binary's own name,
+and that name with `.prev`), then run `heartwood restart all` and check `heartwood status`. Start a
+role that is stopped with `heartwood start all --forger`, only if no other machine forges with these
+keys. Until the next update installs a release, there is no `heartwood.prev`, and `--rollback`
+refuses.
 
 If an older updater installed the current binary, select the token used for that update on the
 first rollback. When no shared record exists, the updater accepts a selected token's earlier
