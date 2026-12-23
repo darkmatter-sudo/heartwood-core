@@ -335,6 +335,11 @@ pub fn execute(
                     };
                     match waited {
                         Ok(waited) => say(waited.line(&i.name())),
+                        // A relay this update started whose supervisor gave up on it during the
+                        // wait is a failed start: the update is undone.
+                        Err(reason) if started.contains(&i) && roles.given_up(i).is_some() => {
+                            return Err(reason);
+                        }
                         Err(reason) => return Ok(Some(reason)),
                     }
                 }

@@ -472,6 +472,20 @@ pub fn confirm_start(instance: &Instance) -> Result<StatusRow, ProcessError> {
     }
 }
 
+/// The failed start of `instance` when its supervisor has given up on it since: the supervisor has
+/// ended (its lock is free), its record says `errored`, and no node holds the role's lock. The
+/// error is the one [`confirm_start`] gives for a supervisor that gave up at the start. `None`
+/// otherwise, also for a role that a service manager or a hand runs, or that was stopped.
+pub fn given_up(instance: &Instance) -> Option<ProcessError> {
+    let state = SupervisorState::read(&instance.state_path())
+        .ok()
+        .flatten()?;
+    let free = |lock: &Path| is_locked(lock).is_ok_and(|held| !held);
+    let gone = free(&instance.supervisor_lock_path()) && free(&instance.lock_path());
+    (gone && state.status == SupervisedStatus::Errored)
+        .then(|| exited_at_start(instance, Some(state), true))
+}
+
 /// Whether the node that `state` names is `online` and has run for [`MIN_UPTIME`] since the start
 /// the state records, and still runs as its supervisor's child.
 fn stayed_up(state: &SupervisorState) -> bool {

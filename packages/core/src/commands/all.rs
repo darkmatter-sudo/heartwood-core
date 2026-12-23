@@ -210,6 +210,12 @@ impl Lifecycle for Ops {
         }
     }
 
+    fn given_up(&self, instance: &Instance) -> Option<String> {
+        let supervised = matches!(systemctl::unit_of(instance), Ok(None));
+        let failed = supervised.then(|| process::given_up(instance)).flatten();
+        failed.map(|e| e.to_string())
+    }
+
     fn interrupted(&self) -> Option<&'static str> {
         heartwood_cli::supervisor::signals::interrupted().map(|signal| signal.as_str())
     }
