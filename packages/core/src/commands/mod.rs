@@ -453,19 +453,26 @@ pub(crate) fn start_checks(
     let file = heartwood_cli::lifecycle::flag_value(argv, "--passphrase-file");
     let file = file.as_deref();
     use crate::app::{forger::check_keys, relay::check_started_node_key as node_key};
-    let record =
-        |i: &Instance| crate::app::forger::check_record(&i.paths.config, &i.paths.data, &i.network);
     match instance.role {
         Role::Forger => {
             check_keys(instance, file, flag)?;
-            record(instance)?;
+            check_record(instance)?;
         }
         Role::Relay | Role::Indexer => node_key(instance, file, flag)?,
         Role::Core => {
             check_keys(instance, file, flag)?;
-            record(instance)?;
+            check_record(instance)?;
             node_key(instance, file, flag)?;
         }
+    }
+    Ok(())
+}
+
+/// The signing record of the forger of `instance`, a forger or a core role, only read as
+/// [`start_checks`] reads it; also before a unit's restart, whose own command line runs.
+pub(crate) fn check_record(i: &Instance) -> Result<(), RoleError> {
+    if matches!(i.role, Role::Forger | Role::Core) {
+        crate::app::forger::check_record(&i.paths.config, &i.paths.data, &i.network)?;
     }
     Ok(())
 }
@@ -563,6 +570,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                     update::refuse_unread_index(i)?;
                 }
                 if let Some(unit) = systemctl::unit_of(i)? {
+                    check_record(i)?;
                     let pid = unit.restart(i, &mut |line| say(flags.quiet, line))?;
                     say(flags.quiet, restarted(&i.name(), pid));
                     note_manual_forger(i, flags.quiet);

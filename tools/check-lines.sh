@@ -1071,7 +1071,9 @@ CHECKS=(
     # heartwood-core goes from 13,850 to 13,900 for the update's check of each selected index: the index schema that
     # version --verbose states and the index version read from the file's header; it measures 13,875 (13,828 before),
     # nothing trimmed.
-    # heartwood-core goes from 13,900 to 14,000 for the update's judgement of each index for the binary to be run: an
+    # heartwood-core goes from 13,900 to 13,950 for the read of the signing record before a systemd unit restarts a
+    # forger or a core; it measures 13,889 (13,902 merged with the open changes), nothing trimmed.
+    # heartwood-core goes from 13,950 to 14,000 for the update's judgement of each index for the binary to be run: an
     # indexer whose index it does not read is left as it is, an index that cannot be read is a warning, the way out names
     # the store of the relay or core of the token, and `indexer restart` looks before it stops; it measures 13,970
     # (13,888 before), 13,977 merged with the open pull requests, nothing trimmed.
