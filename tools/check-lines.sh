@@ -952,7 +952,21 @@ CHECKS=(
     # heartwood-indexer goes from 13,700 to 13,800 for the nonces a swap or a name claim raises for an account that did not
     # send it and the key a swap offer carries (index schema version 8); it measures 13,738, and 13,756 with the read fixes
     # of the count lock, the stopped validator reads and the by-slot snapshot times.
-    "heartwood-indexer:packages/indexer/src:13800"
+    # heartwood-indexer goes from 13,700 to 13,750 for the address searches driven from the address indexes; it measures
+    # 13,720.
+    # heartwood-indexer goes from 13,700 to 13,750 for the name registries a reader keeps by block and builds outside its
+    # lock; it measures 13,713.
+    # heartwood-indexer goes from 13,800 to 13,900 for the integrated fixes: the address searches, the kept name
+    # registries, the newest nonce rows, the end of an event stream nobody reads and the two index versions in one
+    # place; it measures 13,872, nothing trimmed.
+    # heartwood-indexer goes from 13,900 to 14,100 for the holders of an asset as a heavy read, the list routes heavy
+    # from a deep offset, the list and holders totals remembered per tip and the table of current holders kept by the
+    # writer; it measures 14,065, nothing trimmed.
+    # heartwood-indexer goes from 13,900 to 13,950 for the search totals kept by digest and the memo and type no
+    # transaction can have; it measures 13,903, nothing trimmed.
+    # heartwood-indexer goes from 14,100 to 14,150 for the integrated fixes: the holders table, the remembered totals
+    # by digest and the early refusals that take a client's share, together; it measures 14,107, nothing trimmed.
+    "heartwood-indexer:packages/indexer/src:14150"
     "heartwood-api in-memory listings:packages/api/src/search:"
     "heartwood-api store listings:packages/api/src/controllers/validator_history.rs packages/api/src/controllers/rounds.rs packages/api/src/controllers/votes.rs packages/api/src/controllers/blockchain.rs packages/api/src/resources/missed_block.rs packages/api/src/resources/round.rs packages/api/src/resources/fee_statistics.rs:"
     # heartwood-core goes from 5,050 to 5,100: the relay builds the TLS side of its listener and its
@@ -1077,6 +1091,8 @@ CHECKS=(
     # and core start, core run's --never-signed check before its relay starts, the active key named by the refusal of
     # a forced key file write and the core role's warning of the forger options it does not read; it measures 13,810,
     # nothing trimmed.
+    # heartwood-core goes from 13,850 to 13,900 for the integrated fixes: the learned pins, the peer callbacks by
+    # configured identity and the bounded page of an account's locks; it measures 13,856, nothing trimmed.
     # heartwood-core goes from 13,850 to 13,900 for the update's check of each selected index: the index schema that
     # version --verbose states and the index version read from the file's header; it measures 13,875 (13,828 before),
     # nothing trimmed.
