@@ -443,8 +443,10 @@ pub fn started_row(instance: &Instance) -> Result<StatusRow, ProcessError> {
     }
 }
 
-/// How long a started node is watched for a death at its start.
-const SETTLE: Duration = Duration::from_millis(300);
+/// How long a started node is watched for a death at its start: one second, as a started systemd
+/// unit is watched. The supervisor marks a node `errored` only after five quick exits, and on a
+/// slower machine those take 300 to 350 ms, so a shorter watch called such a node started.
+const SETTLE: Duration = Duration::from_millis(1000);
 
 /// Watch the node of `instance`, just started under its supervisor, for `SETTLE`: a node that
 /// dies at once (a missing key, a profile it needs) leaves the role `errored` within moments, and

@@ -1948,7 +1948,9 @@ mod slow_peer {
     use heartwood_p2p_wire::errors::ReplyRefused;
     use heartwood_p2p_wire::messages::blocks::PostBlockResponse;
     use heartwood_p2p_wire::messages::peer::{GetCommonBlocksResponse, Peer as ListedPeer};
-    use heartwood_p2p_wire::replies::{CommonBlock, PeerAddress, UnconfirmedReply};
+    use heartwood_p2p_wire::replies::{
+        CommonBlock, DiscoveryCandidate, PeerAddress, UnconfirmedReply,
+    };
     use heartwood_p2p_wire::requests::{ClientRequest, Headers};
     use tokio::time::{Instant, sleep};
 
@@ -1976,7 +1978,7 @@ mod slow_peer {
             self.finished.lock().unwrap().push(peer.ip());
             Ok(None)
         }
-        async fn get_peers(&self, _: &SharedPeer, _: bool) -> Option<Vec<PeerAddress>> {
+        async fn get_peers(&self, _: &SharedPeer, _: bool) -> Option<Vec<DiscoveryCandidate>> {
             unreachable!()
         }
         async fn has_common_blocks(
@@ -2031,7 +2033,7 @@ mod slow_peer {
         fn encode_request(&self, _: &ClientRequest, _: &Headers) -> Vec<u8> {
             unreachable!()
         }
-        fn check_peers(&self, _: &[ListedPeer]) -> Result<Vec<PeerAddress>, ReplyRefused> {
+        fn check_peers(&self, _: &[ListedPeer]) -> Result<Vec<DiscoveryCandidate>, ReplyRefused> {
             unreachable!()
         }
         fn check_common_blocks(

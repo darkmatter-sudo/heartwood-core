@@ -275,13 +275,14 @@ async fn read_body(
 }
 
 /// Whether a route reads far more than a page of rows: a walk over many accounts, the scan of
-/// the locks of an asset or an account, or the build of a proof. A client has one of these in
-/// flight at a time.
+/// the locks of an asset or an account, the walk over the stored evidence, or the build of a
+/// proof. A client has one of these in flight at a time.
 fn is_heavy(route: Route) -> bool {
     matches!(
         route,
         Route::ValidatorVoters
             | Route::FinalityProof
+            | Route::FinalityEvidence
             | Route::Asset
             | Route::AssetList
             | Route::AccountAllBalances
@@ -1413,6 +1414,14 @@ mod tests {
         {
             self.inner.attestation(account)
         }
+    }
+
+    #[test]
+    fn the_walk_over_the_stored_evidence_is_a_heavy_route() {
+        // `/finality/evidence` reads every stored evidence row of the chain for each request.
+        assert!(is_heavy(Route::FinalityEvidence));
+        assert!(is_heavy(Route::FinalityProof));
+        assert!(!is_heavy(Route::NetworkStatus));
     }
 
     #[tokio::test]

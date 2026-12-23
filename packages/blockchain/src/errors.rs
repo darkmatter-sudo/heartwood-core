@@ -103,6 +103,28 @@ pub enum StartError {
         /// The lowest height at which the check failed.
         height: u32,
     },
+    /// A name list that a milestone entry names does not load from this build: the file the build
+    /// read it from was changed (a checkout that rewrote its line ends does that). The start stops
+    /// here rather than at the first name registration a block brings.
+    #[error(
+        "this build is damaged: the name list of version {version}, which the milestone entry at height {height} names, does not load (its file was changed, for example by a checkout that rewrote its line ends): the start stops. Build the release again from an unchanged checkout, or install a published release"
+    )]
+    DamagedBuild {
+        /// The list version.
+        version: u16,
+        /// The height of the entry that names it.
+        height: u32,
+    },
+    /// A milestone entry names a name list version this release does not know.
+    #[error(
+        "the milestone entry at height {height} names list version {version}, which this release does not know: the start stops. Install a release that knows it"
+    )]
+    UnknownNameList {
+        /// The list version.
+        version: u16,
+        /// The height of the entry that names it.
+        height: u32,
+    },
     /// The store holds blocks and no applied milestone entry at height 1, on any chain: it cannot
     /// show what its blocks were applied under, and is not replayed.
     #[error("{}", FirstEntry::Missing)]

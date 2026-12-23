@@ -188,6 +188,114 @@ fn the_holders_of_an_asset_are_ordered_by_balance_and_read_at_any_block() {
 }
 
 #[test]
+fn the_holders_are_paged_in_one_order_and_the_total_follows_the_tip() {
+    let mut w = world("history-holders-paged");
+    let gold = hex_of(&w.gold);
+    let page = |w: &World, limit: u64, offset: u64| {
+        let reply = w.fixture.ask(
+            "/asset/holders",
+            json!({ "asset_id": gold, "limit": limit, "offset": offset }),
+        );
+        answered(&reply).clone()
+    };
+    let whole = page(&w, 50, 0);
+    let all = whole["holders"].as_array().unwrap().clone();
+    assert_eq!(all.len(), 3);
+    assert_eq!(whole["total_count"], 3);
+    // Pages of two, from 0, 2 and 4: together they are the whole list, the total is the same on
+    // each, and `next_offset` is set only where more follows.
+    let mut together = Vec::new();
+    for offset in [0, 2, 4] {
+        let body = page(&w, 2, offset);
+        assert_eq!(body["total_count"], 3, "offset {offset}");
+        together.extend(body["holders"].as_array().unwrap().iter().cloned());
+        match offset {
+            0 => assert_eq!(body["next_offset"], 2),
+            _ => assert_eq!(body["next_offset"], Value::Null, "offset {offset}"),
+        }
+    }
+    assert_eq!(together, all);
+    // A request again at the same tip answers the same.
+    assert_eq!(page(&w, 2, 0), page(&w, 2, 0));
+    // A new block with a new holder: the total is counted again, and a read at the old block still
+    // gives the old total.
+    let newcomer = actor();
+    let sent = sign_assets(&w.creator, 2, 0, |b| {
+        b.transfer_asset(
+            AssetId::from_bytes(w.gold),
+            &[(newcomer.address, heartwood_primitives::Amount::new(5))],
+        )
+        .unwrap()
+    });
+    w.fixture
+        .push_assets(&BlockSpec::new(7, [0xee; 32], vec![sent]));
+    let body = page(&w, 2, 0);
+    assert_eq!(body["total_count"], 4);
+    assert_eq!(body["next_offset"], 2);
+    let reply = w.fixture.ask(
+        "/asset/holders",
+        json!({ "asset_id": gold, "block_identifier": { "index": 6 } }),
+    );
+    assert_eq!(answered(&reply)["total_count"], 3);
+}
+
+#[test]
+fn a_deep_offset_on_a_list_gives_an_empty_page_and_the_same_total() {
+    let w = world("history-deep-offset");
+    let gold = hex_of(&w.gold);
+    for (path, extra, list) in [
+        (
+            "/asset/transactions",
+            json!({ "asset_id": gold }),
+            "transactions",
+        ),
+        ("/lock/list", json!({}), "locks"),
+        ("/swap/list", json!({}), "swaps"),
+        ("/finality/rounds", json!({}), "rounds"),
+        (
+            "/account/received",
+            json!({ "account_identifier": { "address": text_of(&w.bob) } }),
+            "rows",
+        ),
+    ] {
+        let mut shallow = extra.clone();
+        shallow["offset"] = json!(0);
+        let mut deep = extra.clone();
+        deep["offset"] = json!(1_000);
+        let first = answered(&w.fixture.ask(path, shallow)).clone();
+        let last = answered(&w.fixture.ask(path, deep)).clone();
+        assert_eq!(last["total_count"], first["total_count"], "{path}");
+        assert_eq!(last[list], json!([]), "{path}");
+        assert_eq!(last["next_offset"], Value::Null, "{path}");
+    }
+}
+
+#[test]
+fn a_remembered_total_is_the_total_at_the_block_the_request_reads() {
+    let w = world("history-total-at-block");
+    let gold = hex_of(&w.gold);
+    let total = |request: Value| {
+        let reply = w.fixture.ask("/asset/transactions", request);
+        answered(&reply)["total_count"].as_u64().unwrap()
+    };
+    // The same request over and over, and then the same asset at an earlier block: each total is
+    // that of its own range.
+    for _ in 0..2 {
+        assert_eq!(total(json!({ "asset_id": gold })), 8);
+        assert_eq!(total(json!({ "asset_id": gold, "max_block": 3 })), 3);
+        assert_eq!(total(json!({ "asset_id": gold, "max_block": 2 })), 1);
+    }
+    let swaps = |request: Value| {
+        let reply = w.fixture.ask("/swap/list", request);
+        answered(&reply)["total_count"].as_u64().unwrap()
+    };
+    for _ in 0..2 {
+        assert_eq!(swaps(json!({})), 1);
+        assert_eq!(swaps(json!({ "max_block": 4 })), 0);
+    }
+}
+
+#[test]
 fn the_history_of_an_asset_lists_the_transactions_that_name_or_move_it_newest_first() {
     let w = world("history-transactions");
     let gold = hex_of(&w.gold);

@@ -26,7 +26,7 @@ use crate::assets::{LockFact, LockTerms};
 use crate::effects::{
     Credit, KeyRow, Op, RegistrationRow, RoundRow, Sign, StatusRow, TermsRow, VoteRow, WeightRow,
 };
-use crate::schema::{DERIVED, SCHEMA, SCHEMA_VERSION};
+use crate::schema::{DERIVED, HOLDERS_SCHEMA, HOLDERS_TIP_KEY, SCHEMA, SCHEMA_VERSION};
 use crate::sealing::{self, SEALING_HEIGHT};
 
 /// The index shared by the observer on the node thread, the sink and the process around them.
@@ -451,6 +451,12 @@ impl Index {
             sealing::check_height(&transaction, activation)?;
             epoch_of(&transaction)?;
         }
+        // The holders table is added to a file that has none and rebuilt where it does not match
+        // the tip: a file written by an indexer that does not keep it, or a hand-edited one.
+        transaction.execute_batch(HOLDERS_SCHEMA)?;
+        if !holders_current(&transaction)? {
+            rebuild_holders(&transaction)?;
+        }
         // The event stream's epoch (`indexer.md` section 4): chosen once for the file, kept
         // across restarts; SQLite draws it from the system's source of randomness.
         transaction.execute(
@@ -684,6 +690,7 @@ impl Index {
             sealing::write_replayed(&transaction, history.activation, block)?;
         }
         let balances = insert_balances(&transaction, block)?;
+        set_holders_tip(&transaction, Some((block.height, &block.id)))?;
         verify(&balances).map_err(|detail| IndexError::Reconciliation {
             height: block.height,
             detail,
@@ -760,7 +767,8 @@ impl Index {
 
     /// The number of rows of `table`: for tests and for the process's log line.
     pub fn count(&self, table: &str) -> Result<u64, IndexError> {
-        if !DERIVED.contains(&table) && !["meta", "block_events", "stream_events"].contains(&table)
+        if !DERIVED.contains(&table)
+            && !["meta", "block_events", "stream_events", "asset_holders"].contains(&table)
         {
             return Err(IndexError::Sqlite(format!(
                 "{table} is not a table of the index"
@@ -1029,6 +1037,16 @@ fn revert_in(
         at = at.saturating_sub(1);
     }
     if removed > 0 {
+        // The accounts the blocks taken back changed: their holder rows are put back from the
+        // balances that stay.
+        let touched = {
+            let mut statement = transaction
+                .prepare("SELECT DISTINCT address, asset FROM balances WHERE height > ?1")?;
+            let rows = statement.query_map([int(height)], |row| {
+                Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
         for table in DERIVED {
             // The table names are this file's own constants.
             transaction.execute(
@@ -1036,6 +1054,11 @@ fn revert_in(
                 [int(height)],
             )?;
         }
+        for (address, asset) in &touched {
+            restore_holder(transaction, address, asset)?;
+        }
+        let kept = tip_of(transaction)?;
+        set_holders_tip(transaction, kept.as_ref().map(|tip| (tip.height, &tip.id)))?;
     }
     Ok(removed)
 }
@@ -1464,6 +1487,7 @@ fn insert_balances(
                 blob16(after).as_slice()
             ],
         )?;
+        write_holder(transaction, &address, &asset, block.height, after)?;
         changed.push(Balance {
             address,
             asset,
@@ -1471,6 +1495,112 @@ fn insert_balances(
         });
     }
     Ok(changed)
+}
+
+/// Make the holder row of the account `address` for `asset` what the balance `after` says, as of
+/// the block at `height`: the row is there while the balance is above zero.
+fn write_holder(
+    connection: &Connection,
+    address: &[u8],
+    asset: &[u8],
+    height: u32,
+    after: u128,
+) -> Result<(), IndexError> {
+    if after == 0 {
+        connection
+            .prepare_cached("DELETE FROM asset_holders WHERE asset = ?1 AND address = ?2")?
+            .execute(params![asset, address])?;
+    } else {
+        connection
+            .prepare_cached(
+                "INSERT INTO asset_holders (asset, address, height, balance)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (asset, address)
+                 DO UPDATE SET height = excluded.height, balance = excluded.balance",
+            )?
+            .execute(params![
+                asset,
+                address,
+                int(height),
+                blob16(after).as_slice()
+            ])?;
+    }
+    Ok(())
+}
+
+/// Put the holder row of an account back from its newest row of `balances` (after a revert).
+fn restore_holder(connection: &Connection, address: &[u8], asset: &[u8]) -> Result<(), IndexError> {
+    let newest: Option<(i64, Vec<u8>)> = connection
+        .prepare_cached(
+            "SELECT height, balance FROM balances WHERE address = ?1 AND asset = ?2
+             ORDER BY height DESC LIMIT 1",
+        )?
+        .query_row(params![address, asset], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?;
+    match newest {
+        Some((height, balance)) => write_holder(
+            connection,
+            address,
+            asset,
+            height_of(height)?,
+            read16(&balance)?,
+        ),
+        None => write_holder(connection, address, asset, 0, 0),
+    }
+}
+
+/// Say which block the holders table is exact for (`None`: the index holds no block).
+fn set_holders_tip(
+    connection: &Connection,
+    tip: Option<(u32, &[u8; 32])>,
+) -> Result<(), IndexError> {
+    match tip {
+        Some((height, id)) => {
+            let mut value = height.to_be_bytes().to_vec();
+            value.extend_from_slice(id);
+            connection.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                params![HOLDERS_TIP_KEY, value],
+            )?;
+        }
+        None => {
+            connection.execute("DELETE FROM meta WHERE key = ?1", [HOLDERS_TIP_KEY])?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether the holders table is exact for the indexed tip: the file's marker names it.
+pub(crate) fn holders_current(connection: &Connection) -> Result<bool, IndexError> {
+    let marker = meta_of(connection, HOLDERS_TIP_KEY)?;
+    Ok(match tip_of(connection)? {
+        Some(tip) => {
+            let mut expected = tip.height.to_be_bytes().to_vec();
+            expected.extend_from_slice(&tip.id);
+            marker.as_deref() == Some(expected.as_slice())
+        }
+        None => marker.is_none(),
+    })
+}
+
+/// Make the holders table what the balances at the indexed tip say, and name the tip; the number
+/// of rows. One pass over `balances`, only when the table does not match the tip.
+fn rebuild_holders(transaction: &Connection) -> Result<usize, IndexError> {
+    transaction.execute("DELETE FROM asset_holders", [])?;
+    let rows = transaction.execute(
+        "INSERT INTO asset_holders (asset, address, height, balance)
+         SELECT b.asset, b.address, b.height, b.balance FROM balances b
+         WHERE b.balance != X'00000000000000000000000000000000'
+           AND b.height = (SELECT MAX(c.height) FROM balances c
+                           WHERE c.address = b.address AND c.asset = b.asset)",
+        [],
+    )?;
+    let tip = tip_of(transaction)?;
+    set_holders_tip(transaction, tip.as_ref().map(|tip| (tip.height, &tip.id)))?;
+    Ok(rows)
 }
 
 /// A sum of amounts of a block: up to 2^256 - 1, so a block's gross credits or debits of one

@@ -94,3 +94,46 @@ async fn an_empty_store_syncs_from_a_peer_before_and_after_a_later_scheduled_ste
     b.stop(Ok(())).await.expect("a clean stop");
     a.stop(Ok(())).await.expect("a clean stop");
 }
+
+/// Two steps scheduled ahead of a store that follows the relay from the start: to 2 at height
+/// 6 and to 3 at height 12.
+const AHEAD: [(u32, u16); 2] = [(6, 2), (12, 3)];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_following_store_keeps_its_peer_across_the_first_of_two_scheduled_steps() {
+    let epoch = iso(now_seconds() - 1);
+    let shape = Shape {
+        block_time: Some(4),
+        activations: AHEAD.to_vec(),
+    };
+    let (tree_a, _) = tree_shaped("in-sync-a", &epoch, &shape);
+    let a_ip = Ipv4Addr::new(127, 0, 0, 94);
+    let a_port = free_port(a_ip);
+    let (a, plan) = serving_at(&core_profile(&tree_a), a_ip, a_port).await;
+    let forger = attach(plan, &a).await;
+    reach(&a, 2).await;
+    let b = empty_store(
+        "in-sync-b",
+        (&epoch, &shape),
+        (&a, a_ip, a_port),
+        Ipv4Addr::new(127, 0, 0, 95),
+    )
+    .await;
+    // B follows A below the first step: both state (1, next 6 -> 2).
+    let at = synced_from(&b, &a).await;
+    assert!(at < AHEAD[0].0, "B is in step with A below the first step");
+
+    // A applies the first step and states (2, next 12 -> 3) while B, a block behind, still states
+    // (1, next 6 -> 2): B keeps A as its peer and follows it across the step.
+    let past = AHEAD[0].0 + 2;
+    reach(&a, past).await;
+    reach(&b, past).await;
+    for height in at..=past {
+        assert_eq!(id_at(&b, height), id_at(&a, height), "block {height}");
+    }
+    assert!(b.relay.monitor.peer_count() >= 1, "B still holds A");
+
+    forger.stop().await;
+    b.stop(Ok(())).await.expect("a clean stop");
+    a.stop(Ok(())).await.expect("a clean stop");
+}

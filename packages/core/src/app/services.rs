@@ -40,7 +40,7 @@ use heartwood_p2p_wire::codecs::blocks::ListedBlock;
 use heartwood_p2p_wire::internal::CurrentRound;
 use heartwood_p2p_wire::internal::finality_view::FinalityView;
 use heartwood_p2p_wire::replies::PeerAddress;
-use heartwood_pool::{BatchResult, Entry};
+use heartwood_pool::{BatchResult, Entry, Source as PoolSource};
 use heartwood_primitives::Address;
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, watch};
@@ -75,6 +75,17 @@ pub trait NodeCalls: Send + Sync {
         entries: Vec<Entry>,
     ) -> BoxFuture<'_, Result<BatchResult, NodeError>>;
 
+    /// [`NodeCalls::post_transactions`] for entries that came from `source`: the pool bounds the
+    /// checks it runs to refuse a peer's entries for each peer. A node that does not tell sources
+    /// apart (a double) admits them as its own.
+    fn post_transactions_as(
+        &self,
+        _source: PoolSource,
+        entries: Vec<Entry>,
+    ) -> BoxFuture<'_, Result<BatchResult, NodeError>> {
+        self.post_transactions(entries)
+    }
+
     /// The pool's transactions for a block candidate at the tip plus one, without those of
     /// `exclude`: validated for a forger when `validate`, within the limits of a block either
     /// way.
@@ -107,6 +118,14 @@ impl NodeCalls for NodeHandle {
         entries: Vec<Entry>,
     ) -> BoxFuture<'_, Result<BatchResult, NodeError>> {
         Box::pin(NodeHandle::post_transactions(self, entries))
+    }
+
+    fn post_transactions_as(
+        &self,
+        source: PoolSource,
+        entries: Vec<Entry>,
+    ) -> BoxFuture<'_, Result<BatchResult, NodeError>> {
+        Box::pin(NodeHandle::post_transactions_from(self, source, entries))
     }
 
     fn collate(
@@ -436,7 +455,13 @@ impl RelayServices {
                 .into_iter()
                 .map(|bytes| Entry { bytes })
                 .collect();
-            let result = unavailable(self.node.post_transactions(entries.clone()).await)?;
+            // A peer's posts are the pool's per peer; the node's own API and CLI are its own.
+            let source = from.map_or(PoolSource::Local, PoolSource::Peer);
+            let result = unavailable(
+                self.node
+                    .post_transactions_as(source, entries.clone())
+                    .await,
+            )?;
             self.announce.record(from, &entries, &result);
             let failures = (result.refused.iter())
                 .filter(|refused| refused.refusal.attributable)
@@ -957,6 +982,9 @@ where
     }
 }
 
+#[cfg(all(test, feature = "difftest"))]
+mod callback;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -965,6 +993,7 @@ mod tests {
     use heartwood_p2p::attestation::AttestationStore;
     use heartwood_p2p::network_state::{AnalyzeInput, analyze};
     use heartwood_p2p_wire::internal::NetworkStateStatus;
+    use heartwood_p2p_wire::replies::DiscoveryCandidate;
     use heartwood_pool::{PoolCode, Refusal as PoolRefusal};
     use std::collections::HashSet;
 
@@ -977,6 +1006,8 @@ mod tests {
         blocks: Mutex<Vec<Handed>>,
         batch: Mutex<BatchResult>,
         pool: Mutex<Vec<Vec<u8>>>,
+        /// The source each batch was posted as.
+        sources: Mutex<Vec<PoolSource>>,
         collated: Mutex<Vec<(bool, Vec<[u8; 32]>)>>,
         below_anchor: Option<u32>,
         /// Refuse every block handed over, as a full queue does.
@@ -1004,6 +1035,15 @@ mod tests {
             &self,
             _entries: Vec<Entry>,
         ) -> BoxFuture<'_, Result<BatchResult, NodeError>> {
+            Box::pin(async { Ok(self.batch.lock().unwrap().clone()) })
+        }
+
+        fn post_transactions_as(
+            &self,
+            source: PoolSource,
+            _entries: Vec<Entry>,
+        ) -> BoxFuture<'_, Result<BatchResult, NodeError>> {
+            self.sources.lock().unwrap().push(source);
             Box::pin(async { Ok(self.batch.lock().unwrap().clone()) })
         }
 
@@ -1358,6 +1398,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_peers_posts_reach_the_pool_as_that_peers_and_the_nodes_own_do_not() {
+        let node = node("sources");
+        let calls = Arc::new(FakeNode::default());
+        let services = services(&node, &calls);
+        services
+            .post_transactions_from(ip(7), vec![vec![1]])
+            .await
+            .unwrap();
+        services
+            .post_transactions_charged(vec![vec![2]])
+            .await
+            .unwrap();
+        services.post_transactions(vec![vec![3]]).await.unwrap();
+        assert_eq!(
+            *calls.sources.lock().unwrap(),
+            vec![
+                PoolSource::Peer(ip(7)),
+                PoolSource::Local,
+                PoolSource::Local
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn a_collation_carries_the_pools_size_and_asks_the_node_for_the_forger_or_the_peer() {
         let node = node("collate");
         let calls = Arc::new(FakeNode::default());
@@ -1565,10 +1629,11 @@ mod tests {
         assert_eq!(proven_node_id(&keys, unknown), None);
     }
 
-    /// A peer client that does nothing: the test reads only the monitor's peer side.
-    struct IdleClient;
+    /// A peer client with a fixed discovery reply and no network I/O.
+    #[derive(Default)]
+    struct TestClient(Vec<DiscoveryCandidate>);
 
-    impl PeerClient for IdleClient {
+    impl PeerClient for TestClient {
         async fn ping(
             &self,
             _peer: &SharedPeer,
@@ -1579,8 +1644,12 @@ mod tests {
         ) -> Result<Option<heartwood_p2p::PeerState>, heartwood_p2p::errors::PingError> {
             Ok(None)
         }
-        async fn get_peers(&self, _peer: &SharedPeer, _silent: bool) -> Option<Vec<PeerAddress>> {
-            None
+        async fn get_peers(
+            &self,
+            _peer: &SharedPeer,
+            _silent: bool,
+        ) -> Option<Vec<DiscoveryCandidate>> {
+            Some(self.0.clone())
         }
         async fn has_common_blocks(
             &self,
@@ -1612,6 +1681,123 @@ mod tests {
         }
         fn disconnect(&self, _ip: IpAddr) {}
         fn remove_peer(&self, _ip: IpAddr) {}
+    }
+
+    /// Run a checked reply through the real monitor, pending table and dial cache.
+    async fn discover(
+        known: Arc<crate::app::transport::KnownIds>,
+        repository: Arc<PeerRepository>,
+        options: heartwood_p2p::P2pOptions,
+        entries: Vec<heartwood_p2p_wire::messages::peer::Peer>,
+    ) {
+        use crate::app::testing::FakeChain;
+        use heartwood_p2p::diversity::Sampler;
+        use heartwood_p2p::utils::rules::Rules;
+        use heartwood_p2p::view::NoEvents;
+        use heartwood_p2p::{MonitorParts, PeerProcessor, ProcessorParts};
+
+        let rules = Arc::new(Rules::from_options(&options));
+        let options = Arc::new(options);
+        let client = Arc::new(TestClient(rules.check_peers(&entries).unwrap()));
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let acceptor = PeerProcessor::new(ProcessorParts {
+            client: client.clone(),
+            rules: rules.clone(),
+            repository: repository.clone(),
+            events: Arc::new(NoEvents),
+            options: options.clone(),
+            interfaces: vec![],
+            clock: clock.clone(),
+        })
+        .with_discovery_ids(known);
+        let monitor = NetworkMonitor::new(MonitorParts {
+            client,
+            acceptor: Arc::new(acceptor),
+            rules,
+            repository,
+            chain: Arc::new(FakeChain::new()),
+            events: Arc::new(NoEvents),
+            options,
+            clock,
+            sampler: Sampler::from_os().unwrap(),
+            runtime: Handle::current(),
+        });
+        assert!(monitor.discover_peers(true, false, true).await);
+    }
+
+    fn listed(ip: &str, id: Option<u8>) -> heartwood_p2p_wire::messages::peer::Peer {
+        heartwood_p2p_wire::messages::peer::Peer {
+            ip: Some(ip.to_owned()),
+            port: Some(7668),
+            node_id: id.map(|byte| vec![byte; 32]),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn unsampled_entries_of_a_full_reply_do_not_evict_a_learned_id() {
+        use crate::app::transport::{KnownIds, LEARNED_CAPACITY, Source};
+        use heartwood_p2p::tls::NodeId;
+        use heartwood_p2p_wire::limits::MAX_PEERS;
+
+        let known = Arc::new(KnownIds::new());
+        let repository = Arc::new(PeerRepository::new());
+        repository.set(SharedPeer::new(Peer::new(ip(1), 7668)));
+        // Leave room for exactly one sample. Each entry names a different subnet.
+        for n in 0..LEARNED_CAPACITY - 50 {
+            let addr = format!("22.0.{}.{}", n / 250, n % 250 + 1);
+            known.learn(addr.parse().unwrap(), NodeId([1; 32]));
+        }
+        let reply = (0..MAX_PEERS)
+            .map(|n| listed(&format!("23.{}.{}.1", n / 250, n % 250), Some(7)))
+            .collect();
+        discover(known.clone(), repository, Default::default(), reply).await;
+        assert_eq!(known.len(), LEARNED_CAPACITY);
+        assert_eq!(
+            known.get("22.0.0.1".parse().unwrap()),
+            Some((NodeId([1; 32]), Source::Learned))
+        );
+    }
+
+    #[tokio::test]
+    async fn only_new_public_candidates_that_win_a_pending_slot_teach_ids() {
+        use crate::app::transport::{KnownIds, Source};
+        use heartwood_p2p::tls::NodeId;
+        let known = Arc::new(KnownIds::new());
+        let repository = Arc::new(PeerRepository::new());
+        let peer = |n| SharedPeer::new(Peer::new(IpAddr::from([23, 1, 1, n]), 7668));
+        repository.set(peer(1));
+        repository.set_pending(peer(2));
+        known.list(peer(3).ip(), NodeId([9; 32]));
+        let reply = vec![
+            listed("23.1.1.1", Some(1)),
+            listed("::ffff:23.1.1.2", Some(2)),
+            listed("23.1.1.3", Some(3)),
+            listed("23.1.1.4", None),
+            listed("23.1.1.5", Some(5)),
+            listed("::ffff:23.1.1.6", Some(6)),
+            listed("10.0.0.1", Some(7)),
+            listed("fc00::1", Some(8)),
+            listed("127.0.0.1", Some(9)),
+        ];
+        let options = heartwood_p2p::P2pOptions {
+            allow_private_ip_ranges: true,
+            blacklist: vec!["23.1.1.5".into()],
+            ..Default::default()
+        };
+        discover(known.clone(), repository.clone(), options, reply).await;
+        assert!(repository.has("10.0.0.1".parse().unwrap()));
+        assert!(repository.has("fc00::1".parse().unwrap()));
+        assert!(!repository.has(peer(5).ip()));
+        assert_eq!(
+            known.get(peer(3).ip()),
+            Some((NodeId([9; 32]), Source::Listed))
+        );
+        assert_eq!(
+            known.get(peer(6).ip()),
+            Some((NodeId([6; 32]), Source::Learned))
+        );
+        assert_eq!(known.len(), 2);
     }
 
     /// An acceptor that accepts nothing.
@@ -1648,7 +1834,7 @@ mod tests {
             },
         );
         let monitor = Arc::new(NetworkMonitor::new(MonitorParts {
-            client: Arc::new(IdleClient),
+            client: Arc::new(TestClient::default()),
             acceptor: Arc::new(IdleAcceptor),
             rules: Arc::new(Rules::new(100, 25)),
             repository: Arc::clone(&repository),

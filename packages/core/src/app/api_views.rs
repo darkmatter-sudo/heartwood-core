@@ -507,9 +507,9 @@ fn open_locked_total(reads: &impl EscrowReads, asset: &[u8; 32]) -> Result<u128,
     }
 }
 
-/// The rows of the open locks of the account of `query`, each role read up to the end of the page
-/// asked for and merged in the order the store keeps (the block that opened the lock, then its
-/// id), and the number of such locks in all.
+/// The page of `query` of the open locks of its account, in the order the store keeps (the block
+/// that opened the lock, then its id; a lock of both roles as sender first), and the number of such
+/// locks in all.
 fn account_lock_rows(
     reads: &impl EscrowReads,
     query: &LockQuery,
@@ -519,8 +519,6 @@ fn account_lock_rows(
         Some(LockRole::Recipient) => &[LockRole::Recipient],
         None => &[LockRole::Sender, LockRole::Recipient],
     };
-    let want = query.offset.saturating_add(query.limit);
-    let want = u32::try_from(want).unwrap_or(u32::MAX);
     let filters: Vec<(LockRole, EscrowFilter)> = roles
         .iter()
         .map(|role| {
@@ -545,18 +543,47 @@ fn account_lock_rows(
         let (_, count) = reads.page(filter, 0, 0)?;
         total = total.saturating_add(usize::try_from(count).unwrap_or(usize::MAX));
     }
-    let mut merged: Vec<(LockRole, EscrowIndexRow)> = Vec::new();
-    if query.offset < total {
-        for (role, filter) in &filters {
-            let rows = reads.after(filter, None, want)?;
-            merged.extend(rows.into_iter().map(|row| (*role, row)));
+    let mut page = Vec::new();
+    if query.offset >= total {
+        return Ok((page, total));
+    }
+    // Per role: the rows read and not merged yet, and the place to read after next (`None` once
+    // the role's rows are all read). Each role is read a batch at a time, and only the rows of the
+    // page are kept: what one request holds is bounded by the batches and the page, not the offset.
+    let mut ahead: Vec<_> = (filters.iter())
+        .map(|(role, filter)| (*role, filter, Vec::new().into_iter().peekable(), Some(None)))
+        .collect();
+    let mut skip = query.offset;
+    while page.len() < query.limit {
+        for (_, filter, rows, next) in &mut ahead {
+            if let (None, Some(after)) = (rows.peek(), *next) {
+                let read = reads.after(filter, after, LOCK_SCAN_PAGE)?;
+                *next = (read.len() == LOCK_SCAN_PAGE as usize)
+                    .then(|| read.last().map(|row| (row.opened_height, row.escrow_id)));
+                *rows = read.into_iter().peekable();
+            }
+        }
+        // The least next row; on a tie (a lock of both roles) the first role's, the sender's.
+        let least = (ahead.iter_mut().enumerate())
+            .filter_map(|(at, (role, _, rows, _))| {
+                let key = rows.peek().map(|row| (row.opened_height, row.escrow_id))?;
+                Some(((key, at), *role, rows))
+            })
+            .min_by_key(|(key, ..)| *key);
+        let Some(row) = least.and_then(|(_, role, rows)| rows.next().map(|row| (role, row))) else {
+            break;
+        };
+        if skip > 0 {
+            skip -= 1;
+        } else {
+            page.push(row);
         }
     }
-    merged.sort_by_key(|(_, row)| (row.opened_height, row.escrow_id));
-    Ok((merged, total))
+    Ok((page, total))
 }
 
-/// How many index rows one page of a scan of the open locks of an asset reads.
+/// How many index rows one page of a scan of the open locks of an asset, or one batch of a role of
+/// the page of an account's locks, reads.
 const LOCK_SCAN_PAGE: u32 = 1_000;
 
 /// Bound each read during a filtered count.
@@ -1214,11 +1241,9 @@ impl StateView for ApiViews {
     fn account_locks(&self, query: LockQuery) -> BoxFuture<'_, Read<LockPage>> {
         Box::pin(async move {
             self.at_tip(move |snapshot| {
-                let (merged, total) = account_lock_rows(snapshot, &query)?;
-                let rows = merged
+                let (page, total) = account_lock_rows(snapshot, &query)?;
+                let rows = page
                     .iter()
-                    .skip(query.offset)
-                    .take(query.limit)
                     .map(|(role, row)| lock_record(snapshot, row).map(|lock| (*role, lock)))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(LockPage { rows, total })
@@ -1853,6 +1878,8 @@ mod tests {
         rows: Vec<EscrowIndexRow>,
         cost: std::cell::Cell<u64>,
         returned: std::cell::Cell<u64>,
+        /// The most rows one read returned.
+        largest: std::cell::Cell<u64>,
     }
 
     impl Index {
@@ -1862,6 +1889,7 @@ mod tests {
                 rows,
                 cost: std::cell::Cell::new(0),
                 returned: std::cell::Cell::new(0),
+                largest: std::cell::Cell::new(0),
             }
         }
 
@@ -1887,6 +1915,7 @@ mod tests {
         fn charge(&self, cost: usize, returned: usize) {
             self.cost.set(self.cost.get() + cost as u64);
             self.returned.set(self.returned.get() + returned as u64);
+            self.largest.set(self.largest.get().max(returned as u64));
         }
     }
 
@@ -1990,10 +2019,111 @@ mod tests {
         let (merged, total) = account_lock_rows(&index, &query(1_000_000, 50)).unwrap();
         assert_eq!((merged.len(), total), (0, 140));
         assert_eq!(index.returned.get(), 0);
-        // A page inside the locks still reads them.
+        // A page inside the locks still reads them, and holds only the rows of the page.
         let (merged, total) = account_lock_rows(&index, &query(120, 50)).unwrap();
         assert_eq!(total, 140);
-        assert!(merged.len() >= 50);
+        assert_eq!(merged.len(), 20);
+    }
+
+    /// The page of `query` the slow way: every matching row of each role, sender rows first,
+    /// sorted (stably) in the order the store keeps, then sliced.
+    fn reference_lock_page(
+        rows: &[EscrowIndexRow],
+        query: &LockQuery,
+    ) -> (Vec<(LockRole, [u8; 32])>, usize) {
+        let account = *query.address.as_bytes();
+        let kind = query
+            .htlc
+            .map(|htlc| if htlc { ESCROW_HTLC } else { ESCROW_TIME_LOCK });
+        let mut all = Vec::new();
+        for role in [LockRole::Sender, LockRole::Recipient] {
+            if query.role.is_some_and(|asked| asked != role) {
+                continue;
+            }
+            all.extend(
+                rows.iter()
+                    .filter(|row| row.state == ESCROW_OPEN)
+                    .filter(|row| kind.is_none_or(|kind| row.kind == kind))
+                    .filter(|row| match role {
+                        LockRole::Sender => row.sender == account,
+                        LockRole::Recipient => row.recipient == account,
+                    })
+                    .map(|row| (role, (row.opened_height, row.escrow_id))),
+            );
+        }
+        all.sort_by_key(|(_, key)| *key);
+        let total = all.len();
+        let page = all
+            .into_iter()
+            .skip(query.offset)
+            .take(query.limit)
+            .map(|(role, (_, id))| (role, id))
+            .collect();
+        (page, total)
+    }
+
+    #[test]
+    fn a_page_of_the_locks_of_an_account_is_the_merged_page_and_holds_only_bounded_reads() {
+        // Account 9 sends 2,600 locks and receives 1,300 (unequal lengths, many heights shared
+        // by several locks), 40 of them to itself (both roles), with hash locks among them,
+        // closed locks and the locks of other accounts mixed in.
+        let mut rows = Vec::new();
+        for id in 0..4_200_u32 {
+            let (sender, recipient) = match id % 3 {
+                _ if id < 40 => (9, 9),
+                0 | 1 => (9, 2),
+                _ => (3, 9),
+            };
+            let mut row = lock_row(id, 0xA0, sender, recipient);
+            if id % 5 == 0 {
+                row.kind = ESCROW_HTLC;
+            }
+            if id % 11 == 0 {
+                row.state = heartwood_database::ESCROW_CLAIMED;
+            }
+            rows.push(row);
+        }
+        rows.extend((5_000..5_300).map(|id| lock_row(id, 0xA0, 4, 5)));
+        let index = Index::new(rows.clone());
+        let mut queries = Vec::new();
+        for role in [None, Some(LockRole::Sender), Some(LockRole::Recipient)] {
+            for htlc in [None, Some(true), Some(false)] {
+                for (offset, limit) in [
+                    (0, 1),
+                    (0, 100),
+                    (39, 3),
+                    (999, 2),
+                    (1_000, 100),
+                    (1_997, 7),
+                    (2_950, 100),
+                    (3_400, 100),
+                    (3_600, 100),
+                    (1_000_000, 100),
+                ] {
+                    queries.push(LockQuery {
+                        address: Address::from_bytes([9; 32]),
+                        role,
+                        htlc,
+                        offset,
+                        limit,
+                    });
+                }
+            }
+        }
+        for query in &queries {
+            let (merged, total) = account_lock_rows(&index, query).unwrap();
+            let got: Vec<_> = merged
+                .iter()
+                .map(|(role, row)| (*role, row.escrow_id))
+                .collect();
+            assert_eq!((got, total), reference_lock_page(&rows, query), "{query:?}");
+        }
+        // No read returned more than one batch, whatever the offset.
+        assert!(
+            index.largest.get() <= u64::from(LOCK_SCAN_PAGE),
+            "{}",
+            index.largest.get()
+        );
     }
 
     #[tokio::test]

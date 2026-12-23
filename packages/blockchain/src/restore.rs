@@ -1,7 +1,8 @@
 //! A node's start: the first start from the genesis block, the boot checks, the state read back
 //! from the store's records, or replayed from the genesis block.
 //!
-//! The checks, in order: the genesis bytes are the pinned block; the store passes its own checks
+//! The checks, in order: every name list version a milestone entry names loads from this build
+//! (a damaged build is refused before the store is opened); the genesis bytes are the pinned block; the store passes its own checks
 //! (a chain without gaps, rows that belong together); the store's identity is this chain's; on every
 //! chain, a store that holds blocks holds an applied milestone entry at height 1 and it is the
 //! configured one (a changed first entry and a store without one are refused before the
@@ -107,13 +108,15 @@ pub struct Restored {
 }
 
 /// Check the identity before a writer can upgrade a version 3 store. The normal restore
-/// repeats these checks on the opened writer, including the store's integrity checks.
+/// repeats these checks on the opened writer, including the store's integrity checks. Before the
+/// store is touched, every name list the milestones name must load from this build.
 pub fn open_for_restore(
     settings: &Settings,
     rules: &impl ChainRules,
     pinned: &PinnedGenesis,
     genesis_bytes: &[u8],
 ) -> Result<ChainStore, StartError> {
+    crate::milestones::check_name_lists(rules.milestones())?;
     if let Some(height) = rules.sealing_height() {
         if !rules.milestones().enforces_finality_rules_at(2)
             || !rules

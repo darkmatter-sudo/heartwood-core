@@ -1,7 +1,7 @@
 //! Exercise the real split writer and HTTP controllers against a small primary
 //! cursor fixture. No network preset or activation is changed.
 #[path = "../../tests/support.rs"]
-mod support;
+pub(crate) mod support;
 
 use super::*;
 use crate::reader::Reader;

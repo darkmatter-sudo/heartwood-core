@@ -143,6 +143,55 @@ async fn two_clients_running_unfiltered_searches_leave_a_read_connection_for_a_t
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_holders_of_an_asset_take_a_place_for_heavy_reads_even_when_paged() {
+    let mut fixture = Fixture::new("heavy-holders");
+    let producer = actor();
+    fixture.push(&BlockSpec::new(1, *producer.address.as_bytes(), Vec::new()));
+    let context = four_connections(&fixture);
+    let mut config = ServerConfig::new(([127, 0, 0, 1], 0).into());
+    config.clients.exempt = Vec::new();
+    let app = router(Arc::clone(&context), &config);
+    let holders = |limit: u64, offset: u64| {
+        let mut body = network();
+        body["asset_id"] = json!("00".repeat(32));
+        body["limit"] = json!(limit);
+        body["offset"] = json!(offset);
+        body
+    };
+    let release = hold_connections(&context, 4);
+
+    // Two clients each ask for a short first page: both are let in (and wait for a connection).
+    let waiting = |from: &'static str| {
+        let app = app.clone();
+        tokio::spawn(async move {
+            status_of(app, request(from, "/api/asset/holders", &holders(1, 0))).await
+        })
+    };
+    let first = waiting("192.0.2.1");
+    let second = waiting("192.0.2.2");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    // The first client's second request and a third client's first are answered `unavailable` at
+    // once, whatever their page is.
+    for (from, page) in [("192.0.2.1", holders(1, 0)), ("192.0.2.3", holders(50, 0))] {
+        let answered = tokio::time::timeout(
+            Duration::from_secs(2),
+            status_of(app.clone(), request(from, "/api/asset/holders", &page)),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{from}: the heavy read over the share was left waiting"));
+        assert_eq!(answered.0, StatusCode::SERVICE_UNAVAILABLE, "{from}");
+        assert_eq!(answered.1["message"], "unavailable");
+    }
+    drop(release);
+    for waiting in [first, second] {
+        // The route is not served on this network, but the request was let in and answered.
+        let (status, _) = waiting.await.expect("the request ran");
+        assert_ne!(status, StatusCode::SERVICE_UNAVAILABLE);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn early_refusals_of_one_client_take_its_share_and_leave_the_work_places() {
     let mut fixture = Fixture::new("early-refusal-share");
     let producer = actor();
