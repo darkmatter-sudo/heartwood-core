@@ -1254,7 +1254,7 @@ fn a_node_that_dies_at_its_start_is_not_a_started_node_and_the_error_log_says_wh
 /// The supervisor keeps restarting it, and that is a failed start too, for `start` and `restart`.
 #[test]
 fn a_node_that_keeps_restarting_at_its_start_is_not_a_started_node() {
-    let mut home = Home::new("keeps-restarting", "m23");
+    let mut home = Home::new("keeps-restarting", "m25");
     let dying = |home: &mut Home| {
         home.env = vec![
             ("HEARTWOOD_TEST_STUB_NODE", "die".into()),
@@ -1284,7 +1284,7 @@ fn a_node_that_keeps_restarting_at_its_start_is_not_a_started_node() {
 /// The start is not confirmed: exit status 3, neither started nor failed.
 #[test]
 fn a_start_the_supervisor_does_not_confirm_in_time_is_not_confirmed_yet() {
-    let mut home = Home::new("unconfirmed", "m24");
+    let mut home = Home::new("unconfirmed", "m26");
     home.env = vec![
         ("HEARTWOOD_TEST_STUB_NODE", "die".into()),
         ("HEARTWOOD_TEST_EXIT_HOLD_MS", "60000".into()),
