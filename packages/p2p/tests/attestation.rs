@@ -1085,3 +1085,45 @@ fn only_a_seats_own_verified_attestation_reaches_the_record_of_announced_activat
         })
     );
 }
+
+/// The keeper is given the record's snapshots in the order the record changed, however many
+/// threads change it: a slow write of an older snapshot never lands after a newer one.
+#[test]
+fn the_record_of_announced_activations_is_kept_in_the_order_it_changes() {
+    use heartwood_p2p::activation_record::{ActivationRecord, AnnouncingOnline};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    const ROUNDS: u32 = 40;
+    let chain: Arc<KeyedChain> = Arc::new(chain(2));
+    // What the keeper was given, by the sum of the rounds the snapshot holds: it only grows.
+    let seen = Arc::new(Mutex::new(Vec::<u32>::new()));
+    let keeper = {
+        let seen = Arc::clone(&seen);
+        Box::new(move |kept: &heartwood_p2p::activation_record::Kept| {
+            let total = kept.attested.iter().map(|(_, word)| word.round).sum();
+            std::thread::sleep(Duration::from_micros(200));
+            seen.lock().unwrap().push(total);
+        })
+    };
+    let activations = Arc::new(ActivationRecord::new().kept(keeper));
+    let sink = AnnouncingOnline {
+        online: Arc::new(Recorded::default()),
+        record: Arc::clone(&activations),
+        chain: chain.clone(),
+        activation_of: tag_of,
+    };
+    std::thread::scope(|scope| {
+        for validator in 0..8 {
+            let sink = &sink;
+            scope.spawn(move || {
+                for round in 1..=ROUNDS {
+                    sink.set_version(address(validator), round, "0.3.0+at.36000.3".to_owned());
+                }
+            });
+        }
+    });
+    let seen = seen.lock().unwrap();
+    assert!(seen.windows(2).all(|pair| pair[0] <= pair[1]), "{seen:?}");
+    assert_eq!(seen.last().copied(), Some(8 * ROUNDS));
+}

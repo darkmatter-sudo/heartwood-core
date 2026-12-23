@@ -336,7 +336,8 @@ not started. The base path is `/api` and is not an option (`indexer.md`, section
   (`HEARTWOOD_PATH_DATA`, or the directory the instance's token and network name give). The node
   part of the indexer keeps its own copy of the chain and state in the same data directory, as a
   relay does. An index file that belongs to another chain stops the start (the index's `ChainMismatch`
-  refusal); a relay of another chain is shown by `/indexer/status` (`indexer.md`, section 1).
+  refusal); a relay of another chain is refused at the handshake and the indexer stays `catching_up`
+  (`indexer.md`, section 1).
 - The command is `heartwood indexer run` (foreground) or `heartwood indexer start` (under a
   supervisor; `--daemon` is on by default and `--daemon=false` keeps it in the foreground), with the
   flags `--token`, `--network`, `--env` and `--passphrase-file` (the file that holds the passphrase

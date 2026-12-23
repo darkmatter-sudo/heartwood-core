@@ -144,7 +144,8 @@ pub struct ActivationRecord {
     /// The seats a hold needs, of the network's seats; none holds nothing.
     quorum: Option<fn(u32) -> u32>,
     hold: Mutex<Option<Hold>>,
-    keeper: Option<Keeper>,
+    /// One keeper at a time takes its snapshot and writes it, so the snapshots land in order.
+    keeper: Option<Mutex<Keeper>>,
     /// The tip height the hold was last logged at.
     told: AtomicU32,
 }
@@ -198,7 +199,7 @@ impl ActivationRecord {
     /// The record with `keeper` called after each change of its statements.
     #[must_use]
     pub fn kept(mut self, keeper: Keeper) -> ActivationRecord {
-        self.keeper = Some(keeper);
+        self.keeper = Some(Mutex::new(keeper));
         self
     }
 
@@ -419,6 +420,7 @@ impl ActivationRecord {
     /// Keep what the record holds and judge the hold again over `chain`.
     fn changed(&self, chain: &dyn ChainView) {
         if let Some(keeper) = &self.keeper {
+            let keeper = keeper.lock().unwrap_or_else(PoisonError::into_inner);
             keeper(&self.contents());
         }
         self.assess(chain);
@@ -546,7 +548,7 @@ fn held_line(hold: &Hold, tip: u32) -> String {
     );
     if tip >= height {
         line.push_str(&format!(
-            " The node already holds blocks up to height {tip}: if the new release refuses to start, run `heartwood snapshot rollback --height {height}`."
+            " The node already holds blocks up to height {tip}: if the new release refuses to start, run `heartwood snapshot rollback --network <network> --height {height}`."
         ));
     }
     line

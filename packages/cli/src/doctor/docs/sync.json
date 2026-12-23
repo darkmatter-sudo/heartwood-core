@@ -14,9 +14,9 @@
       ],
       "rules": {
         "pass": "The API says the relay is synced.",
-        "warn": "The relay is not synced and has not been in sync since it started, or it is 53 blocks or fewer behind, or seated validators announce an activation its software does not know.",
-        "fail": "The relay had been in sync since its last start and is now more than 53 blocks behind, or it holds below an activation its software does not know that the finality supermajority of the seats announce.",
-        "unknown": "The API or the log could not be read, or the relay is more than 53 blocks behind and its log in the window shows neither its start nor an in-sync line, so the doctor cannot tell a first sync from a fall.",
+        "warn": "The relay is not synced and has not been in sync since it started, or it is 53 blocks or fewer behind, or seated validators announce an activation its software does not know (a relay that is also failing on its lag gets this as a second finding).",
+        "fail": "The relay had been in sync since its last start and is now more than 53 blocks behind, whether or not seated validators announce an activation its software does not know (that is a second finding, a warning), or it holds below an activation its software does not know that the finality supermajority of the seats announce.",
+        "unknown": "The API or the log could not be read, or the relay is more than 53 blocks behind and its log in the window shows neither its start nor an in-sync line, so the doctor cannot tell a first sync from a fall (an activation seated validators announce is still reported).",
         "skipped": "This host does not run a relay."
       },
       "advice": {

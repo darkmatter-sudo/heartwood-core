@@ -9,8 +9,8 @@ use heartwood_cli::doctor::view::{Reason, RolePresence, Source, Unknown};
 use heartwood_cli::{Role, SupervisedStatus};
 use heartwood_kernel::log::Level;
 
-use super::Case;
 use super::process::{case, log, run, view};
+use super::{Case, Expect};
 use crate::doctor_support::FakeView;
 
 const RELAY: Subject = Subject::Relay;
@@ -51,6 +51,24 @@ fn announced(seats: u32) -> FakeView {
     view
 }
 
+/// A relay that was in sync, is `blocks` behind and sees `seats` seats announce an activation.
+fn behind_and_announced(blocks: i64, seats: u32) -> FakeView {
+    let mut view = announced(seats);
+    view.logs.insert(
+        Role::Relay,
+        Ok(log(vec![LineKind::RelayStarted, LineKind::InSync])),
+    );
+    if let Ok(status) = view.api_status.as_mut() {
+        (status.synced, status.blocks_count) = (false, blocks);
+    }
+    view.api_syncing = Ok(ApiSyncing {
+        syncing: true,
+        blocks,
+        height: 500,
+    });
+    view
+}
+
 /// A relay that holds below the activation the seats announce: not synced.
 fn held(seats: u32) -> FakeView {
     let mut view = announced(seats);
@@ -66,6 +84,19 @@ fn held(seats: u32) -> FakeView {
 /// `sync.state` over `view`.
 fn state(name: &'static str, view: FakeView, status: Status, advice: &'static str) -> Case {
     case(name, "sync.state", view, RELAY, status, advice)
+}
+
+/// `sync.state` over `view`, which must give each of `found` in turn: a status and the key of its advice.
+fn states(name: &'static str, view: FakeView, found: &[(Status, &'static str)]) -> Case {
+    let mut case = state(name, view, Status::Pass, "");
+    case.expect = (found.iter())
+        .map(|&(status, advice)| Expect {
+            subject: RELAY,
+            status,
+            advice,
+        })
+        .collect();
+    case
 }
 
 /// `sync.forks` over a running relay whose log holds `kinds`.
@@ -156,6 +187,36 @@ pub fn cases() -> Vec<Case> {
             held(36),
             Status::Fail,
             "upgrade-required",
+        ),
+        states(
+            "state: 200 behind after being in sync, one seat announces an unknown activation",
+            behind_and_announced(200, 1),
+            &[
+                (Status::Fail, "fell-behind"),
+                (Status::Warn, "activation-announced"),
+            ],
+        ),
+        states(
+            "state: 54 behind after being in sync, 40 seats announce an unknown activation",
+            behind_and_announced(54, 40),
+            &[
+                (Status::Fail, "fell-behind"),
+                (Status::Warn, "activation-announced"),
+            ],
+        ),
+        states(
+            "state: 53 behind after being in sync, one seat announces an unknown activation",
+            behind_and_announced(53, 1),
+            &[(Status::Warn, "activation-announced")],
+        ),
+        states(
+            "state: far behind and the log cannot say why, one seat announces an unknown activation",
+            {
+                let mut view = behind_and_announced(200, 1);
+                view.logs.clear();
+                view
+            },
+            &[(Status::Warn, "activation-announced")],
         ),
         state(
             "state: synced, whatever the log says",
@@ -390,5 +451,44 @@ fn a_corruption_fail_rests_on_the_process_table() {
         findings
             .iter()
             .all(|finding| finding.basis == Basis::Process)
+    );
+}
+
+/// The statuses and advice keys of the findings of `sync.state` over `view`, in order.
+fn judged(view: &FakeView) -> Vec<(Status, &'static str)> {
+    let findings = run("sync.state", view);
+    (findings.iter())
+        .map(|finding| (finding.status, finding.advice.key))
+        .collect()
+}
+
+#[test]
+fn a_relay_far_behind_fails_the_lag_with_or_without_an_announced_activation() {
+    let fell = (Status::Fail, "fell-behind");
+    let announced = (Status::Warn, "activation-announced");
+    for blocks in [54, 200] {
+        let mut plain = behind_and_announced(blocks, 1);
+        if let Ok(status) = plain.api_status.as_mut() {
+            status.activation = None;
+        }
+        assert_eq!(judged(&plain), [fell], "{blocks} behind, no announcement");
+        let with = behind_and_announced(blocks, 1);
+        assert_eq!(
+            judged(&with),
+            [fell, announced],
+            "{blocks} behind, one seat"
+        );
+    }
+}
+
+#[test]
+fn an_announced_activation_is_the_only_finding_where_the_lag_fails_nothing() {
+    let one = (Status::Warn, "activation-announced");
+    assert_eq!(judged(&announced(40)), [one]);
+    assert_eq!(judged(&behind_and_announced(53, 1)), [one]);
+    assert_eq!(
+        judged(&held(36)),
+        [(Status::Fail, "upgrade-required")],
+        "a relay that holds is not also told it fell behind"
     );
 }
