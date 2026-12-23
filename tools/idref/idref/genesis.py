@@ -11,9 +11,11 @@ What it does:
   * can read a block back (`parse_block`) and check it against the same rebuild (`verify_block`).
 
 The distribution profile (DRAFT: not approved for a public network) is the second half of the file:
-`distribution_issuance` (the seven pools and the lines charged to them), `distribution_policy` (the
-conversions, the donation accounts, the public development seed fixture's keys, the exclusion list) and
-`rebuild_distribution` (a bundle of signed inputs in, the same block the Rust builder writes out).
+`distribution_issuance` (the pools of the profile's version and the lines charged to them),
+`distribution_policy` (the conversions, the donation accounts, the public development seed fixture's keys,
+the exclusion list) and `rebuild_distribution` (a bundle of signed inputs in, the same block the Rust
+builder writes out).  Version 2 is the version of a new genesis.  Version 1 is historical and rebuilds a
+genesis that was built with it; it is refused for mainnet.
 
 What it does not do: it does not verify ML-DSA signatures.  They are taken as given, as the
 specification says, and a `Verifier` can be handed in once real signature fixtures exist.
@@ -294,6 +296,15 @@ def verify_block(raw: bytes, inp: GenesisInputs, cfg: Optional[Config] = None,
 DRAFT = "DRAFT: not approved for a public network"
 ONE_ROOT = 10**18
 # key in a distribution file, label, whole ROOT, held by an account, takes bound lines
+POOLS_V2 = (
+    ("security", "Security and bug bounties", 30_000_000, True, True),
+    ("developer", "Developer ecosystem", 20_000_000, True, True),
+    ("participation", "Testnet and launch participation", 20_000_000, True, True),
+    ("campaigns", "Ecosystem campaigns", 10_000_000, True, False),
+    ("reserve", "Long-term reserve", 10_000_000, True, False),
+    ("community", "Community and ambassadors", 10_000_000, True, False),
+)
+# Historical and fixed: the genesis of the public test network was built with these pools.
 POOLS_V1 = (
     ("security", "Security and bug bounty", 30_000_000, True, True),
     ("team", "Team", 20_000_000, True, False),
@@ -304,8 +315,10 @@ POOLS_V1 = (
     ("community", "Community and ambassadors", 5_000_000, True, False),
 )
 DISTRIBUTION_V1 = "heartwood-genesis-distribution/1"
-# the `format` of a distribution file, which names the version of the profile -> the pools of the version
-PROFILES = {DISTRIBUTION_V1: POOLS_V1}
+DISTRIBUTION_V2 = "heartwood-genesis-distribution/2"
+# the `format` of a distribution file, which names the version of the profile -> the pools of the version,
+# and whether the reserve also takes what the participation pool does not issue
+PROFILES = {DISTRIBUTION_V1: (POOLS_V1, True), DISTRIBUTION_V2: (POOLS_V2, False)}
 DISTRIBUTION_VALIDATORS = 53
 CONVERSION = (2, 3)  # threshold, members
 DONATION_ACCOUNTS = 2
@@ -316,15 +329,15 @@ def distribution_pools(fmt: Optional[str]) -> Tuple[Tuple[str, str, int, bool, b
     """The pools of the version of the profile that the `format` of a distribution file names."""
     if not isinstance(fmt, str) or fmt not in PROFILES:
         raise Refusal("bad_input", "format: not a version of the distribution file")
-    return PROFILES[fmt]
+    return PROFILES[fmt][0]
 
 
 def distribution_issuance(accounts: Dict[str, bytes], lines: List[Tuple[str, bytes, int]],
                           fmt: str) -> List[Tuple[bytes, int]]:
     """The issuance lines of a distribution of the version `fmt`: for each pool held by an account the
-    pool less the lines charged to it, the reserve also taking what the participation pool does not
-    issue, then one credit per recipient across pools.  An account whose whole pool is charged gets no
-    line."""
+    pool less the lines charged to it (in version 1 the reserve also takes what the participation pool
+    does not issue), then one credit per recipient across pools.  An account whose whole pool is charged
+    gets no line."""
     pools = distribution_pools(fmt)
     held = {key for key, _, _, acct, _ in pools if acct}
     if set(accounts) - held:
@@ -345,7 +358,7 @@ def distribution_issuance(accounts: Dict[str, bytes], lines: List[Tuple[str, byt
         if charged[pool] > U128_MAX:
             raise Refusal("amount_overflow", pool)
     whole = {key: w * ONE_ROOT for key, _, w, _, _ in pools}
-    unissued = whole["participation"] - charged["participation"]
+    unissued = whole["participation"] - charged["participation"] if PROFILES[fmt][1] else 0
     if unissued < 0:
         raise Refusal("pool_overdrawn", "participation")
     out: List[Tuple[bytes, int]] = []
@@ -515,8 +528,11 @@ def config_from_entry(chain_id: int, entry: Dict) -> Config:
 
 def rebuild_distribution(bundle: Dict, fixture_keys: Optional[Tuple[set, set]] = None) -> GenesisResult:
     """Rebuild the distribution genesis of a bundle (the inputs the Rust builder reads: the `format` of the
-    distribution file, the chain, the nonce, the donations, the pool accounts, the lines and the signed
-    transactions as hex).
+    distribution file, the chain with its address prefix, the nonce, the donations, the pool accounts, the
+    lines and the signed transactions as hex).
+
+    Version 1 is refused for mainnet, by its chain id or its address prefix.  `genesis assemble` refuses it
+    for every new genesis; this function rebuilds a published one and has no such rule.
 
     A bundle may carry `"config"`: either {"milestone": the entry at height 1 as `parse_milestones`
     returns it, donations as [address hex, basis points]}, read whole by `config_from_entry`, or the
@@ -529,6 +545,9 @@ def rebuild_distribution(bundle: Dict, fixture_keys: Optional[Tuple[set, set]] =
     accounts = {k: bytes.fromhex(v) for k, v in bundle["pools"].items()}
     lines = [(ln["pool"], bytes.fromhex(ln["recipient"]), parse_amount_text(ln["amount"])) for ln in bundle["lines"]]
     issuance = distribution_issuance(accounts, lines, bundle["format"])
+    mainnet_id, mainnet_hrp = A.NETWORKS["mainnet"]
+    if bundle["format"] == DISTRIBUTION_V1 and (chain_id == mainnet_id or bundle["hrp"] == mainnet_hrp):
+        raise Refusal("distribution_profile", "version 1 is no distribution of mainnet")
     given = bundle.get("config")
     if given and "milestone" in given:
         cfg = config_from_entry(chain_id, given["milestone"])
@@ -604,15 +623,16 @@ def bundle_from_dir(path: str) -> Dict:
     config = {"milestone": milestone, "donations": milestone["donations"]}
     distribution = _read_json(os.path.join(path, "distribution.json"))
     pools = {pool for pool, *_ in distribution_pools(distribution.get("format"))}
-    for key in distribution["pools"]:
+    for key in list(distribution["pools"]) + [ln["pool"] for ln in distribution["lines"]]:
         if key not in pools:
-            # A key that names no pool: the file does not describe what it says (PROVISIONAL
-            # pool-key-unknown).  `participation` is a pool, and stays `pool_account_unexpected`.
-            raise Refusal("bad_input", "pools.%s: not a pool" % key)
+            # A key that names no pool of the file's version: the file does not describe what it says
+            # (PROVISIONAL pool-key-unknown).  `participation` is a pool of version 1, and an account for it
+            # stays `pool_account_unexpected`.
+            raise Refusal("bad_input", "%s: not a pool" % key)
     bundle: Dict = {
         "format": distribution["format"],
-        "chainId": network["chainId"], "networkName": network["name"], "epoch": epoch, "nonce": nonce.hex(),
-        "donations": [a for a, _ in config["donations"]],
+        "chainId": network["chainId"], "hrp": hrp, "networkName": network["name"], "epoch": epoch,
+        "nonce": nonce.hex(), "donations": [a for a, _ in config["donations"]],
         "pools": {k: _address_input(v, hrp).hex() for k, v in distribution["pools"].items()},
         "lines": [{"pool": ln["pool"], "recipient": _address_input(ln["recipient"], hrp).hex(),
                    "amount": ln["amount"]} for ln in distribution["lines"]],
