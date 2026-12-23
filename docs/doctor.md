@@ -274,7 +274,8 @@ By default the report is safe to paste where others can read it:
 
 - **Addresses.** Every IP address becomes `addr-N (class)`, numbered in the order they first
   appear, so one address has one label throughout a report (an IPv4 address and its IPv6-mapped
-  form share one). The class stays: `loopback`, `private`, `link-local`, `public` or
+  form share one). A longer run of dotted numbers in which four in a row make an address (such
+  as `1.2.3.4.5`) is replaced whole. The class stays: `loopback`, `private`, `link-local`, `public` or
   `unspecified`. Ports stay. Relations between addresses (for example "3 peers share one /24")
   are computed before the labels and kept as counts.
 - **This host.** The home directory is printed as `~`, the operating system's user name as `user`

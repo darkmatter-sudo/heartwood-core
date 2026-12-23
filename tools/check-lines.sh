@@ -652,7 +652,9 @@ CHECKS=(
     # heartwood-database goes from 3,400 to 3,450 for the paged read of one sender's rows of one type (the place to start after and the limit); it measures 3,391
     # before it and 3,409 with it, rounded up to the next 50.
     # heartwood-database goes from 3,450 to 3,550 for the cursor read of escrow locks and the reader's statement interrupt; it measures 3,518.
-    "heartwood-database:packages/database/src:4900"
+    # heartwood-database goes from 4,900 to 4,950 for the hot journal that the version check rolls back before it reads, and
+    # the refusal of an index of version 6 or 7 by the stopped upgrade; it measures 4,914, nothing trimmed.
+    "heartwood-database:packages/database/src:4950"
     "heartwood-database listing readers:packages/database/src/history/blocks_list.rs packages/database/src/history/missed.rs packages/database/src/history/productivity.rs packages/database/src/history/fees.rs packages/database/src/history/totals.rs packages/database/src/filters/block.rs packages/database/src/filters/missed_block.rs:"
     # heartwood-pool goes from 2,250 to 2,460 for the admission bounds of the security fixes (the witness before the
     # sender view with a refusal budget, the balance-row bound, one pending claim per escrow entry, the swap reservation
@@ -1111,7 +1113,8 @@ CHECKS=(
     # heartwood-core goes from 14,100 to 14,200 for the update's start checks before any wait, the start commands that
     # read the signing record through a unit and look at the index, the indexers that `start all` and `restart all`
     # leave, the held signals and the printing of a restart that never ends it, and the update that names every role
-    # left stopped; it measures 14,167 (14,089 before), nothing trimmed.
+    # left stopped (14,167, 14,089 before), and for the signing record folder that the start checks open and write in, the
+    # core whose profile lists no forger, and the pool page read with its count; together it measures 14,193, nothing trimmed.
     "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14200"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.

@@ -480,7 +480,9 @@ pub(crate) fn start_checks(
         }
         Role::Relay | Role::Indexer => node_key(instance, file, flag)?,
         Role::Core => {
-            check_keys(instance, file, flag)?;
+            if core_forges(instance) {
+                check_keys(instance, file, flag)?;
+            }
             check_record(instance)?;
             node_key(instance, file, flag)?;
         }
@@ -488,13 +490,28 @@ pub(crate) fn start_checks(
     Ok(())
 }
 
-/// The signing record of the forger of `instance`, a forger or a core role, only read as
-/// [`start_checks`] reads it; also before a unit's restart, whose own command line runs.
+/// The signing record of the forger of `instance`, a forger or a core role whose profile lists
+/// the forger, only read as [`start_checks`] reads it; also before a unit's restart, whose own
+/// command line runs.
 pub(crate) fn check_record(i: &Instance) -> Result<(), RoleError> {
-    if matches!(i.role, Role::Forger | Role::Core) {
+    let forges = match i.role {
+        Role::Forger => true,
+        Role::Core => core_forges(i),
+        Role::Relay | Role::Indexer => false,
+    };
+    if forges {
         crate::app::forger::check_record(&i.paths.config, &i.paths.data, &i.network)?;
     }
     Ok(())
+}
+
+/// Whether the core profile of `app.json` of `i` lists the forger: a core without one runs no
+/// forger, and `core run` reads none of its files. A profile that does not read counts as one
+/// that lists it (the core's own start names what is wrong with it).
+pub(crate) fn core_forges(i: &Instance) -> bool {
+    use heartwood_kernel::config::{Role as Profile, app};
+    let forger = |entry: &app::PluginEntry| entry.package == crate::config::FORGER_PACKAGE;
+    app::load(&i.paths.config, Profile::Core).map_or(true, |app| app.plugins.iter().any(forger))
 }
 
 /// Print the process table's row of `instance`, as JSON when asked.

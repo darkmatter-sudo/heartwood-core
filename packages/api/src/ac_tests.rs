@@ -288,11 +288,12 @@ struct DroppedPool {
 }
 
 impl PoolView for DroppedPool {
-    fn size(&self) -> usize {
-        0
-    }
-    fn by_arrival(&self, _offset: usize, _limit: usize) -> BoxFuture<'_, Read<Vec<[u8; 32]>>> {
-        Box::pin(async { Ok(Vec::new()) })
+    fn by_arrival(
+        &self,
+        _offset: usize,
+        _limit: usize,
+    ) -> BoxFuture<'_, Read<(Vec<[u8; 32]>, usize)>> {
+        Box::pin(async { Ok((Vec::new(), 0)) })
     }
     fn get(&self, _id: [u8; 32]) -> BoxFuture<'_, Read<Option<Vec<u8>>>> {
         Box::pin(async { Ok(None) })
@@ -1238,4 +1239,97 @@ fn the_locked_totals_of_an_account_read_each_lock_a_bounded_number_of_times() {
         read <= 3 * count as usize,
         "{read} index rows read for {count} locks"
     );
+}
+
+/// A pool that changes between the moment a route starts and the moment its page is read: an
+/// arrival, or a block that takes transactions, as on a relay with a forger.
+struct MovingPool {
+    held: std::sync::atomic::AtomicUsize,
+    after: usize,
+}
+
+impl MovingPool {
+    fn new(held: usize, after: usize) -> Arc<MovingPool> {
+        Arc::new(MovingPool {
+            held: std::sync::atomic::AtomicUsize::new(held),
+            after,
+        })
+    }
+}
+
+impl PoolView for MovingPool {
+    fn by_arrival(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> BoxFuture<'_, Read<(Vec<[u8; 32]>, usize)>> {
+        self.held
+            .store(self.after, std::sync::atomic::Ordering::SeqCst);
+        let ids = (0..self.after).map(|at| [at as u8; 32]);
+        let page = ids.skip(offset).take(limit).collect();
+        let total = self.held.load(std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move { Ok((page, total)) })
+    }
+    fn get(&self, _id: [u8; 32]) -> BoxFuture<'_, Read<Option<Vec<u8>>>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn highest_nonce(&self, _sender: Address) -> BoxFuture<'_, Read<Option<u64>>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+impl Submitter for MovingPool {
+    fn max_per_request(&self) -> usize {
+        40
+    }
+    fn submit(&self, _client: ClientKey, _entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>> {
+        Box::pin(async { Ok(BatchResult::default()) })
+    }
+    fn confirmed(&self, _id: [u8; 32]) -> BoxFuture<'_, Read<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+/// `/mempool` answers its page and its `total_count` from one moment of the pool, also when the
+/// pool changes while the answer is made (`docs/spec/api.md` section 4.8): never more ids than
+/// the count allows, and never a `next_offset` that is the offset asked.
+#[test]
+fn the_mempool_page_and_its_count_come_from_one_moment() {
+    // (held when the route starts, held when the page is read, offset, limit) and the answer:
+    // (ids, total_count, next_offset).
+    type Asked = (usize, usize, u64, u64);
+    type Answered = (usize, usize, Option<u64>);
+    let cases: [(Asked, Answered); 7] = [
+        ((8, 9, 0, 100), (9, 9, None)),
+        ((8, 12, 0, 100), (12, 12, None)),
+        ((8, 9, 3, 3), (3, 9, Some(6))),
+        ((8, 9, 6, 3), (3, 9, None)),
+        ((40, 0, 0, 100), (0, 0, None)),
+        ((40, 30, 0, 100), (30, 30, None)),
+        ((40, 5, 10, 3), (0, 5, None)),
+    ];
+    for ((held, after, offset, limit), (ids, total, next)) in cases {
+        let context = context_pooled(
+            false,
+            Arc::new(World {
+                layer: false,
+                locks: Vec::new(),
+            }),
+            MovingPool::new(held, after),
+        );
+        let body = json!({ "offset": offset, "limit": limit });
+        let answer = call(&context, "/mempool", body).expect("an answer");
+        let case = format!("{held} then {after}, offset {offset}, limit {limit}");
+        assert_eq!(
+            answer["transaction_identifiers"].as_array().map(Vec::len),
+            Some(ids),
+            "{case}"
+        );
+        assert_eq!(answer["total_count"], json!(total), "{case}");
+        assert_eq!(
+            answer.get("next_offset").cloned(),
+            next.map(Value::from),
+            "{case}"
+        );
+    }
 }
