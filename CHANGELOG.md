@@ -14,7 +14,8 @@
 - The indexer counts a refused request to `/asset/transactions`, `/asset/holders`, `/lock/list` or `/swap/list` toward the client's three requests at once when the refusal has to read the index. Before, one client could take all 32 work places with such requests while the index was busy.
 - `/search/blocks`, `/search/missed-slots` and `/search/votes` of the indexer answer `validator_not_found` for a validator that was registered only after `max_block`. Before, they answered with an empty page.
 - The indexer's `/account/keys` now shows the key a swap offer carried for a maker that had none, as `account_key_carried` at the swap. Before, such an account showed `none` and no events.
-- `genesis team-lock draft` verifies a schedule and writes one unsigned ROOT transfer with 16 escrow IDs for offline comparison. Distribution rehearsals combine credits across pools and show each source amount.
+- Distribution rehearsals combine credits across pools and show each source amount.
+- The commands `genesis team-lock build` and `genesis team-lock verify` are removed, because the distribution has no team allocation. Time locks (`TIME_LOCK_TRANSFER`, `TIME_LOCK_CLAIM`) are unchanged.
 - The forger, `forger confirm-record` and `doctor` explain when to use `--never-signed ADDRESS` for a first block. A missing record still stops signing by default.
 - The indexer lists registered names at `/name/list`. Filter by prefix and page through holders, original registration heights and validator status at one block.
 - The indexer refreshes its configured relay on each peer check so a synced index at the tip stays in `following` between replies.

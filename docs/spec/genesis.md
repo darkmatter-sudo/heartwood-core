@@ -129,8 +129,8 @@ meaning here. An issuance record has its own bound: see Sizes.
   `genesis_validator_count`.
 - The operation's own rules (`operations.md`) hold for each transaction, with the exceptions below.
 
-The team lock is not in the genesis block: time-locked entries arrive with asset operations, and the
-team places the lock in ordinary signed transactions in the first blocks after genesis. The schedule of that lock is in Team lock schedule below.
+The genesis block holds no time-locked entry: time locks are asset operations (`assets.md`), and none of
+them is admissible at height 1.
 
 ### Rules that hold only at height 1
 
@@ -438,48 +438,6 @@ can reach, or a directory that is not safe to write seeds into), `exists` (a fil
 A ceremony nonce that is not 64 hexadecimal digits (32 bytes), given to any command that takes one
 (`--ceremony-nonce`), is `bad_input`.
 
-## Team lock schedule
-
-PROVISIONAL (team-lock-schedule): the team lock is not in the genesis block (Body); this section gives the
-schedule the team places in ordinary signed transactions after genesis, as `heartwood genesis team-lock`
-computes and checks it. It is a pure function of three inputs and the constants of the profile. The constants
-are a DRAFT, not final. The reference is `tools/idref/idref/teamlock.py`, whose
-docstring is the authoritative wording.
-
-1. **Inputs.** The epoch; the genesis date, the instant the quarters count from, not before the epoch; and the
-   block time, 1 to 3,600 seconds (`blockTime`). A time is `YYYY-MM-DDTHH:MM:SSZ`. The genesis block is in
-   slot 0, so on a launched network the genesis date equals the epoch. A network that starts later than its
-   published epoch is bound to that epoch, so its first unlock falls earlier than three months after the real
-   start. The genesis date is its own input so that a rehearsal can count from a later instant.
-2. **Calendar months.** PROVISIONAL (calendar-months): tranche k (1 to 16) unlocks at the genesis date plus 3k
-   calendar months. The day of the month and the time of day are the genesis date's; when the target month is
-   shorter, the last day of the target month is used. Every instant is counted from the genesis date, never
-   from the previous tranche (31 January plus 3 months is 30 April, plus 6 months is 31 July). Fixed spans of
-   90 or 91 days were the other readings.
-3. **Slots.** PROVISIONAL (slot-rounding-up): the unlock slot is `⌈(unlock - epoch) / blockTime⌉`, the first slot
-   that starts at or after the instant, so a tranche is never claimable before its date. The slot, and the
-   timestamp of its first second (`slot × blockTime`), must each fit a `u32`, or the schedule is refused.
-4. **Amounts.** Each of the 16 tranches is 1,125,000 ROOT (1,125,000 × 10^18 base units); the 16 sum to
-   18,000,000 ROOT. With the 2,000,000 ROOT that stay liquid, the team pool's 20,000,000 ROOT are accounted
-   for. The count, the amount, the interval (3 months) and the first unlock (3 months after the genesis
-   date) are DRAFT, not final.
-5. **File.** Format `heartwood-team-lock/1` with the members `epoch`, `genesisDate`, `blockTime`, `status`,
-   `total` and `tranches` (each with `index`, `unlockTime`, `unlockUnix`, `unlockSlot` and `amount`, the amount
-   in base units as a decimal string), as `heartwood genesis team-lock build` writes it. `heartwood genesis team-lock verify` recomputes the schedule
-   from its own flags, never from the file, and lists every difference. The refusal codes are `bad_time`,
-   `bad_block_time`, `genesis_before_epoch`, `slot_overflow` and `amount_overflow` (a profile whose tranches
-   sum beyond a `u128`; not reachable with the DRAFT constants).
-
-6. **Unsigned rehearsal.** `heartwood genesis team-lock draft` verifies this same file against
-   the supplied inputs before constructing one ROOT `TIME_LOCK_TRANSFER` with an empty memo.
-   The caller supplies a sender, recipient, next nonce and fee in base units. The offline
-   `heartwood-team-lock-draft/1` file records those fields, the schedule inputs and total,
-   the unsigned bytes, transaction ID and the amount, unlock slot and escrow ID for every
-   tranche. Addresses and IDs are 32 bytes in hexadecimal. Tranche 1 corresponds to entry 0
-   in the [escrow ID calculation](assets.md). Only the unsigned transaction is encoded.
-   Signers must separately confirm the chain, active time-lock rules (including capacity for
-   16 entries), account, nonce, available balance and fee before use.
-
 ## Example: an issuance record
 
 One record of three lines credits 34,000,000, 33,000,000 and 33,000,000 ROOT to the addresses
@@ -547,10 +505,10 @@ block_hex = 01000000000100000073d16725844d5b7a7233fa854731dacfffe49b0dfee39812dd
 
 ## Refusals of the distribution profile and of the commands (not consensus)
 
-PROVISIONAL (distribution-policy, team-lock-schedule): the rows below are not refusals of the genesis block. They
-are the verdicts of the distribution profile's policy, of a ceremony command's own checks and of the team lock
-schedule, which a tool gives before or after the block rules; a block that breaks none of the rows above is a
-valid block whatever these say. The codes are stable names for tools to compare.
+PROVISIONAL (distribution-policy): the rows below are not refusals of the genesis block. They are the verdicts of
+the distribution profile's policy and of a ceremony command's own checks, which a tool gives before or after the
+block rules; a block that breaks none of the rows above is a valid block whatever these say. The codes are stable
+names for tools to compare.
 
 | Code | When |
 |---|---|
@@ -573,13 +531,9 @@ valid block whatever these say. The codes are stable names for tools to compare.
 | `pool_overdrawn` | The lines charged to a pool exceed what it holds |
 | `pool_not_chargeable` | A line is charged to a pool other than participation, security or developer |
 | `amount_zero` | A line of amount 0 |
-| `amount_overflow` | The lines charged to one pool sum beyond a `u128`; also the team lock's tranches, when a profile's sum beyond a `u128` (not reachable with the DRAFT constants) |
+| `amount_overflow` | The lines charged to one pool sum beyond a `u128` |
 | `excluded_key` | A key id or an address of the inputs is on the exclusion list |
 | `wrong_ceremony` | A request file states another ceremony id than the ceremony's (a ceremony command's check) |
-| `bad_time` | A time of the team lock schedule is not a real `YYYY-MM-DDTHH:MM:SSZ` (Team lock schedule) |
-| `bad_block_time` | The block time is not 1 to 3,600 seconds |
-| `genesis_before_epoch` | The genesis date is before the epoch |
-| `slot_overflow` | An unlock slot, or the timestamp of its first second, does not fit a `u32` |
 
 ## Open points
 
@@ -587,4 +541,4 @@ valid block whatever these say. The codes are stable names for tools to compare.
   not decided by the block rules, which accept both when the request is signed by the multisig members after
   the conversion. PROVISIONAL (pool-account-registrations): the distribution profile refuses both
   (`protocol_account_registration`, above). No command makes such a request.
-- The allocation, amount and tranche constants of the distribution profile and of the team lock are DRAFT, not final.
+- The allocation figures of version 2 of the distribution profile are DRAFT, not final.
