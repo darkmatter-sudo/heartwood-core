@@ -1251,20 +1251,41 @@ as described in the configuration spec.
 
 The indexer bounds what one client may hold: 64 connections, 8 event streams and 3 requests in flight
 (`options.clients.maxConnections`, `maxStreams`, `maxInFlight`, in [config.md](spec/config.md)). A client is
-the peer address of the connection (an IPv6 address by its /64 prefix). The indexer uses that address
-even if a proxy sends a forwarded-client header. With `options.clients.trustLoopback` off (the
-default), users behind one loopback proxy share one client's 64 connections, 8 event streams and 3
+the peer address of the connection (an IPv6 address by its /64 prefix). Behind a reverse proxy, list
+the proxy's exact address in `options.clients.trustedProxies` of the `heartwood-indexer` entry, as
+`plugins.trustedProxies` for the API: a request through it then counts against the client the proxy
+reports in `X-Forwarded-For`, so each user has their own share. For example, for a proxy on the
+same machine that connects over loopback:
+
+```json
+"heartwood-indexer": {
+  "options": { "clients": { "trustedProxies": ["127.0.0.1", "::1"] } }
+}
+```
+
+The indexer reads the header only from a listed proxy, so a client that reaches the indexer
+directly cannot choose its own address. Make the proxy set or append the header (most reverse
+proxies do by default); a request through a listed proxy without the header counts against the
+proxy. The IPv4-mapped form of a listed address (`::ffff:127.0.0.1`) is the same proxy. Without a
+listed proxy, users behind one proxy share one client's 64 connections, 8 event streams and 3
 requests in flight and one heavy read. Give an explorer or portal backend a separate indexer.
-Set `options.clients.trustLoopback` to `true` only where outside clients cannot reach the indexer
-through an exempt proxy. The exemption covers `127.0.0.1` and `::1`. IPv4-mapped addresses
-are treated as their IPv4 addresses.
+`options.clients.trustLoopback` instead exempts `127.0.0.1` and `::1` from every per-client bound.
+Set it to `true` only where outside clients cannot reach the indexer through an exempt proxy.
+IPv4-mapped addresses are treated as their IPv4 addresses.
+
+At most two heavy reads (unnarrowed searches, measurements, deep pages, asset holders) run at once,
+one per client. A third client's heavy read waits up to 2 seconds for a place before it is answered
+`unavailable` (503); a client's second heavy read while its first runs is answered `unavailable` at
+once.
 
 The edge in front of an indexer should limit the number of requests each client address has in
 flight, and how long a request may take, as well as the rate of requests. A rate limit alone does
-not keep a few slow reads from holding the indexer's four read connections. With
+not keep a few slow reads from holding the indexer's four read connections. With the proxy listed
+in `options.clients.trustedProxies`, the indexer holds each user the proxy reports to their own
+share, and the edge's per-address limits add to it. With the proxy not listed and
 `options.clients.trustLoopback` off, all users of a same-machine proxy are one client to the
 indexer (3 requests in flight and one heavy read between them), so the edge's per-address limits
-are what keeps one user from using that share. With it on, the indexer applies no per-client bound
+are what keeps one user from using that share. With `trustLoopback` on, the indexer applies no per-client bound
 to the proxy, and the edge's limits are the only fairness; the indexer then protects only itself
 (32 requests, 2 heavy reads and 4 read connections in all). Serve routes that many users ask for
 the same way (lists, holders) from an edge cache when the edge has one.
