@@ -691,9 +691,38 @@ pub fn check_sync_readable(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), St
     Ok(())
 }
 
+/// The checks of `steps` made before any role is stopped, started or waited for: every start
+/// ([`Lifecycle::check_start`]), [`check_wants`] and [`check_sync_readable`].
+pub fn check_plan(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), RunError> {
+    let fail = |reason: String| RunError {
+        reason,
+        left_stopped: Vec::new(),
+        forger_recovery: Vec::new(),
+    };
+    for step in steps {
+        if let Step::Start(instance) = step {
+            ops.check_start(instance)
+                .map_err(|e| fail(format!("{e}: nothing was stopped or started")))?;
+        }
+    }
+    check_wants(steps, ops).map_err(|e| fail(format!("{e}: nothing was stopped or started")))?;
+    check_sync_readable(steps, ops).map_err(fail)
+}
+
 /// Run `steps` on `ops`, each line said through `say`, a sync wait taking at most `sync_timeout`.
-/// Every start is checked first ([`Lifecycle::check_start`]); a failed check or step ends the run.
+/// The plan is checked first ([`check_plan`]); a failed check or step ends the run.
 pub fn execute(
+    steps: &[Step],
+    ops: &dyn Lifecycle,
+    sync_timeout: Duration,
+    say: &mut dyn FnMut(String),
+) -> Result<(), RunError> {
+    check_plan(steps, ops)?;
+    execute_checked(steps, ops, sync_timeout, say)
+}
+
+/// [`execute`] of `steps` that [`check_plan`] has already passed (as part of a larger plan).
+pub fn execute_checked(
     steps: &[Step],
     ops: &dyn Lifecycle,
     sync_timeout: Duration,
@@ -704,15 +733,6 @@ pub fn execute(
         left_stopped: left.to_vec(),
         forger_recovery: Vec::new(),
     };
-    for step in steps {
-        if let Step::Start(instance) = step {
-            ops.check_start(instance)
-                .map_err(|e| fail(format!("{e}: nothing was stopped or started"), &[]))?;
-        }
-    }
-    check_wants(steps, ops)
-        .map_err(|e| fail(format!("{e}: nothing was stopped or started"), &[]))?;
-    check_sync_readable(steps, ops).map_err(|why| fail(why, &[]))?;
     let mut left: Vec<String> = Vec::new();
     let mut not_ours: Vec<String> = Vec::new();
     for step in steps {

@@ -581,12 +581,19 @@ impl Run {
         let timeout = self.update.sync_timeout;
         if current {
             prepare()?;
-            // On the release installed, a relay or core left running is waited for before its
-            // forger stops, so that no forger is stopped that cannot start again; a relay or core
-            // restarted itself keeps the order of the plan, its forger stopped first.
-            lifecycle::check_sync_readable(&plan, &ops)?;
-            let left = |s: &lifecycle::Step| matches!(s, lifecycle::Step::WaitSynced(i) if !chosen.iter().any(|k| k.instance == *i));
-            let (waits, plan): (Vec<_>, Vec<_>) = plan.into_iter().partition(left);
+            // On the release installed, the start checks come first, as they refuse at once. Then
+            // a relay or core left running whose own forger the plan stops is waited for before
+            // that forger stops, so that no forger is stopped that cannot start again. Every other
+            // wait keeps its place: a relay or core restarted itself stops its forger first, and
+            // one behind its peers does not hold up the start of the other stopped roles.
+            lifecycle::check_plan(&plan, &ops).map_err(message)?;
+            let stops = |i: &Instance| {
+                let forger = |s: &lifecycle::Step| matches!(s, lifecycle::Step::Stop(f) if f.role == Role::Forger && f.token == i.token && f.network == i.network);
+                !chosen.iter().any(|k| k.instance == *i) && plan.iter().any(forger)
+            };
+            let early =
+                |s: &lifecycle::Step| matches!(s, lifecycle::Step::WaitSynced(i) if stops(i));
+            let (waits, plan): (Vec<_>, Vec<_>) = plan.iter().cloned().partition(early);
             for i in waits.iter().filter_map(|s| match s {
                 lifecycle::Step::WaitSynced(i) => Some(i),
                 _ => None,
@@ -601,7 +608,7 @@ impl Run {
                 let unit = heartwood_cli::systemctl::unit_of(i).ok().flatten();
                 update_run::forger_start_command(i, unit.as_ref(), ops.file(i))
             };
-            return lifecycle::execute(&plan, &ops, timeout, say)
+            return lifecycle::execute_checked(&plan, &ops, timeout, say)
                 .map_err(|mut e| {
                     let left = |i: &&Instance| {
                         i.role == Role::Forger && e.left_stopped.contains(&i.name())

@@ -2525,6 +2525,72 @@ fn a_relay_or_forger_flag_on_the_current_release_waits_for_a_running_relay_befor
     assert!(stdout.contains(&stopped), "{stdout}");
 }
 
+/// On the installed release, the start checks of the plan come before any wait for a relay, and a
+/// relay that keeps running is waited for early only when the plan stops its own forger: a relay
+/// that is behind does not keep the other stopped roles from starting, and the stopped forger it
+/// leaves is named with the command that starts it.
+#[test]
+fn on_the_current_release_the_start_checks_come_first_and_a_relay_behind_waits_early_only_for_its_stopped_forger()
+ {
+    let home = Home::new("up-to-date-checks-first");
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.sealed_node_key_of("west");
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    home.start_of("relay", "west", &pass);
+    let west = ["--token", "west", "--network", "testnet"];
+    ok(&home.run(&[&["relay", "stop"][..], &west].concat()));
+    home.channel(TAG, -86_400, 180);
+    let missing = home.dir.join("no-such-passphrase-file");
+    let missing = missing.to_str().unwrap();
+    let update = |flags: &[&str], file: &str| {
+        let tokens = ["--token", "heartwood", "--token", "west", "--yes"];
+        let mut cmd = home.updater(&[&tokens[..], flags, &["--passphrase-file", file]].concat());
+        cmd.env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
+            .output()
+            .unwrap()
+    };
+    let (relay, forger) = ("heartwood-testnet-relay", "heartwood-testnet-forger");
+    // A passphrase file that is not there is refused at once, not after the relay's wait, with a
+    // forger on an earlier build to restart and with a stopped forger to start.
+    runs_version(&home, "forger", "0.1.0");
+    let before = (home.pid("relay"), home.pid("forger"));
+    let out = update(&["--restart-forger", "--sync-timeout", "20s"], missing);
+    refused(&out, 1, missing);
+    refused(&out, 1, "nothing was stopped or started");
+    assert!(
+        !text(&out.stderr).contains("not synced"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!((home.pid("relay"), home.pid("forger")), before);
+    ok(&home.run(&["forger", "stop", "--network", "testnet"]));
+    let out = update(&["--restart", "--sync-timeout", "20s"], missing);
+    refused(&out, 1, missing);
+    refused(&out, 1, "nothing was stopped or started");
+    assert_eq!(home.row("relay", "west")["status"], "stopped");
+    // The plan stops no forger, so no wait comes first: the relay of the other token is started,
+    // and the forger that the relay behind keeps stopped is named with its start command.
+    let out = update(&["--restart", "--sync-timeout", "2s"], &pass);
+    refused(&out, 1, &format!("left stopped: {forger}"));
+    let start = format!(
+        "start the forger with `heartwood forger start --token heartwood --network testnet --passphrase-file {pass}`"
+    );
+    refused(&out, 1, &start);
+    assert!(
+        !text(&out.stderr).contains("nothing was stopped"),
+        "{}",
+        text(&out.stderr)
+    );
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("started west-testnet-relay"), "{stdout}");
+    assert_eq!(home.row("relay", "west")["status"], "online");
+    assert_eq!(home.pid("relay"), before.0);
+    assert_eq!(home.status("forger"), "stopped");
+    assert!(!stdout.contains(&format!("stopped {relay}")), "{stdout}");
+}
+
 /// A store on disk for the test network's relay, core and indexer.
 fn store_on_disk(home: &Home) {
     let dir = home.dir.join("data/heartwood/testnet/database");
