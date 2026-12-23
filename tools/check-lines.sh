@@ -1089,7 +1089,10 @@ CHECKS=(
     # heartwood-core goes from 14,000 to 14,050 for the update's wait, on the installed release, for a running relay
     # before its forger stops, and the start command of a forger left stopped; it measures 14,004 with dev merged
     # (13,970 before), 14,011 merged with the open pull requests, nothing trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14050"
+    # heartwood-core goes from 14,050 to 14,100 for the integrated fixes: the learned pins, the peer callbacks, the
+    # bounded lock page, the pool's per-peer sources, the forger's passphrase overwrite and the update's index checks,
+    # together; it measures 14,089, nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14100"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
