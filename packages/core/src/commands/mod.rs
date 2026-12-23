@@ -36,6 +36,7 @@ pub mod top;
 pub mod update;
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -370,8 +371,14 @@ fn verb_help(verb: &str) -> clap::Error {
 /// Say `line` on standard output unless `quiet`.
 pub(crate) fn say(quiet: bool, line: String) {
     if !quiet {
-        println!("{line}");
+        let _ = writeln!(std::io::stdout(), "{line}");
     }
+}
+
+/// `line` on standard error. As in [`say`], a terminal that closed (a lost connection) or a reader
+/// that ended is no error: a run that has stopped a role goes on to start it again.
+pub(crate) fn tell(line: String) {
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 /// This program, which a supervisor runs as the node.
@@ -598,6 +605,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                 })?;
                 // Checked before anything is stopped, as the role's own start checks.
                 start_checks(i, &argv, None)?;
+                let _held = heartwood_cli::supervisor::signals::Held::new();
                 process::stop(i)?;
                 process::start(i, &argv, &Vec::new(), true)?;
                 process::settled(i)?;

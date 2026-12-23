@@ -211,6 +211,10 @@ impl Lifecycle for Ops {
         }
     }
 
+    fn interrupted(&self) -> Option<&'static str> {
+        heartwood_cli::supervisor::signals::interrupted().map(|signal| signal.as_str())
+    }
+
     fn wants_stopped(&self, instance: &Instance) -> Option<Instance> {
         let unit = systemctl::unit_of(instance).ok()??;
         unit.wants_stopped_relay(instance)

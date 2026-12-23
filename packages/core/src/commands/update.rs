@@ -261,6 +261,8 @@ impl Run {
                 if u.restart || named || u.restart_indexer {
                     let index = index_schema(&output(&self.target, &["version", "--verbose"])?);
                     self.restart(&self.target, index, &|| Ok(()), &|| Ok(()), say)?;
+                } else {
+                    self.name_stopped(&[], &[], say);
                 }
                 self.print_json(&format!(r#"{{"installed":"{tag}","up_to_date":true}}"#));
                 say(behind.unwrap_or_else(|| format!("up to date: {tag}")));
@@ -276,6 +278,9 @@ impl Run {
         let mut source = self.source(tag.as_str())?;
         let staged = staging::stage_release(&self.data_root, &tag, source.as_mut(), &self.keys);
         let staged = staged.map_err(message)?;
+        // Its runtime's threads are gone before the first stop: a signal held there ([`Run::restart`])
+        // could otherwise still end the process through one of them.
+        drop(source);
         let done = self.install(&staged, from.as_ref(), say);
         let _ = staged.staging.remove();
         done
@@ -305,7 +310,7 @@ impl Run {
 
     fn print_json(&self, text: &str) {
         if self.update.json {
-            println!("{text}");
+            super::say(false, text.to_owned());
         }
     }
 
@@ -466,7 +471,7 @@ impl Run {
             unread.push(profile);
             match read && !current {
                 true => refused.push(line),
-                false => eprintln!("warning: {line}"),
+                false => super::tell(format!("warning: {line}")),
             }
         }
         if !refused.is_empty() {
@@ -507,7 +512,7 @@ impl Run {
         let names: Vec<String> = chosen.iter().map(|k| k.instance.name()).collect();
         let chain = |k: &Known| matches!(k.instance.role, Role::Relay | Role::Core);
         let unchanged = self.known.iter().filter(|k| !chosen.contains(k));
-        let running = unchanged.clone().filter(|k| k.running && !current);
+        let running = unchanged.filter(|k| k.running && !current);
         let kept: Vec<_> = running.map(|k| k.instance.name()).collect();
         let pids = chosen.iter().flat_map(|k| update_run::pids(&k.instance));
         let pids: Vec<_> = pids.collect();
@@ -522,15 +527,7 @@ impl Run {
         let list = names.join(", ");
         let shown = if list.is_empty() { "nothing" } else { &list };
         say(format!("restart: {shown}"));
-        for k in unchanged {
-            let line = format!(
-                "{} is not running: update leaves it stopped",
-                k.instance.name()
-            );
-            if k.instance.role == Role::Forger && !k.running && !notes.contains(&line) {
-                say(line);
-            }
-        }
+        self.name_stopped(&chosen, &notes, say);
         if !self.yes() {
             let asked = stdin().is_terminal().then(|| stdin().confirm("go on?"));
             match asked.flatten() {
@@ -638,6 +635,27 @@ impl Run {
             ));
         }
         Ok(names)
+    }
+
+    /// Name each known role that does not run and that `taken` does not start, unless `notes` say
+    /// so already, and how to start them: after a run that was broken off (a kill, a power cut),
+    /// the next update says what is left stopped, also when it has nothing to install.
+    fn name_stopped(&self, taken: &[Known], notes: &[String], say: &mut dyn FnMut(String)) {
+        let stopped = self
+            .known
+            .iter()
+            .filter(|k| !k.running && !taken.contains(k));
+        let lines = stopped.map(|k| {
+            format!(
+                "{} is not running: update leaves it stopped",
+                k.instance.name()
+            )
+        });
+        let lines: Vec<String> = lines.filter(|line| !notes.contains(line)).collect();
+        if !lines.is_empty() {
+            lines.into_iter().for_each(&mut *say);
+            say("start what is stopped with `heartwood start all`, and a forger or a core with `heartwood start all --forger` only if no other machine forges with its keys".into());
+        }
     }
 
     /// The instances chosen by restart flags or individually at the terminal, and the notes of the
@@ -755,7 +773,7 @@ impl Run {
         if !self.yes() {
             return Err(format!("{why}: pass --yes to go on"));
         }
-        eprintln!("warning: {why}");
+        super::tell(format!("warning: {why}"));
         Ok(())
     }
 }
@@ -959,7 +977,7 @@ fn retire_copies(profile: &Instance) -> Result<(), String> {
         let dest = backup.display();
         let error = |e| format!("cannot move join bundle copies to {dest}: {e}");
         fs::create_dir(&backup).map_err(error)?;
-        eprintln!("keeping join bundle copies in {dest}");
+        super::tell(format!("keeping join bundle copies in {dest}"));
         for name in files {
             fs::rename(dir.join(name), backup.join(name)).map_err(error)?;
         }

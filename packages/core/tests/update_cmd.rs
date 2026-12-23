@@ -2799,3 +2799,207 @@ os.execv(sys.argv[1], sys.argv[1:])
     assert_eq!(home.status("relay"), "online");
     assert_ne!(home.pid("relay"), old_pid);
 }
+
+/// Run `cmd` as the leader of its own process group, as a shell runs a job, and while the home's
+/// relay is down after it was online (from its stop to its start), send the group SIGINT and SIGHUP
+/// every few milliseconds, as a terminal's Ctrl-C and hang-up reach each process of its foreground
+/// group; its output.
+fn signalled_while_the_relay_is_down(home: &Home, mut cmd: Command) -> Output {
+    use std::os::unix::process::CommandExt;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    cmd.process_group(0)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = cmd.spawn().unwrap();
+    let group = format!("-{}", child.id());
+    let state = home.dir.join("data/heartwood/testnet/run/relay.state.json");
+    let done = Arc::new(AtomicBool::new(false));
+    let ended = Arc::clone(&done);
+    let sender = std::thread::spawn(move || {
+        let online = || {
+            let text = fs::read_to_string(&state).unwrap_or_default();
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+            value["status"] == "online"
+        };
+        let (mut down, mut sent) = (false, 0);
+        while !ended.load(Ordering::Relaxed) {
+            let up = online();
+            if down && up {
+                break;
+            }
+            down |= !up;
+            if down {
+                for signal in ["INT", "HUP"] {
+                    let kill = ["-s", signal, "--", &group];
+                    let _ = Command::new("kill")
+                        .args(kill)
+                        .stderr(Stdio::null())
+                        .status();
+                }
+                sent += 1;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        sent
+    });
+    let out = child.wait_with_output().unwrap();
+    done.store(true, Ordering::Relaxed);
+    assert!(sender.join().unwrap() > 0, "no signal was sent");
+    out
+}
+
+/// A relay of the test network running under the supervisor, the installed release `TAG`, and the
+/// passphrase file.
+fn running_relay(test: &str) -> (Home, String) {
+    let home = Home::new(test);
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    home.channel(TAG, -86_400, 180);
+    (home, pass)
+}
+
+/// Ctrl-C and a closing terminal between the stop of a role and its start do not end `restart
+/// all`, `relay restart` or `update`: the signals are held from the first stop to the last start,
+/// and the supervisor that the restart spawns drops one that reached it before it left the
+/// terminal's process group.
+#[test]
+fn a_ctrl_c_or_a_hang_up_between_a_stop_and_its_start_never_leaves_the_role_stopped() {
+    let (home, _pass) = running_relay("signals-held");
+    let net = ["--network", "testnet"];
+    let restart_all = home.command(&[&["restart", "all"][..], &net].concat());
+    let relay_restart = home.command(&[&["relay", "restart"][..], &net].concat());
+    let mut update = home.updater(&["--yes", "--restart-relay"]);
+    update.env("HEARTWOOD_TEST_INSTALLED_TAG", TAG);
+    for (what, cmd) in [
+        ("restart all", restart_all),
+        ("relay restart", relay_restart),
+        ("update", update),
+    ] {
+        runs_version(&home, "relay", "0.1.0");
+        let before = home.pid("relay");
+        let out = signalled_while_the_relay_is_down(&home, cmd);
+        let stderr = text(&out.stderr);
+        assert!(!stderr.contains("panicked"), "{what}: {stderr}");
+        assert_eq!(
+            (home.status("relay"), out.status.code()),
+            ("online".to_owned(), Some(0)),
+            "{what}: {stderr}\n{}",
+            text(&out.stdout)
+        );
+        assert_ne!(home.pid("relay"), before, "{what}");
+    }
+}
+
+/// A Ctrl-C or SIGTERM during the wait for a relay's sync ends the wait as a timeout does, naming
+/// the forger left stopped; a hang-up ends nothing.
+#[test]
+fn a_sigterm_during_the_sync_wait_ends_it_naming_the_forger_and_a_hang_up_ends_nothing() {
+    use std::io::{BufRead, BufReader, Read};
+    let (home, pass) = running_relay("signals-wait");
+    home.sealed_forger_key(&pass);
+    home.start("forger", &pass);
+    let all = [
+        "restart",
+        "all",
+        "--network",
+        "testnet",
+        "--sync-timeout",
+        "1m",
+    ];
+    let mut cmd = home.command(&[&all[..], &["--passphrase-file", &pass]].concat());
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id().to_string();
+    let kill = |signal: &str| {
+        let status = Command::new("kill").args(["-s", signal, &pid]).status();
+        assert!(status.unwrap().success());
+    };
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let started = "started heartwood-testnet-relay";
+    let mut stdout = String::new();
+    for line in lines.by_ref() {
+        let line = line.unwrap();
+        stdout.push_str(&line);
+        stdout.push('\n');
+        if line.starts_with(started) {
+            break;
+        }
+    }
+    assert!(stdout.contains(started), "{stdout}");
+    std::thread::sleep(Duration::from_millis(500));
+    kill("HUP");
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(child.try_wait().unwrap().is_none(), "{stdout}");
+    let at = std::time::Instant::now();
+    kill("TERM");
+    lines.for_each(|line| stdout.push_str(&format!("{}\n", line.unwrap())));
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    let status = child.wait().unwrap();
+    assert!(at.elapsed() < Duration::from_secs(20), "{stderr}");
+    assert_eq!(status.code(), Some(1), "{stdout}\n{stderr}");
+    let ended = "heartwood-testnet-relay not synced: the wait was ended by SIGTERM";
+    assert!(stderr.contains(ended), "{stderr}");
+    assert!(
+        stderr.contains("left stopped: heartwood-testnet-forger"),
+        "{stderr}"
+    );
+    // As after a timeout of `restart all`: the forger is named, not started.
+    assert!(
+        !stdout.contains("started heartwood-testnet-forger"),
+        "{stdout}"
+    );
+    assert_eq!(home.status("forger"), "stopped");
+}
+
+/// A reader that ended (or a terminal that closed) does not end a restart between a stop and its
+/// start, and the next update names each known role that does not run, also when it is up to date.
+#[test]
+fn a_closed_reader_never_ends_a_restart_and_the_next_update_names_every_stopped_role() {
+    let (home, _pass) = running_relay("closed-reader");
+    let closed = || {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        writer
+    };
+    let mut update = home.updater(&["--yes", "--restart-relay"]);
+    update.env("HEARTWOOD_TEST_INSTALLED_TAG", TAG);
+    let restart_all = home.command(&["restart", "all", "--network", "testnet"]);
+    for (what, mut cmd) in [("restart all", restart_all), ("update", update)] {
+        runs_version(&home, "relay", "0.1.0");
+        let before = home.pid("relay");
+        let out = cmd
+            .stdout(closed())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        let stderr = text(&out.stderr);
+        assert!(!stderr.contains("panicked"), "{what}: {stderr}");
+        assert_eq!(out.status.code(), Some(0), "{what}: {stderr}");
+        assert_eq!(home.status("relay"), "online", "{what}");
+        assert_ne!(home.pid("relay"), before, "{what}");
+    }
+    // A relay left stopped (as by a kill of an earlier run) is named by the next update.
+    ok(&home.run(&["relay", "stop", "--network", "testnet"]));
+    let mut update = home.updater(&[]);
+    let stdout = ok(&update
+        .env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
+        .output()
+        .unwrap());
+    assert!(stdout.contains("up to date"), "{stdout}");
+    let named = "heartwood-testnet-relay is not running: update leaves it stopped";
+    assert!(stdout.contains(named), "{stdout}");
+    assert!(
+        stdout.contains("start what is stopped with `heartwood start all`"),
+        "{stdout}"
+    );
+}

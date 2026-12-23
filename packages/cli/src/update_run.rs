@@ -281,6 +281,8 @@ pub fn execute(
     }
     lifecycle::check_wants(steps, roles)
         .map_err(|e| fail(format!("{e}: nothing was stopped or replaced"), &[]))?;
+    // Held from the first stop to the last start (and through an undo).
+    let _held = crate::supervisor::signals::Held::new();
     let (head, tail) = steps.split_at(steps.partition_point(|s| matches!(s, Step::Stop(_))));
     let mut stopped = Vec::new();
     let mut skipped = Vec::new();

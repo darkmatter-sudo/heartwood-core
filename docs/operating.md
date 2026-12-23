@@ -1901,6 +1901,11 @@ start the forger.
   `restart all` and `update --restart-forger` with only the forger running.
 - **A token twice.** `--token` given twice with the same token (from `config.json` and on the command
   line) is one token: its roles are stopped, started and listed once.
+- **Signals.** `restart all`, and `<role> restart` under the supervisor, hold SIGHUP, SIGINT and
+  SIGTERM from the first stop to the last start, and a closed terminal or reader does not end them:
+  a lost connection or Ctrl-C does not leave a role stopped. Ctrl-C or SIGTERM during the wait for a
+  relay's sync ends the wait as a timeout does. A supervisor started as a daemon drops a Ctrl-C or
+  hang-up that reached it before it left the terminal's session.
 - **A node that dies at its start.** `heartwood <role> start`, `restart` and `start all` watch the node
   for a third of a second after the supervisor starts it. A node that has exited and left the role
   `errored` in that time is not a started node: the command exits with status 1 and says
@@ -2395,7 +2400,13 @@ and the program its restart runs (its unit's `ExecStart`, or the command line it
 recorded) is the file replaced. A stop that fails ends the update before the binary is replaced. A role
 that another hand stopped meanwhile is not started. A relay that is not in sync within
 `--sync-timeout` leaves its forger stopped, and the exit status is 1. Under `left stopped:` the updater
-prints the command to start each affected forger once its relay is synced.
+prints the command to start each affected forger once its relay is synced. From the first stop
+to the last start the updater holds SIGHUP, SIGINT and SIGTERM, and a closed terminal or reader does
+not stop its output from going on: a terminal that closes does not end it, and Ctrl-C or SIGTERM
+end only the wait for a relay's sync, as a timeout does (`... the wait was ended by SIGINT ...`,
+`left stopped:` and the start commands). After a run that was killed all the same, or a power
+cut, the next `heartwood update` names each known role that does not run
+(`<name> is not running: update leaves it stopped`), also when it says `up to date`.
 
 **The replacement** is atomic: the new file is written beside the old one (`.heartwood.new.<pid>`,
 mode 0755) and synced; the old file is kept as `heartwood.prev` in the same directory (a hard link,
