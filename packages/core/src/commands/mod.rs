@@ -134,7 +134,7 @@ pub enum Command {
     /// A network's files.
     #[command(subcommand)]
     Network(network::NetworkCommand),
-    /// The commands of a distribution genesis ceremony and the team lock schedule (DRAFT profile).
+    /// The commands of a distribution genesis ceremony (DRAFT profile).
     #[command(subcommand)]
     Genesis(genesis::GenesisCommand),
     /// A local devnet on this host.

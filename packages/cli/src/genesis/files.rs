@@ -5,11 +5,11 @@
 
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use heartwood_crypto::genesis::KeyExclusionList;
-use heartwood_crypto::genesis::distribution::{DistributionPlan, Pool, PoolLine};
+use heartwood_crypto::genesis::distribution::{DistributionPlan, PoolLine, Profile};
 use heartwood_crypto::{Network, managers::Hrp};
 use heartwood_primitives::{Address, hex, signing};
 use nix::fcntl::OFlag;
@@ -23,8 +23,6 @@ pub const CEREMONY_FORMAT: &str = "heartwood-genesis-ceremony/1";
 pub const REQUEST_FORMAT: &str = "heartwood-genesis-request/1";
 /// The `format` member of an unsigned registration that waits for a wallet's signature.
 pub const UNSIGNED_FORMAT: &str = "heartwood-genesis-unsigned/1";
-/// The `format` member of the distribution file.
-pub const DISTRIBUTION_FORMAT: &str = "heartwood-genesis-distribution/1";
 /// The `format` member of the exclusion list.
 pub const EXCLUSION_FORMAT: &str = "heartwood-genesis-exclusion/1";
 
@@ -46,16 +44,6 @@ pub(crate) fn read_text(path: &Path) -> Result<String, GenesisCliError> {
 
 /// Write `bytes` to the new file `path`, mode `mode`; an existing file or link is never replaced.
 pub(crate) fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<(), GenesisCliError> {
-    write_exclusive(path, bytes, mode, false)
-}
-
-/// A public schedule keeps its specified mode even under a private umask.
-pub(super) fn write_exclusive(
-    path: &Path,
-    bytes: &[u8],
-    mode: u32,
-    exact: bool,
-) -> Result<(), GenesisCliError> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -66,13 +54,7 @@ pub(super) fn write_exclusive(
             std::io::ErrorKind::AlreadyExists => GenesisCliError::Exists(path.to_path_buf()),
             _ => GenesisCliError::io(path, &error),
         })?;
-    let written = (|| {
-        if exact {
-            file.set_permissions(fs::Permissions::from_mode(mode))?;
-        }
-        file.write_all(bytes)?;
-        file.sync_all()
-    })();
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
     if let Err(error) = written {
         // The file is this call's own: a part of it is not left behind.
         let _ = fs::remove_file(path);
@@ -415,22 +397,27 @@ fn canonical_amount(text: &str) -> Option<u128> {
     }
 }
 
-/// Read the distribution file: the six pool accounts and the lines charged to pools.
+/// Read the distribution file: its version, the six pool accounts and the lines charged to pools.
 pub(crate) fn parse_distribution(
     text: &str,
     hrp: Hrp,
     file: &str,
 ) -> Result<DistributionPlan, GenesisCliError> {
     let value = parse_json(text, file)?;
-    check_format(&value, DISTRIBUTION_FORMAT, file)?;
+    let profile = value
+        .get("format")
+        .and_then(Value::as_str)
+        .and_then(Profile::from_format)
+        .ok_or_else(|| bad(file, "format: not a version of the distribution file"))?;
     let pools = value
         .get("pools")
         .and_then(Value::as_object)
         .ok_or_else(|| bad(file, "pools: an object"))?;
     let mut accounts = Vec::new();
     for (key, entry) in pools {
-        let pool =
-            Pool::from_key(key).ok_or_else(|| bad(file, format!("pools.{key}: not a pool")))?;
+        let pool = profile
+            .pool(key)
+            .ok_or_else(|| bad(file, format!("pools.{key}: not a pool")))?;
         let text = entry
             .as_str()
             .ok_or_else(|| bad(file, format!("pools.{key}: an address")))?;
@@ -445,7 +432,7 @@ pub(crate) fn parse_distribution(
     for (index, entry) in listed.iter().enumerate() {
         let at = |what: &str| format!("lines[{index}].{what}");
         let key = text_member(entry, "pool", file)?;
-        let pool = Pool::from_key(key).ok_or_else(|| bad(file, at("pool")))?;
+        let pool = profile.pool(key).ok_or_else(|| bad(file, at("pool")))?;
         let recipient = address(
             text_member(entry, "recipient", file)?,
             hrp,
@@ -460,7 +447,11 @@ pub(crate) fn parse_distribution(
             amount,
         });
     }
-    Ok(DistributionPlan { accounts, lines })
+    Ok(DistributionPlan {
+        profile,
+        accounts,
+        lines,
+    })
 }
 
 /// Read the exclusion list exported from the earlier public network's indexer.

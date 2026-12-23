@@ -1308,36 +1308,18 @@ coordinator assembles the block from all request files. The commands are `heartw
 name; for a validator it writes two private seed files, `consensus.seed` and `node.seed`, into the
 directory named by `--seeds-dir`), `attach` (adds a wallet's account signature to an unsigned
 registration when the wallet signs), `assemble` (the coordinator's, judges the inputs and builds the
-genesis block and its manifest), `verify` (anyone: rebuilds the genesis from the published inputs and
-compares) and `team-lock build|verify|draft`. Their files and refusals are in
+genesis block and its manifest) and `verify` (anyone: rebuilds the genesis from the published inputs and
+compares). Their files and refusals are in
 [genesis.md](spec/genesis.md), "The ceremony commands and their files". The genesis block carries the
 `DRAFT` marking for this draft profile.
+
+A new genesis takes a `distribution.json` of the format `heartwood-genesis-distribution/2`, which names the
+accounts of six pools. `verify` also reads the earlier format `heartwood-genesis-distribution/1`, for a genesis
+that was built with it.
 
 List one entitlement per pool and recipient in `distribution.json`. If a recipient earns from
 multiple pools, compare the charges in `view.entitlements` with the source lines and the
 recipient's single credit in `view.transactions` in the assembled `genesisBlock.json`.
-
-This offline rehearsal uses disposable 32-byte addresses in hex, a schedule starting
-at the epoch and eight-second slots. The fee is an example in base units.
-
-```sh expect="Wrote unsigned draft"
-mkdir "$HOME/team-lock-example"
-cd "$HOME/team-lock-example"
-epoch=2026-12-01T00:00:00Z
-sender=1212121212121212121212121212121212121212121212121212121212121212
-recipient=cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
-heartwood genesis team-lock build --epoch "$epoch" --out schedule.json
-heartwood genesis team-lock draft schedule.json --epoch "$epoch" \
-    --sender "$sender" --recipient "$recipient" --nonce 2 --fee 20000000000000000000 \
-    --out unsigned.json
-```
-
-Each signer can rerun the commands with independently confirmed inputs in a fresh directory. The draft command verifies every schedule field and refuses to replace an existing file.
-Rebuild the transfer in the SDK with the same sender, nonce, exact fee and empty memo.
-Use ROOT and the recipient, amount and unlock slot of each tranche in schedule order.
-Compare all 16 escrow IDs, the total, transaction ID and unsigned bytes. No key is needed.
-No signature or submission occurs. The draft does not check network activation, balance or
-the live fee floor.
 
 `assemble` writes `genesis-manifest.json` with the genesis block. Place it beside `crypto/` in the configuration
 directory of every node of the network, with the four `crypto` files: a node that holds it refuses to start on a

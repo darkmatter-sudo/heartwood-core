@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `genesis assemble` builds from `heartwood-genesis-distribution/2`: six pools, each with its own account. Security and bug bounties 30,000,000 ROOT, Developer ecosystem 20,000,000, Testnet and launch participation 20,000,000, Ecosystem campaigns 10,000,000, Long-term reserve 10,000,000, Community and ambassadors 10,000,000. There is no pool and no account for founders or a team. What is not credited to participants stays in the participation pool's account. The figures are planned and provisional. `genesis verify` still reads version 1, so a genesis built with it can be verified. Version 1 is refused for a new genesis and for a network with the chain id 7668 or the address prefix `ice` (`distribution_profile`).
+- The commands `genesis team-lock build`, `genesis team-lock verify` and `genesis team-lock draft` are removed, because the distribution has no team allocation. Time locks (`TIME_LOCK_TRANSFER`, `TIME_LOCK_CLAIM`) are unchanged.
+
 ## v0.2.1-testnet.1
 
 - No deadline and no activation: this release changes no rule for blocks or transactions and schedules no height. Install it on every testnet relay, sentry, forger and indexer when it suits you, one validator at a time. **An indexer rebuilds its index from genesis** (index schema 8, below). **Stop the indexer before the update:** the update is run by the updater of `v0.2.0-testnet.1`, which does not look at the index: with `--restart` it restarts a running indexer on the new binary, which refuses the index, and the indexer ends `errored`. Once the new binary is installed, delete `<data>/indexer` and `<data>/database` and start the indexer. An indexer that shares its token with a relay or core shares its `<data>/database` too: read section 19 of the operating guide before you delete anything.
