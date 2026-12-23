@@ -106,6 +106,9 @@ impl Pool {
     }
 }
 
+/// The name of the participation pool, the same in both versions.
+const PARTICIPATION: &str = "Testnet and launch participation";
+
 /// A version of the profile, named by the `format` of the distribution file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Profile {
@@ -129,11 +132,7 @@ impl Profile {
             (Pool::Security, "Security and bug bounty", 30_000_000),
             (Pool::Team, "Team", 20_000_000),
             (Pool::Developer, "Developer ecosystem", 15_000_000),
-            (
-                Pool::Participation,
-                "Testnet and launch participation",
-                10_000_000,
-            ),
+            (Pool::Participation, PARTICIPATION, 10_000_000),
             (Pool::Campaigns, "Ecosystem campaigns", 10_000_000),
             (Pool::Reserve, "Long-term reserve", 10_000_000),
             (Pool::Community, "Community and ambassadors", 5_000_000),
@@ -147,11 +146,7 @@ impl Profile {
         pools: &[
             (Pool::Security, "Security and bug bounties", 30_000_000),
             (Pool::Developer, "Developer ecosystem", 20_000_000),
-            (
-                Pool::Participation,
-                "Testnet and launch participation",
-                20_000_000,
-            ),
+            (Pool::Participation, PARTICIPATION, 20_000_000),
             (Pool::Campaigns, "Ecosystem campaigns", 10_000_000),
             (Pool::Reserve, "Long-term reserve", 10_000_000),
             (Pool::Community, "Community and ambassadors", 10_000_000),
@@ -208,10 +203,8 @@ fn refuse(code: &'static str, detail: impl Into<String>) -> GenesisError {
 impl DistributionPlan {
     /// The address of the account of `pool`.
     pub fn account(&self, pool: Pool) -> Option<[u8; 32]> {
-        self.accounts
-            .iter()
-            .find(|(found, _)| *found == pool)
-            .map(|(_, address)| *address)
+        let mut accounts = self.accounts.iter();
+        accounts.find(|row| row.0 == pool).map(|row| row.1)
     }
 
     /// The issuance this plan stands for: one line per pool account for the pool less what is
@@ -250,30 +243,27 @@ impl DistributionPlan {
                 .checked_add(line.amount)
                 .ok_or_else(|| refuse("amount_overflow", "the lines of a pool"))?;
         }
-        let nominal = |pool: Pool| {
+        // What is left of a pool after the lines charged to it. No line is charged to the reserve.
+        let left = |pool: Pool| {
             let units = profile.row(pool).1.checked_mul(ONE_ROOT.units());
-            units.ok_or_else(|| refuse("amount_overflow", pool.key()))
+            let units = units.ok_or_else(|| refuse("amount_overflow", pool.key()))?;
+            let left = units.checked_sub(charged.get(&pool).copied().unwrap_or(0));
+            left.ok_or_else(|| refuse("pool_overdrawn", pool.key()))
         };
-        let charged_to = |pool: Pool| charged.get(&pool).copied().unwrap_or(0);
-        let unissued = nominal(no_account)?
-            .checked_sub(charged_to(no_account))
-            .ok_or_else(|| refuse("pool_overdrawn", no_account.key()))?;
+        let unissued = left(no_account)?;
         let mut pools = Vec::new();
         for (pool, account) in &self.accounts {
-            let mut holds = nominal(*pool)?;
+            let mut amount = left(*pool)?;
             if *pool == Pool::Reserve {
-                holds = holds
+                amount = amount
                     .checked_add(unissued)
                     .ok_or_else(|| refuse("amount_overflow", "the reserve"))?;
             }
-            holds = holds
-                .checked_sub(charged_to(*pool))
-                .ok_or_else(|| refuse("pool_overdrawn", pool.key()))?;
-            if holds > 0 {
+            if amount > 0 {
                 pools.push(PoolSpec {
                     name: profile.row(*pool).0.to_owned(),
                     account: *account,
-                    amount: holds,
+                    amount,
                 });
             }
         }
