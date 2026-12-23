@@ -1297,7 +1297,9 @@ impl Submitter for MovingPool {
 fn the_mempool_page_and_its_count_come_from_one_moment() {
     // (held when the route starts, held when the page is read, offset, limit) and the answer:
     // (ids, total_count, next_offset).
-    let cases: [((usize, usize, u64, u64), (usize, usize, Option<u64>)); 7] = [
+    type Asked = (usize, usize, u64, u64);
+    type Answered = (usize, usize, Option<u64>);
+    let cases: [(Asked, Answered); 7] = [
         ((8, 9, 0, 100), (9, 9, None)),
         ((8, 12, 0, 100), (12, 12, None)),
         ((8, 9, 3, 3), (3, 9, Some(6))),

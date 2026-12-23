@@ -568,7 +568,9 @@ fn an_index_of_version_6_or_7_is_to_be_cleared_on_a_network_with_a_sealing_heigh
             ))
             .unwrap();
         let case = format!("a primary of version {primary_version}, an index of version {old}");
-        let opened = Index::open_for(&path, Some(HEIGHT)).err().expect(&case);
+        let Err(opened) = Index::open_for(&path, Some(HEIGHT)) else {
+            panic!("{case}: the index was opened");
+        };
         let upgrade = sealing::require_ready(&data, HEIGHT).unwrap_err();
         for said in [opened.to_string(), upgrade.to_string()] {
             assert!(said.contains("not converted"), "{case}: {said}");
