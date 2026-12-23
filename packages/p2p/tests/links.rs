@@ -1973,8 +1973,11 @@ mod slow_peer {
         /// The peers at [`READ_TIP`] whose tip another block replaces at that height, and when it
         /// reaches them; and when it reaches the relay. A peer's quick check compares the block it
         /// names with the relay's block at that height in that moment.
-        pub replaced: Mutex<(HashMap<IpAddr, Option<Instant>>, Option<Instant>)>,
+        pub replaced: Mutex<Replaced>,
     }
+
+    /// When the block that replaces the tip reaches each peer, and when it reaches the relay.
+    pub type Replaced = (HashMap<IpAddr, Option<Instant>>, Option<Instant>);
 
     impl PeerClient for Slow {
         async fn ping(
@@ -2423,11 +2426,12 @@ async fn read_while_the_tip_is_replaced(
     relay.open(1);
     let asked = Instant::now();
     let at = |after: Option<u64>| after.map(|after| asked + ms(after));
-    let mut replaced = side.client.replaced.lock().unwrap();
-    replaced.0.insert(peer(1), at(near_ms));
-    replaced.0.insert(peer(2), at(far_ms));
-    replaced.1 = at(Some(relay_ms));
-    drop(replaced);
+    {
+        let mut replaced = side.client.replaced.lock().unwrap();
+        replaced.0.insert(peer(1), at(near_ms));
+        replaced.0.insert(peer(2), at(far_ms));
+        replaced.1 = at(Some(relay_ms));
+    }
     let node = relay.node.clone();
     let relay_gets = tokio::spawn(async move {
         sleep(ms(relay_ms)).await;
