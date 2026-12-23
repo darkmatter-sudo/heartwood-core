@@ -471,17 +471,11 @@ fn peer_of(request: &Request) -> IpAddr {
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
 }
 
-/// Every `X-Forwarded-For` line of a request, joined in order: a proxy that adds its own line
-/// instead of editing the client's leaves the client's line first, and the walk from the right
-/// must start at the proxy's.
+/// Every `X-Forwarded-For` line of a request, joined in order
+/// (`heartwood_kernel::ip::forwarded_list`).
 fn forwarded_of(request: &Request) -> Option<String> {
-    let lines: Vec<&str> = request
-        .headers()
-        .get_all("x-forwarded-for")
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .collect();
-    (!lines.is_empty()).then(|| lines.join(", "))
+    let headers = request.headers().get_all("x-forwarded-for");
+    heartwood_kernel::ip::forwarded_list(headers.iter().filter_map(|value| value.to_str().ok()))
 }
 
 /// The mark of the connection a request came on; a mark nothing reads when it is not known.
