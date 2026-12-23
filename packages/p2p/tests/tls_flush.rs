@@ -46,11 +46,15 @@ async fn open() -> (FrameReader, FrameWriter, Reader, Writer) {
     let (near, far) = tokio::io::duplex(PIPE);
     let address = SocketAddr::from(([127, 0, 0, 1], 27668));
     let serving = async move {
-        let (stream, _) = tls::accept(server_config, far, LIMIT).await.expect("accept");
+        let (stream, _) = tls::accept(server_config, far, LIMIT)
+            .await
+            .expect("accept");
         listener::upgrade(Box::new(stream) as Box<dyn Stream>).await
     };
     let dialling = async move {
-        let (stream, _) = tls::connect(client_config, near, LIMIT).await.expect("connect");
+        let (stream, _) = tls::connect(client_config, near, LIMIT)
+            .await
+            .expect("connect");
         transport::open(Box::new(stream) as Box<dyn Stream>, address).await
     };
     let (served, dialled) = tokio::join!(serving, dialling);
