@@ -378,10 +378,18 @@ impl Home {
 }
 
 impl Drop for Home {
+    /// Stops every role of every token this home started (a test of two tokens starts a second
+    /// one's relay or indexer), also when the test fails, and the foreground supervisors.
     fn drop(&mut self) {
-        let _ = self
-            .built(&["stop", "all", "--network", "testnet"])
-            .output();
+        let tokens = fs::read_dir(self.dir.join("data")).into_iter().flatten();
+        let tokens: Vec<String> = (tokens.flatten())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        let mut stop = vec!["stop", "all", "--network", "testnet"];
+        tokens
+            .iter()
+            .for_each(|token| stop.extend(["--token", token]));
+        let _ = self.built(&stop).output();
         for child in &mut self.children {
             let _ = child.kill();
             let _ = child.wait();
