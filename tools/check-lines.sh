@@ -839,7 +839,9 @@ CHECKS=(
     # measures 12,661, nothing trimmed.
     # heartwood-blockchain goes from 12,700 to 12,750 for the source of a posted batch (the node's post carries it to the
     # pool's call); it measures 12,730, nothing trimmed.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12750"
+    # heartwood-blockchain goes from 12,750 to 12,800 for the start's check that every name list the milestones name
+    # loads (a damaged build refused before the store is opened); it measures 12,765, nothing trimmed.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12800"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
