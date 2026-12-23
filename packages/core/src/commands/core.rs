@@ -122,8 +122,10 @@ pub fn run(command: CoreCommand) -> ExitCode {
                 let file = (start.run.relay.passphrase_file.as_deref())
                     .map(|file| std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf()));
                 let flag = Some("--passphrase-file");
-                crate::app::forger::check_keys(i, file.as_deref(), flag)?;
-                crate::app::forger::check_record(&i.paths.config, &i.paths.data, &i.network)?;
+                if super::core_forges(i) {
+                    crate::app::forger::check_keys(i, file.as_deref(), flag)?;
+                }
+                super::check_record(i)?;
                 crate::app::relay::check_started_node_key(i, file.as_deref(), flag)?;
                 Ok(super::start(i, args, start.daemon, start.quiet)?)
             },
