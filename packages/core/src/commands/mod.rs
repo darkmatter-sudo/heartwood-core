@@ -566,6 +566,9 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
         Manage::Restart(flags) => {
             on_instance(role, &flags.instance, |i| -> Result<(), RoleError> {
                 refuse_held(role, i, "restart")?;
+                if role == Role::Indexer {
+                    update::refuse_unread_index(i)?;
+                }
                 if let Some(unit) = systemctl::unit_of(i)? {
                     check_record(i)?;
                     let pid = unit.restart(i, &mut |line| say(flags.quiet, line))?;
