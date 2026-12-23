@@ -107,9 +107,17 @@ impl SuperviseArgs {
     /// Leave the caller's session when a daemon, then supervise the instance, its directories
     /// taken from the environment; never returns.
     pub fn run(self) -> ! {
+        // Held from here on, as [`Supervisor::start`] holds them for good.
+        let _ = [SIGTERM, SIGINT, SIGHUP]
+            .into_iter()
+            .collect::<SigSet>()
+            .thread_block();
         if self.daemon {
             // Fails only for a process group leader, which `start` never spawns.
             let _ = nix::unistd::setsid();
+            // A Ctrl-C or hang-up sent to the caller's process group while this was still in it
+            // was meant for the caller (a restart, which holds them itself), not for the node.
+            signals::drop_pending(&[SIGINT, SIGHUP]);
             // Nothing of the caller's stays open in a process that outlives it, nor in its node.
             descriptors::close_inherited();
         }

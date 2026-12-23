@@ -5,6 +5,7 @@
 //!   `HEARTWOOD_PATH_*`, and `/dev/null` as its input. As a daemon the supervisor leaves the caller's
 //!   session and `start` returns once it holds its lock and has written its state file (a
 //!   supervisor that cannot write it gives a timeout after 10 s); otherwise `start` waits for it.
+//!   A daemon supervisor starts with SIGHUP, SIGINT and SIGTERM blocked (`spawn_daemon`).
 //! - `stop` refuses a role that does not run ([`stop_if_running`] says so instead); it sends
 //!   SIGTERM to the supervisor and returns when the supervisor, and so the node, has exited. A node
 //!   without a supervisor gets SIGINT, then SIGKILL after 30 s.
@@ -147,53 +148,107 @@ pub fn start(
         program: program.clone(),
         message,
     };
-    let mut command = Command::new(argv.first().ok_or_else(|| failed("no argv".into()))?);
-    command
-        .args(SuperviseArgs::command_line(instance, argv, daemon))
-        .envs(env.iter().cloned().chain(path_env(instance)))
-        .stdin(Stdio::null());
-    if daemon {
-        // The supervisor's stderr is a pipe until it has started, so that `start` can say why a
-        // supervisor that fails to start did; it then points its stderr at /dev/null.
-        command.stdout(Stdio::null()).stderr(Stdio::piped());
+    let program = argv.first().ok_or_else(|| failed("no argv".into()))?;
+    let args = SuperviseArgs::command_line(instance, argv, daemon);
+    let env: Env = env.iter().cloned().chain(path_env(instance)).collect();
+    if !daemon {
+        let mut command = Command::new(program);
+        command.args(args).envs(env).stdin(Stdio::null());
+        let exit = command.status().map_err(|e| failed(e.to_string()))?;
+        return match exit.success() {
+            true => Ok(()),
+            false => Err(failed(format!("the supervisor exited: {exit}"))),
+        };
     }
     // A state file left by an earlier supervisor may name a pid the system has since reused.
     let earlier = SupervisorState::read(&instance.state_path()).ok().flatten();
-    let mut supervisor = command.spawn().map_err(|e| failed(e.to_string()))?;
+    let (pid, mut pipe) = spawn_daemon(program, &args, &env).map_err(|e| failed(e.to_string()))?;
+    let id = pid.as_raw().unsigned_abs();
     let lock = instance.supervisor_lock_path();
     // The lock is this start's once a state file written since the spawn names its supervisor: a
     // start beside this one may have taken it first.
-    let ours = |id: u32| -> Result<bool, ProcessError> {
+    let ours = || -> Result<bool, ProcessError> {
         let state = SupervisorState::read(&instance.state_path()).ok().flatten();
         let fresh = state.filter(|state| Some(state) != earlier.as_ref());
         Ok(is_locked(&lock)? && fresh.is_some_and(|state| state.supervisor_pid == id))
     };
     let deadline = Instant::now() + START_WAIT;
     loop {
-        match supervisor.try_wait().map_err(|e| failed(e.to_string()))? {
-            Some(exit) if exit.success() && !daemon => return Ok(()),
-            Some(_) if daemon && is_locked(&lock)? => {
-                return Err(ProcessError::AlreadyRunning { name });
+        use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
+        let exit = match waitpid(pid, Some(WaitPidFlag::WNOHANG)) {
+            Ok(WaitStatus::Exited(_, code)) => Some(format!("exit status: {code}")),
+            Ok(WaitStatus::Signaled(_, signal, _)) => {
+                Some(format!("signal: {} ({signal})", signal as i32))
             }
+            Ok(_) => None,
+            Err(e) => return Err(failed(e.to_string())),
+        };
+        match exit {
+            Some(_) if is_locked(&lock)? => return Err(ProcessError::AlreadyRunning { name }),
             Some(exit) => {
                 let mut reason = String::new();
-                if let Some(pipe) = supervisor.stderr.take() {
-                    let _ = pipe.take(4096).read_to_string(&mut reason);
-                }
+                let _ = (&mut pipe).take(4096).read_to_string(&mut reason);
                 let reason = reason.trim();
                 let sep = if reason.is_empty() { "" } else { ": " };
                 return Err(failed(format!(
                     "the supervisor exited: {exit}{sep}{reason}"
                 )));
             }
-            None if daemon && ours(supervisor.id())? => return Ok(()),
-            None if daemon && Instant::now() >= deadline => {
+            None if ours()? => return Ok(()),
+            None if Instant::now() >= deadline => {
                 let seconds = START_WAIT.as_secs();
                 return Err(ProcessError::Timeout { name, seconds });
             }
             None => thread::sleep(POLL),
         }
     }
+}
+
+/// Spawn the daemon supervisor `program args` with the caller's environment and `env`, its input
+/// and output `/dev/null` and its standard error a pipe (so that `start` can say why one that fails
+/// to start did; it then points it at `/dev/null`), with SIGHUP, SIGINT and SIGTERM blocked from
+/// its first instruction, which std's spawn would unblock: a Ctrl-C sent to the caller's process
+/// group before the supervisor leaves it then waits, and the supervisor drops it
+/// ([`SuperviseArgs::run`]).
+fn spawn_daemon(
+    program: &OsString,
+    args: &[OsString],
+    env: &Env,
+) -> Result<(nix::unistd::Pid, std::io::PipeReader), Box<dyn std::error::Error>> {
+    use nix::spawn::{PosixSpawnAttr, PosixSpawnFileActions, PosixSpawnFlags, posix_spawnp};
+    use nix::sys::signal::Signal::{SIGHUP, SIGINT, SIGPIPE, SIGTERM};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let (pipe, writer) = std::io::pipe()?;
+    let null = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/null")?;
+    let mut actions = PosixSpawnFileActions::init()?;
+    for (fd, target) in [(&null, 0), (&null, 1)] {
+        actions.add_dup2(fd.as_raw_fd(), target)?;
+    }
+    actions.add_dup2(writer.as_raw_fd(), 2)?;
+    let mut attributes = PosixSpawnAttr::init()?;
+    attributes.set_sigmask(&[SIGHUP, SIGINT, SIGTERM].into_iter().collect())?;
+    let defaults = [SIGHUP, SIGINT, SIGPIPE, SIGTERM];
+    attributes.set_sigdefault(&defaults.into_iter().collect())?;
+    let flags = PosixSpawnFlags::POSIX_SPAWN_SETSIGMASK | PosixSpawnFlags::POSIX_SPAWN_SETSIGDEF;
+    attributes.set_flags(flags)?;
+    let c = |word: &OsString| std::ffi::CString::new(word.as_bytes());
+    let argv = std::iter::once(program).chain(args).map(c);
+    let argv = argv.collect::<Result<Vec<_>, _>>()?;
+    let mut vars: std::collections::BTreeMap<OsString, OsString> = std::env::vars_os().collect();
+    vars.extend(env.iter().cloned());
+    let pair = |(key, value): (&OsString, &OsString)| {
+        std::ffi::CString::new([key.as_bytes(), b"=", value.as_bytes()].concat())
+    };
+    let envp = vars.iter().map(pair).collect::<Result<Vec<_>, _>>()?;
+    let first = argv.first().ok_or("no command line")?;
+    let pid = posix_spawnp(first, &actions, &attributes, &argv, &envp)?;
+    // Only the supervisor holds the writing end, so that the pipe ends when it closes it.
+    drop(writer);
+    Ok((pid, pipe))
 }
 
 /// Stop `instance` and wait until its node has exited.

@@ -652,7 +652,9 @@ CHECKS=(
     # heartwood-database goes from 3,400 to 3,450 for the paged read of one sender's rows of one type (the place to start after and the limit); it measures 3,391
     # before it and 3,409 with it, rounded up to the next 50.
     # heartwood-database goes from 3,450 to 3,550 for the cursor read of escrow locks and the reader's statement interrupt; it measures 3,518.
-    "heartwood-database:packages/database/src:4900"
+    # heartwood-database goes from 4,900 to 4,950 for the hot journal that the version check rolls back before it reads, and
+    # the refusal of an index of version 6 or 7 by the stopped upgrade; it measures 4,914, nothing trimmed.
+    "heartwood-database:packages/database/src:4950"
     "heartwood-database listing readers:packages/database/src/history/blocks_list.rs packages/database/src/history/missed.rs packages/database/src/history/productivity.rs packages/database/src/history/fees.rs packages/database/src/history/totals.rs packages/database/src/filters/block.rs packages/database/src/filters/missed_block.rs:"
     # heartwood-pool goes from 2,250 to 2,460 for the admission bounds of the security fixes (the witness before the
     # sender view with a refusal budget, the balance-row bound, one pending claim per escrow entry, the swap reservation
@@ -1108,7 +1110,12 @@ CHECKS=(
     # heartwood-core goes from 14,050 to 14,100 for the integrated fixes: the learned pins, the peer callbacks, the
     # bounded lock page, the pool's per-peer sources, the forger's passphrase overwrite and the update's index checks,
     # together; it measures 14,089, nothing trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14100"
+    # heartwood-core goes from 14,100 to 14,200 for the update's start checks before any wait, the start commands that
+    # read the signing record through a unit and look at the index, the indexers that `start all` and `restart all`
+    # leave, the held signals and the printing of a restart that never ends it, and the update that names every role
+    # left stopped (14,167, 14,089 before), and for the signing record folder that the start checks open and write in, the
+    # core whose profile lists no forger, and the pool page read with its count; together it measures 14,193, nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14200"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
@@ -1127,7 +1134,9 @@ CHECKS=(
     # 1,397.
     # heartwood-update goes from 1,400 to 1,450 for the install that keeps the earlier heartwood.prev and record until its
     # run ends, so that its undo puts them back (Installed, put_back); it measures 1,449, nothing trimmed.
-    "heartwood-update:packages/update/src:1450"
+    # heartwood-update goes from 1,450 to 1,500 for the reinstall that keeps heartwood.prev and the way back of the
+    # record, with its own undo; it measures 1,488 (1,449 before), nothing trimmed.
+    "heartwood-update:packages/update/src:1500"
     # The start check of the key file and the holder of a node key's seed take heartwood-forger from
     # 4,000 to 4,150 (3,991 before, 4,113); nothing trimmed.
     # heartwood-forger goes from 4,150 to 4,400 for the block building and signing of header version 1 and the
@@ -1237,7 +1246,11 @@ CHECKS=(
     # measures 19,071, nothing trimmed.
     # heartwood-cli goes from 19,100 to 19,150 for the doctor's start errors of a role that is starting again or has
     # recovered: it measures 19,101, and 19,101 on dev with every open change merged, nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:19150"
+    # heartwood-cli goes from 19,150 to 19,300 for the restart that holds SIGHUP, SIGINT and SIGTERM from its first stop
+    # to its last start, the sync wait that Ctrl-C or SIGTERM ends, the daemon supervisor spawned with them blocked and
+    # dropping a Ctrl-C meant for its caller, the plan's checks apart from its run, and the warnings that a closed
+    # terminal does not end; it measures 19,264 (19,131 before), nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:19300"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"

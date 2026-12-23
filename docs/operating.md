@@ -1191,7 +1191,8 @@ when they start, once:
   does not read is refused by the command and not by a forger the supervisor would start again and
   again. For a role under the built-in supervisor, `forger restart`, `core restart`, `restart all`,
   `start all --forger` and `update` make the same checks before they stop anything; under a systemd
-  unit, whose own command line opens the keys, they read the record. The record is only read, never
+  unit, whose own command line opens the keys, they read the record, and so do `forger start` and
+  `core start` before they start the unit. The record is only read, never
   tidied, since the running forger may be writing it. The supervisor restarts the node with the same
   flag. A restart without a terminal and without the file fails with a message that names both.
 - The core role takes `--passphrase-file` too (`core run`, `core start`) and asks once for the relay's
@@ -1888,6 +1889,13 @@ start the forger.
   place) is left too, with `not started: <forger>: its relay <relay> stays stopped beside
   <indexer>`; a token with no relay keeps its forger, which links to a relay elsewhere. No start
   waits for an indexer's sync, which an indexer does not serve.
+- **An index the binary does not read.** `start all` and `restart all` look at an indexer's index
+  before they start it, as `heartwood indexer restart` does (section 19). An indexer whose index the
+  binary its start runs does not read, or whose index cannot be read, is left as it is, running or
+  stopped, and named (`not started: <index>: the index has schema <old> and <program> reads index
+  schema <new> ...`, or `not restarted: ...`), and the other roles go on. A role left stopped because
+  that indexer was taken in its place stays stopped (`not started: <relay>: it cannot run beside
+  <indexer>, which ran last in its place`). `heartwood indexer start` refuses such an index.
 - **Passphrases.** `start all` and `restart all` start a role with the command line its supervisor
   recorded, or its unit's. A forger or a core with sealed keys that recorded no `--passphrase-file`
   needs `--passphrase-file PATH`; a relay or an indexer with a sealed node key needs
@@ -1906,6 +1914,11 @@ start the forger.
   `restart all` and `update --restart-forger` with only the forger running.
 - **A token twice.** `--token` given twice with the same token (from `config.json` and on the command
   line) is one token: its roles are stopped, started and listed once.
+- **Signals.** `restart all`, and `<role> restart` under the supervisor, hold SIGHUP, SIGINT and
+  SIGTERM from the first stop to the last start, and a closed terminal or reader does not end them:
+  a lost connection or Ctrl-C does not leave a role stopped. Ctrl-C or SIGTERM during the wait for a
+  relay's sync ends the wait as a timeout does. A supervisor started as a daemon drops a Ctrl-C or
+  hang-up that reached it before it left the terminal's session.
 - **A node that dies at its start.** `heartwood <role> start`, `restart` and `start all` watch the node
   for one second after the supervisor starts it. A node that has exited and left the role
   `errored` in that time is not a started node: the command exits with status 1 and says
@@ -2230,7 +2243,7 @@ heartwood update --network testnet --reinstall             download, check and i
 | `--check` | Reads the network's channel file and says `update available: <installed> -> <newest>`, `up to date: <installed>`, or, when the channel's newest release is older than the installed one, `the channel is behind this binary: ...`; changes nothing. It is refused together with `--to` (it always names the newest release) |
 | `--to TAG` | Installs `TAG` (`vX.Y.Z-testnet.N` on the test network, `vX.Y.Z` on mainnet) instead of the newest. A tag older than the installed one is refused unless `--yes` is also given. Without `--to`, a channel whose newest release is older than the installed one installs nothing: the update says `the channel is behind this binary: ...`, as `--check` does, and exits with 0 |
 | `--rollback` | Puts `heartwood.prev` back and restarts as an update does (below) |
-| `--reinstall` | Downloads, checks and installs the installed release again |
+| `--reinstall` | Downloads, checks and installs the installed release again; `heartwood.prev` and the release `--rollback` goes back to stay as they were (none, when the binary in place is not the one `installed.json` names) |
 | `--release-dir DIR` | Reads the release's files and the channel file from `DIR` instead of downloading them (a machine without internet access) |
 | `--yes`, `-y`; `--force` | Skips all update prompts. Choose restarts separately. Never consents to a chain rollback |
 | `--restart` | Restarts running roles on the new binary and starts compatible stopped roles, including forgers. Cannot be combined with `--restart-<role>` |
@@ -2339,9 +2352,11 @@ indexer is the role that runs, stop every role of the token (`heartwood stop all
 the relay or core then syncs the chain again from the network when it next runs, and the forger's
 signing record and `<data>/finality-anchor.json` stay (section 12). A token with no indexer known,
 such as a validator that once tried one, is named all the same: if you run no indexer of that token,
-nothing is to be done. `heartwood indexer restart` looks at the index the same way before it stops
-anything, and refuses
-(`<name>: not restarted: <index>: the index has schema <old> and <program> reads index schema <new> ...`).
+nothing is to be done. `heartwood indexer restart` and `heartwood indexer start` look at the index
+the same way before they stop or start anything, and refuse
+(`<name>: not restarted: <index>: the index has schema <old> and <program> reads index schema <new> ...`,
+or `not started: ...`); `start all` and `restart all` leave such an indexer as it is and name it
+(section 17).
 
 The updater that installs a release is the one already installed: `v0.2.0-testnet.1` and earlier
 do not look at the index. Their update with `--restart` stops a running indexer and starts it on a
@@ -2414,7 +2429,13 @@ and the program its restart runs (its unit's `ExecStart`, or the command line it
 recorded) is the file replaced. A stop that fails ends the update before the binary is replaced. A role
 that another hand stopped meanwhile is not started. A relay that is not in sync within
 `--sync-timeout` leaves its forger stopped, and the exit status is 1. Under `left stopped:` the updater
-prints the command to start each affected forger once its relay is synced.
+prints the command to start each affected forger once its relay is synced. From the first stop
+to the last start the updater holds SIGHUP, SIGINT and SIGTERM, and a closed terminal or reader does
+not stop its output from going on: a terminal that closes does not end it, and Ctrl-C or SIGTERM
+end only the wait for a relay's sync, as a timeout does (`... the wait was ended by SIGINT ...`,
+`left stopped:` and the start commands). After a run that was killed all the same, or a power
+cut, the next `heartwood update` names each known role that does not run
+(`<name> is not running: update leaves it stopped`), also when it says `up to date`.
 
 **The replacement** is atomic: the new file is written beside the old one (`.heartwood.new.<pid>`,
 mode 0755) and synced; the old file is kept as `heartwood.prev` in the same directory (a hard link,
