@@ -836,7 +836,7 @@ Errors: none beyond the common ones.
   "state": "following",
   "relay": { "tip_index": 2, "synced": true },
   "events": { "oldest_id": 1, "newest_id": 3 },
-  "software_version": "0.2.0"
+  "software_version": "0.2.1"
 }
 ```
 
