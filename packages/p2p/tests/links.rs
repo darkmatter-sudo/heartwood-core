@@ -2289,10 +2289,11 @@ async fn read_while_a_block_comes_in(far_ms: u64, block: &Arrival) -> (u32, bool
     relay.open(1);
     let asked = Instant::now();
     let at = |after: Option<u64>| after.map(|after| asked + ms(after));
-    let mut tips = side.client.tips.lock().unwrap();
-    tips.insert(peer(1), (READ_TIP, at(block.near)));
-    tips.insert(peer(2), (READ_TIP, at(block.far)));
-    drop(tips);
+    {
+        let mut tips = side.client.tips.lock().unwrap();
+        tips.insert(peer(1), (READ_TIP, at(block.near)));
+        tips.insert(peer(2), (READ_TIP, at(block.far)));
+    }
     let node = relay.node.clone();
     let relay_gets = block.relay.map(|after| {
         tokio::spawn(async move {
