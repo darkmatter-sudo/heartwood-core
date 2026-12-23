@@ -7,6 +7,7 @@
 - The doctor's `forger.start-errors` and `relay.start-errors` count a role that keeps restarting as started once it has run for a minute when its log's level hides info lines (`HEARTWOOD_LOG_LEVEL_FILE=warning`). Before, a repaired role kept failing with "did not start" for up to ten minutes.
 - A core whose profile in `app.json` does not list `heartwood-forger` starts and restarts without the forger's key file and signing record, as `core run` starts it. Before, `core start`, `core restart` and `restart all` refused it for a forger it does not run.
 - A relay whose first start was stopped while SQLite was making its store starts at the next try. Before, the store's version check, which only reads, could not roll back the journal the stopped write left, and every start failed with `attempt to write a readonly database` until the store was deleted.
+- On a network with a sealing height, the indexer and the stopped upgrade both say that an index of version 6 or 7 is not converted and is to be built again. Before, the indexer said to upgrade the primary first, and the upgrade refused the pair as unsupported. No network has a sealing height yet.
 
 ## v0.2.1-testnet.1
 
