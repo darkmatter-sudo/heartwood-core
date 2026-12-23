@@ -928,13 +928,15 @@ fn an_index_of_another_schema_is_named_before_anything_stops_and_a_matching_one_
     let lines = index_lines(&out);
     assert_eq!(lines.len(), 1, "{lines:?}");
     for words in [
-        "stop it and delete",
-        "is the store of heartwood-testnet-relay and stays",
-        "sections 12 and 19",
+        "no indexer of this token is known: if you run none, nothing is to be done; if you run \
+         one, read operating.md section 19 before you delete anything",
         "pass --yes to go on",
     ] {
         assert!(lines[0].contains(words), "{lines:?}");
     }
+    // A token shared with a relay gets no steps: a half step would leave an indexer halted as
+    // behind_store, and the relay's store is never named for deletion.
+    assert!(!lines[0].contains("stop it"), "{lines:?}");
     assert!(
         !text(&out.stdout).contains("stopped"),
         "{}",
@@ -1289,16 +1291,17 @@ fn the_way_out_on_a_validator_never_names_the_relays_store_for_deletion() {
     ok(&out);
     let lines = index_lines(&out);
     assert_eq!(lines.len(), 1, "{lines:?}");
-    for words in [
-        "no indexer of this token is known: if you run none, nothing is to be done".to_owned(),
-        format!("delete {} only", dir.display()),
-        format!(
-            "{} is the store of heartwood-testnet-relay and stays",
-            store.display()
+    assert!(
+        lines[0].contains(
+            "no indexer of this token is known: if you run none, nothing is to be done; if you \
+             run one, read operating.md section 19 before you delete anything"
         ),
-    ] {
-        assert!(lines[0].contains(&words), "{words}: {lines:?}");
-    }
+        "{lines:?}"
+    );
+    assert!(
+        !lines[0].contains(&store.display().to_string()),
+        "{lines:?}"
+    );
     assert!(
         !lines[0].contains(&format!("and {} and nothing else", store.display())),
         "{lines:?}"

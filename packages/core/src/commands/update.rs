@@ -790,11 +790,12 @@ pub(crate) fn unread_index(
 }
 
 /// The way out of an index of `instance`'s token that the binary reading index schema `reads`
-/// does not read, in one order that is right in every case: the steps come once that binary is
-/// installed (before, the old binary would start and write its own schema again). By sections 12
-/// and 19 of the operator guide, `<data>/database` goes with the index only for an indexer whose
-/// token is its own (no other role of the token known); else it is the store of the relay or core
-/// of the token, and only `<data>/indexer` is named.
+/// does not read. Steps are given only for an indexer whose token is its own (no other role of the
+/// token known): once that binary is installed (before, the old binary would start and write its
+/// own schema again), stop it, delete `<data>/indexer` and `<data>/database`, and start it. For a
+/// token shared with a relay or core, `<data>/database` is that relay's or core's store, and
+/// deleting only `<data>/indexer` leaves an indexer that halts as `behind_store`: no half step is
+/// given, the message points to section 19 of the operator guide.
 fn way_out(known: &[Known], instance: &Instance, reads: u32) -> String {
     let data = &instance.paths.data;
     let (dir, store) = (data.join("indexer"), data.join("database"));
@@ -805,29 +806,26 @@ fn way_out(known: &[Known], instance: &Instance, reads: u32) -> String {
     let role = |role: Role| token.clone().find(|k| k.instance.role == role);
     let indexer = role(Role::Indexer).map(|k| k.instance.name());
     let alone = token.clone().all(|k| k.instance.role == Role::Indexer);
-    let once = format!("once the binary that reads index schema {reads} is installed, stop it");
-    let who = match (indexer, alone) {
-        (Some(ix), true) => {
-            return format!(
-                "{ix} is left as it is: {once}, delete {dir} and {store} and nothing else in the \
-                 data directory, and start it again to rebuild its history from its relay \
-                 (operating.md section 12)"
-            );
-        }
-        (Some(ix), false) => format!("{ix} is left as it is: {once} and"),
-        (None, _) => format!(
-            "no indexer of this token is known: if you run none, nothing is to be done; if you \
-             run one, {once} and"
+    match (indexer, alone) {
+        (Some(ix), true) => format!(
+            "{ix} is left as it is: once the binary that reads index schema {reads} is installed, \
+             stop it, delete {dir} and {store} and nothing else in the data directory, and start it \
+             again to rebuild its history from its relay (operating.md section 12)"
         ),
-    };
-    let chain = role(Role::Relay).or_else(|| role(Role::Core));
-    let owner = chain.map_or("the relay or core of this token".into(), |k| {
-        k.instance.name()
-    });
-    format!(
-        "{who} delete {dir} only: {store} is the store of {owner} and stays (operating.md \
-         sections 12 and 19)"
-    )
+        (Some(ix), false) => {
+            let chain = role(Role::Relay).or_else(|| role(Role::Core));
+            let owner = chain.map_or("the relay or core of this token".into(), |k| {
+                k.instance.name()
+            });
+            format!(
+                "{ix} is left as it is: its token is shared with {owner}, whose store is {store}, \
+                 so read operating.md section 19 before you delete anything"
+            )
+        }
+        (None, _) => "no indexer of this token is known: if you run none, nothing is to be done; \
+                      if you run one, read operating.md section 19 before you delete anything"
+            .to_owned(),
+    }
 }
 
 /// Refuse the restart of the indexer `i` (`heartwood indexer restart`) before it stops, when the
@@ -1079,6 +1077,53 @@ impl UpdateOps for UpdateRun<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The way out of an unread index names steps only for an indexer whose token is its own; a
+    /// token shared with a relay or core gets no half step (deleting only `<data>/indexer` leaves an
+    /// indexer halted as `behind_store`) and is sent to section 19 of the guide.
+    #[test]
+    fn the_way_out_gives_steps_only_to_an_indexer_whose_token_is_its_own() {
+        let root = Path::new("/nodes/heartwood");
+        let of = |role: Role| Known {
+            instance: Instance {
+                token: "heartwood".into(),
+                network: "testnet".into(),
+                role,
+                paths: heartwood_kernel::paths::Paths {
+                    config: root.join("config"),
+                    data: root.join("data"),
+                    cache: root.join("cache"),
+                    log: root.join("log"),
+                    temp: root.join("temp"),
+                },
+            },
+            running: true,
+            started_at_ms: None,
+            standing: true,
+            holds: Vec::new(),
+        };
+        let (indexer, relay) = (of(Role::Indexer), of(Role::Relay));
+        let shared = way_out(&[indexer.clone(), relay.clone()], &indexer.instance, 8);
+        assert_eq!(
+            shared,
+            "heartwood-testnet-indexer is left as it is: its token is shared with \
+             heartwood-testnet-relay, whose store is /nodes/heartwood/data/database, so read \
+             operating.md section 19 before you delete anything"
+        );
+        let alone = way_out(std::slice::from_ref(&indexer), &indexer.instance, 8);
+        assert!(
+            alone.contains(
+                "stop it, delete /nodes/heartwood/data/indexer and /nodes/heartwood/data/database"
+            ),
+            "{alone}"
+        );
+        let none = way_out(std::slice::from_ref(&relay), &relay.instance, 8);
+        assert_eq!(
+            none,
+            "no indexer of this token is known: if you run none, nothing is to be done; if you run \
+             one, read operating.md section 19 before you delete anything"
+        );
+    }
 
     #[test]
     fn check_says_when_the_channel_is_behind_the_installed_release() {
