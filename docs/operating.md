@@ -1904,7 +1904,7 @@ start the forger.
 - **A token twice.** `--token` given twice with the same token (from `config.json` and on the command
   line) is one token: its roles are stopped, started and listed once.
 - **A node that dies at its start.** `heartwood <role> start`, `restart` and `start all` watch the node
-  for a third of a second after the supervisor starts it. A node that has exited and left the role
+  for one second after the supervisor starts it. A node that has exited and left the role
   `errored` in that time is not a started node: the command exits with status 1 and says
   `it exited at its start (exit status: N): <the last line of its error log>`, then names
   `heartwood <role> log --error`.
