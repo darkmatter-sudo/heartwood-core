@@ -49,6 +49,7 @@ use crate::instance::{path_vars, token_option};
 use crate::process_table;
 use crate::seams::{Env, Instance, ProcessOps, Role, StatusRow, SupervisedStatus};
 use crate::supervisor::manager::ManagerRecord;
+use crate::supervisor::restart::MIN_UPTIME;
 use crate::supervisor::signals::{
     KILL_AFTER, held_pid, is_locked, leads_group, leads_session, send, send_group, signal_if_locked,
 };
@@ -430,51 +431,97 @@ pub fn restart(instance: &Instance, env: &Env) -> Result<(), ProcessError> {
     start(instance, &argv, env, true)
 }
 
-/// The process table row of `instance` just after its start, once its node's pid is known (at
-/// most a second; a row without it after that).
-pub fn started_row(instance: &Instance) -> Result<StatusRow, ProcessError> {
-    let deadline = Instant::now() + Duration::from_secs(1);
+/// How long `start` waits for the supervisor to confirm a start, a loaded machine included; then
+/// the start is not confirmed yet ([`ProcessError::Unconfirmed`]).
+pub const CONFIRM_WAIT: Duration = Duration::from_secs(10);
+
+/// The exit status of a role's `start` or `restart` that its supervisor did not confirm within
+/// [`CONFIRM_WAIT`]: neither 0 (started) nor 1 (failed).
+pub const UNCONFIRMED: u8 = 3;
+
+/// Wait until the supervisor of `instance`, just started as a daemon, confirms the start in its own
+/// record (its state file), and give the role's row. The start is confirmed once the node the
+/// record names has stayed up for [`MIN_UPTIME`], the supervisor's own measure of a run that is not
+/// a quick exit, counted from that node's start. It failed when the supervisor has given up (or
+/// exited), or when after [`CONFIRM_WAIT`] it keeps restarting its node (it has restarted it, and
+/// no node stayed up that long); the error says why from the node's last words in its error
+/// capture. A first node that is not confirmed after [`CONFIRM_WAIT`] is not confirmed yet.
+pub fn confirm_start(instance: &Instance) -> Result<StatusRow, ProcessError> {
+    let deadline = Instant::now() + CONFIRM_WAIT;
     loop {
-        let row = status(instance)?;
-        if row.pid.is_some() || Instant::now() >= deadline {
-            return Ok(row);
+        let state = SupervisorState::read(&instance.state_path()).ok().flatten();
+        let gone = !is_locked(&instance.supervisor_lock_path())?;
+        let given_up = gone || state.as_ref().is_some_and(|s| !s.status.is_running());
+        if !given_up && state.as_ref().is_some_and(stayed_up) {
+            return status(instance);
+        }
+        let late = Instant::now() >= deadline;
+        if given_up || (late && state.as_ref().is_some_and(|s| s.restarts > 0)) {
+            return Err(exited_at_start(instance, state, given_up));
+        }
+        if late {
+            let (name, seconds) = (instance.name(), CONFIRM_WAIT.as_secs());
+            let role = instance.role.name();
+            return Err(ProcessError::Unconfirmed {
+                name,
+                seconds,
+                role,
+            });
         }
         thread::sleep(POLL);
     }
 }
 
-/// How long a started node is watched for a death at its start: one second, as a started systemd
-/// unit is watched. The supervisor marks a node `errored` only after five quick exits, and on a
-/// slower machine those take 300 to 350 ms, so a shorter watch called such a node started.
-const SETTLE: Duration = Duration::from_millis(1000);
+/// Whether the node that `state` names is `online` and has run for [`MIN_UPTIME`] since the start
+/// the state records, and still runs as its supervisor's child.
+fn stayed_up(state: &SupervisorState) -> bool {
+    let up = |at: i64| SystemClock.now_ms().saturating_sub(at) >= MIN_UPTIME.as_millis() as i64;
+    state.status == SupervisedStatus::Online
+        && state.started_at_ms.is_some_and(up)
+        && state
+            .pid
+            .is_some_and(|pid| child_runs(pid, state.supervisor_pid))
+}
 
-/// Watch the node of `instance`, just started under its supervisor, for `SETTLE`: a node that
-/// dies at once (a missing key, a profile it needs) leaves the role `errored` within moments, and
-/// that is a failed start, which says why from the node's last words in its error capture.
-pub fn settled(instance: &Instance) -> Result<(), ProcessError> {
-    let name = instance.name();
-    let deadline = Instant::now() + SETTLE;
-    loop {
-        let state = SupervisorState::read(&instance.state_path()).ok().flatten();
-        let gone = !is_locked(&instance.supervisor_lock_path())?;
-        if gone || state.as_ref().is_some_and(|s| !s.status.is_running()) {
-            let exit = state.and_then(|s| s.last_exit);
-            let exit = exit.map_or_else(String::new, |exit| format!(" ({exit})"));
-            let error = instance.error_log_path();
-            let last = tail(&error, 3).map(|(text, _)| String::from_utf8_lossy(&text).into_owned());
-            let last = last.unwrap_or_default();
-            let why = last.lines().map(str::trim).rfind(|line| !line.is_empty());
-            let why = why.map_or_else(String::new, |line| format!("{line}: "));
-            let reason = format!(
-                "it exited at its start{exit}: {why}see `heartwood {} log --error`",
-                instance.role
-            );
-            return Err(ProcessError::Refused { name, reason });
-        }
-        if Instant::now() >= deadline {
-            return Ok(());
-        }
-        thread::sleep(POLL);
+/// Whether `pid` runs, not a zombie, as a child of `parent`; where `/proc` is missing, whether it
+/// exists at all. The supervisor's record names a node that has exited until it records the exit.
+fn child_runs(pid: u32, parent: u32) -> bool {
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        // After the command name, in parentheses: the process's state, then its parent's pid.
+        Ok(stat) => stat.rsplit_once(") ").is_some_and(|(_, rest)| {
+            let mut fields = rest.split(' ');
+            !matches!(fields.next(), Some("Z" | "X")) && fields.next() == Some(&parent.to_string())
+        }),
+        Err(_) if cfg!(target_os = "linux") => false,
+        Err(_) => i32::try_from(pid)
+            .is_ok_and(|pid| nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()),
+    }
+}
+
+/// The error of a start whose node exited at its start, as the supervisor's last `state` tells
+/// it: it gave up (`given_up`), or it keeps restarting the node.
+fn exited_at_start(
+    instance: &Instance,
+    state: Option<SupervisorState>,
+    given_up: bool,
+) -> ProcessError {
+    let exit = state.and_then(|s| s.last_exit);
+    let again = if given_up {
+        ""
+    } else {
+        "; it keeps restarting"
+    };
+    let exit = exit.map_or_else(String::new, |exit| format!(" ({exit}{again})"));
+    let last = tail(&instance.error_log_path(), 3);
+    let last = last.map(|(text, _)| String::from_utf8_lossy(&text).into_owned());
+    let last = last.unwrap_or_default();
+    let why = last.lines().map(str::trim).rfind(|line| !line.is_empty());
+    let why = why.map_or_else(String::new, |line| format!("{line}: "));
+    let role = instance.role;
+    let reason = format!("it exited at its start{exit}: {why}see `heartwood {role} log --error`");
+    ProcessError::Refused {
+        name: instance.name(),
+        reason,
     }
 }
 

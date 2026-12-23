@@ -567,6 +567,12 @@ impl Supervisor {
                 killed = true;
             }
         };
+        #[cfg(feature = "test-exit-hold")]
+        if let Some(hold) = exit_hold()
+            && matches!(self.signals.recv_timeout(hold), Ok(signal) if signal != SIGHUP)
+        {
+            interrupted = interrupted.or(Some(Instant::now()));
+        }
         let deadline = Instant::now() + DRAIN;
         while pumps.iter().any(|p| !p.is_finished()) && Instant::now() < deadline {
             thread::sleep(POLL);
@@ -618,6 +624,16 @@ impl Supervisor {
         let mut out = self.out.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = out.write(format!("supervisor: {text}\n").as_bytes());
     }
+}
+
+/// Test seam (feature `test-exit-hold`): with `HEARTWOOD_TEST_EXIT_HOLD_MS` set, the supervisor
+/// holds each exit of its node that many milliseconds before it records the exit and decides what
+/// follows (a stop ends the hold), its state file still naming the node that exited: its restarts
+/// and its give-up come that much later, as on a loaded machine. A release build has no such seam.
+#[cfg(feature = "test-exit-hold")]
+fn exit_hold() -> Option<Duration> {
+    let ms = std::env::var("HEARTWOOD_TEST_EXIT_HOLD_MS").ok()?;
+    ms.parse().ok().map(Duration::from_millis)
 }
 
 /// The version of `program`, about to be started as the node: this build's while it is the file

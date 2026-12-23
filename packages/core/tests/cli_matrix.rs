@@ -1248,6 +1248,54 @@ fn a_node_that_dies_at_its_start_is_not_a_started_node_and_the_error_log_says_wh
     home.online("relay");
 }
 
+/// The supervisor holds each exit of the dying node 1.2 s (`HEARTWOOD_TEST_EXIT_HOLD_MS`), so its
+/// fifth quick exit falls after its first five seconds and it never gives up within the wait of
+/// `start`, however fast the machine: a start that watched a fixed time called the node started.
+/// The supervisor keeps restarting it, and that is a failed start too, for `start` and `restart`.
+#[test]
+fn a_node_that_keeps_restarting_at_its_start_is_not_a_started_node() {
+    let mut home = Home::new("keeps-restarting", "m23");
+    let dying = |home: &mut Home| {
+        home.env = vec![
+            ("HEARTWOOD_TEST_STUB_NODE", "die".into()),
+            ("HEARTWOOD_TEST_EXIT_HOLD_MS", "1200".into()),
+        ];
+    };
+    dying(&mut home);
+    let out = home.run(&["relay", "start"]);
+    refused(
+        &out,
+        1,
+        "it exited at its start (exit status: 1; it keeps restarting)",
+    );
+    refused(&out, 1, "the stub node has no profile to run");
+    assert!(!text(&out.stdout).contains("started"), "{out:?}");
+    ok(&home.run(&["relay", "stop", "-q"]));
+    home.env = vec![];
+    ok(&home.run(&["relay", "start", "-q"]));
+    dying(&mut home);
+    let out = home.run(&["relay", "restart"]);
+    refused(&out, 1, "it keeps restarting");
+    assert!(!text(&out.stdout).contains("restarted"), "{out:?}");
+}
+
+/// A node that exits at once while its supervisor holds that exit for a minute: the supervisor's
+/// record still names it, but it is not up, and nothing is given up within the wait of `start`.
+/// The start is not confirmed: exit status 3, neither started nor failed.
+#[test]
+fn a_start_the_supervisor_does_not_confirm_in_time_is_not_confirmed_yet() {
+    let mut home = Home::new("unconfirmed", "m24");
+    home.env = vec![
+        ("HEARTWOOD_TEST_STUB_NODE", "die".into()),
+        ("HEARTWOOD_TEST_EXIT_HOLD_MS", "60000".into()),
+    ];
+    let out = home.run(&["relay", "start"]);
+    refused(&out, 3, "not confirmed yet");
+    refused(&out, 3, "heartwood relay status");
+    assert!(!text(&out.stdout).contains("started"), "{out:?}");
+    ok(&home.run(&["relay", "stop", "-q"]));
+}
+
 #[test]
 fn a_forger_unit_that_would_start_a_stopped_relay_is_refused_by_restart_all_before_any_change() {
     let mut home = Home::new("systemd-wants-stopped", "u11");

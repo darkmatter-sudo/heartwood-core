@@ -1898,11 +1898,20 @@ start the forger.
   a lost connection or Ctrl-C does not leave a role stopped. Ctrl-C or SIGTERM during the wait for a
   relay's sync ends the wait as a timeout does. A supervisor started as a daemon drops a Ctrl-C or
   hang-up that reached it before it left the terminal's session.
-- **A node that dies at its start.** `heartwood <role> start`, `restart` and `start all` watch the node
-  for one second after the supervisor starts it. A node that has exited and left the role
-  `errored` in that time is not a started node: the command exits with status 1 and says
-  `it exited at its start (exit status: N): <the last line of its error log>`, then names
-  `heartwood <role> log --error`.
+- **A node that dies at its start.** `heartwood <role> start` and `restart` under the supervisor, and
+  the starts of `start all`, `restart all` and `heartwood update`, ask the supervisor's own record
+  (its state file) how the start went, for at most 10 seconds. The role is started once the node the
+  supervisor names has stayed up for one second, counted from that node's own start (the
+  supervisor's measure of a run that is not a quick exit). When the supervisor has given up (the
+  role is `errored`), or when after the 10 seconds it has restarted the node and no node stayed up
+  that long, the node is not a started node: the command exits with status 1 and says
+  `it exited at its start (exit status: N): <the last line of its error log>` (with `; it keeps
+  restarting` after N in the second case), then names `heartwood <role> log --error`. When the
+  first node has neither stayed up nor been given up after the 10 seconds (a very slow machine),
+  `<role> start` and `restart` say `not confirmed yet: ...; look with heartwood <role> status` and
+  exit with status 3: the supervisor runs on, and `status` shows what became of the node. In
+  `start all`, `restart all` and `update` that start is a failed step, as any other (status 1). A
+  node that a systemd unit runs is watched through `systemctl is-active` instead, as before.
 - **Several tokens.** Stop order: all forgers, then indexers, then relays and cores. Start order:
   relays and cores, the wait for their sync, indexers, then forgers (only with `--forger`).
 - **A halted network.** A relay reports `synced: true` only while its own tip is current: its
@@ -1947,6 +1956,7 @@ heartwood start all --forger --no-wait --network testnet
 | 0 | Done, or nothing to do (a role already stopped, an update with nothing newer) |
 | 1 | Refused or failed: any step of `all` or `update`, a sync timeout included |
 | 2 | A usage error: an unknown command or flag, a missing role |
+| 3 | `<role> start` or `<role> restart` under the supervisor: the start is not confirmed yet (see "A node that dies at its start") |
 
 `heartwood doctor` keeps its own codes, 0 to 3 ([the doctor](doctor.md)); `checkpoint verify` exits
 with 2 when it cannot check; a node exits with 70 on a conservation violation. `heartwood top` exits

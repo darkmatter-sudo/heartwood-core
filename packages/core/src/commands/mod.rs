@@ -388,7 +388,9 @@ pub(crate) fn program() -> Result<PathBuf, String> {
 
 /// Run `act` on the instance of `role` that `flags` name, resolved with the process's
 /// environment, home directory and working directory.
-pub(crate) fn on_instance<E: std::fmt::Display>(
+///
+/// A start its supervisor did not confirm in time exits with [`process::UNCONFIRMED`].
+pub(crate) fn on_instance<E: std::fmt::Display + 'static>(
     role: Role,
     flags: &InstanceFlags,
     act: impl FnOnce(&Instance) -> Result<(), E>,
@@ -397,11 +399,26 @@ pub(crate) fn on_instance<E: std::fmt::Display>(
     let (home, cwd) = (std::env::home_dir(), std::env::current_dir());
     let (home, cwd) = (home.unwrap_or_default(), cwd.unwrap_or_default());
     let instance = heartwood_cli::instance::resolve(role, flags, &env, &home, &cwd);
-    crate::exit(
-        instance
-            .map_err(|e| e.to_string())
-            .and_then(|instance| act(&instance).map_err(|e| e.to_string())),
-    )
+    let done = instance
+        .map_err(|e| e.to_string())
+        .map(|instance| act(&instance));
+    match done {
+        Ok(Err(e)) if unconfirmed(&e) => {
+            tell(e.to_string());
+            ExitCode::from(process::UNCONFIRMED)
+        }
+        done => crate::exit(done.and_then(|done| done.map_err(|e| e.to_string()))),
+    }
+}
+
+/// Whether `error` is a start its supervisor did not confirm in time.
+fn unconfirmed(error: &dyn std::any::Any) -> bool {
+    let process = |e: Option<&ProcessError>| matches!(e, Some(ProcessError::Unconfirmed { .. }));
+    let role = match error.downcast_ref::<RoleError>() {
+        Some(RoleError::Process(e)) => Some(e),
+        _ => None,
+    };
+    process(error.downcast_ref()) || process(role)
 }
 
 /// Start `instance` under its supervisor, the node run as `<program> <role> run --token <token>
@@ -425,8 +442,7 @@ pub(crate) fn start(
     argv.extend(args);
     process::start(instance, &argv, &Vec::new(), daemon)?;
     if daemon {
-        process::settled(instance)?;
-        let row = process::started_row(instance)?;
+        let row = process::confirm_start(instance)?;
         say(quiet, started(&row.name, row.pid, "supervisor"));
     }
     Ok(())
@@ -608,8 +624,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                 let _held = heartwood_cli::supervisor::signals::Held::new();
                 process::stop(i)?;
                 process::start(i, &argv, &Vec::new(), true)?;
-                process::settled(i)?;
-                let row = process::started_row(i)?;
+                let row = process::confirm_start(i)?;
                 say(flags.quiet, restarted(&row.name, row.pid));
                 note_manual_forger(i, flags.quiet);
                 Ok(())
