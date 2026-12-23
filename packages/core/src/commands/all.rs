@@ -331,7 +331,7 @@ fn leave_unread_indexers(steps: Vec<Step>, verb: &str) -> Vec<Step> {
         let place =
             |(i, _): &(Instance, String)| format!("beside {}, started in its place", i.name());
         let found = unread.iter().map(place).find(|place| note.ends_with(place));
-        found.map(|place| note.replace(", started in its place", ", which ran last in its place"))
+        found.map(|_| note.replace(", started in its place", ", which ran last in its place"))
     };
     let leave = |step: Step| match &step {
         Step::Stop(i) if line(i).is_some() => None,
