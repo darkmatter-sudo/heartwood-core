@@ -281,11 +281,13 @@ for fewer. Of the activations that reach it, the lowest `H` holds. While it hold
   with no fault held against the block or its sender, and no block below `H` is taken back;
 - it refuses its forgers the round of every block at or above `H` (`upgrade_required`), and the
   forger's network state reads as held;
-- `/network/status` reports `synced: false` with stage `upgrade_required`.
+- `/network/status` reports `synced: false` with stage `upgrade_required` once its next block is at
+  or above `H` (the tip is at least `H - 1`); a relay held far below `H` still reports `idle` or
+  `syncing` as usual, and `metadata.unknown_activation` names the activation (`api.md`, section 4.2).
 
 A relay whose tip is already at or above `H` when it learns of the activation holds at its tip
-and says so; it takes nothing back by itself (`heartwood snapshot rollback --height H` after the
-upgrade, if the new release refuses that store). The relay keeps what the peers stated and what
+and says so; it takes nothing back by itself (`heartwood snapshot rollback --network <network>
+--height H` after the upgrade, if the new release refuses that store). The relay keeps what the peers stated and what
 the seats' attestations announce in its data directory (`activation-record.json`, readable by its
 own user only; a file of the earlier format, statements only, is still read), so a restart of the
 same software holds again before any peer speaks. The hold lifts when the relay runs software whose

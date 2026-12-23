@@ -2112,14 +2112,18 @@ Upgrade one validator at a time and check sync and finality between upgrades.
    release label, so an explorer that reads an older relay can show the text
    (`0.3.0+at.36000.3.r.testnet.1`) in place of the version and release. Once 36 of 53 seats (the
    finality supermajority) announce it, the old relay holds: it applies no block from H, refuses its
-   forgers the rounds from H, and reports `synced: false` with stage `upgrade_required`. The
+   forgers the rounds from H, and, once its next block is at or above H, reports `synced: false` with
+   stage `upgrade_required` (a relay held far below H reports `idle` or `syncing` as usual, with
+   `metadata.unknown_activation` naming the activation). The
    log says `Holding below height H`. Upgrade the relay; the hold lifts when it runs the
    release that schedules the activation, and it follows on from H−1. A relay that had already
    stored blocks at or beyond H holds at its tip and never takes them back by itself: see
    item 4. At the transition, look for
    `incompatible_protocol` in the node log (`heartwood log relay --network testnet --node --no-follow`).
-   The old relay logs a refused incoming hello at debug level. It may show only the earlier
-   warning on an outgoing connection. An old forger can report `The relay refused the round`.
+   The old relay logs an incoming hello it refuses as `incompatible_protocol` as a warning (`Refused
+   the hello of <address>: incompatible_protocol at height <tip>. Check for an upgrade to protocol
+   <protocol> (software floors ...)`), and every other refused hello at debug level. It may show only
+   the earlier warning on an outgoing connection. An old forger can report `The relay refused the round`.
    Stop the forger, upgrade the relay and let it sync before restarting the upgraded forger.
    Do not try to lower the floor or continue signing on an isolated fork.
 4. If the old node already stored a block at or beyond H, a changed milestone can stop
@@ -2668,8 +2672,12 @@ By symptom:
   (genesis B, ...)": the data directory holds the chain of another network or of another genesis (a
   development network generated again with the same chain id, for example). Stop the relay, move
   `<data>/database` aside, and delete `<data>/finality-anchor.json` and the two markers of an owed
-  anchor write of the old chain (section 20). Keep the keys, the configuration and the forger's signing
-  record. The next start syncs the configured chain from its genesis.
+  anchor write of the old chain (section 20). Keep the keys and the configuration. The forger's signing
+  record is bound to the chain id and the genesis hash, and a record of another chain stops the forger
+  ("the signing record ... is for chain id ..., not ..."): for another genesis, move the old chain's
+  signing record (`<data>/forger/`, see [the signing record](#the-signing-record)) aside too, which is
+  safe because it is bound to the old genesis, and never put it back on a chain it does not belong to.
+  The next start syncs the configured chain from its genesis.
 - "... node-key.json is missing: the relay's wire is authenticated by its node key": make one
   (section 8).
 - A message that names `heartwood key encrypt`: a plaintext key on a network that is not a development
