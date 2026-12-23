@@ -36,6 +36,7 @@ pub mod top;
 pub mod update;
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -370,8 +371,14 @@ fn verb_help(verb: &str) -> clap::Error {
 /// Say `line` on standard output unless `quiet`.
 pub(crate) fn say(quiet: bool, line: String) {
     if !quiet {
-        println!("{line}");
+        let _ = writeln!(std::io::stdout(), "{line}");
     }
+}
+
+/// `line` on standard error. As in [`say`], a terminal that closed (a lost connection) or a reader
+/// that ended is no error: a run that has stopped a role goes on to start it again.
+pub(crate) fn tell(line: String) {
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 /// This program, which a supervisor runs as the node.
@@ -440,6 +447,19 @@ pub(crate) fn unit_start(
     heartwood_cli::systemctl::start_through_unit(instance, supervisor, node_flags, &mut out)
 }
 
+/// Before a start through the unit of the forger or core `instance` (one is installed and
+/// `supervisor` is not asked): the unit is checked, then the forger's signing record is read, as
+/// `start all` reads it, since the unit's own command line runs and its node would refuse it.
+pub(crate) fn unit_record(instance: &Instance, supervisor: bool) -> Result<(), RoleError> {
+    match systemctl::unit_of(instance)? {
+        Some(unit) if !supervisor => {
+            unit.check(instance, "start")?;
+            check_record(instance)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The checks the start of `instance` with the node command line `argv` makes, as its own `start`
 /// makes them: the forger's key file and its signing record (only read), the relay's node key, all
 /// three for the core role, each key opened with the passphrase file the command line names.
@@ -460,7 +480,9 @@ pub(crate) fn start_checks(
         }
         Role::Relay | Role::Indexer => node_key(instance, file, flag)?,
         Role::Core => {
-            check_keys(instance, file, flag)?;
+            if core_forges(instance) {
+                check_keys(instance, file, flag)?;
+            }
             check_record(instance)?;
             node_key(instance, file, flag)?;
         }
@@ -468,13 +490,28 @@ pub(crate) fn start_checks(
     Ok(())
 }
 
-/// The signing record of the forger of `instance`, a forger or a core role, only read as
-/// [`start_checks`] reads it; also before a unit's restart, whose own command line runs.
+/// The signing record of the forger of `instance`, a forger or a core role whose profile lists
+/// the forger, only read as [`start_checks`] reads it; also before a unit's restart, whose own
+/// command line runs.
 pub(crate) fn check_record(i: &Instance) -> Result<(), RoleError> {
-    if matches!(i.role, Role::Forger | Role::Core) {
+    let forges = match i.role {
+        Role::Forger => true,
+        Role::Core => core_forges(i),
+        Role::Relay | Role::Indexer => false,
+    };
+    if forges {
         crate::app::forger::check_record(&i.paths.config, &i.paths.data, &i.network)?;
     }
     Ok(())
+}
+
+/// Whether the core profile of `app.json` of `i` lists the forger: a core without one runs no
+/// forger, and `core run` reads none of its files. A profile that does not read counts as one
+/// that lists it (the core's own start names what is wrong with it).
+pub(crate) fn core_forges(i: &Instance) -> bool {
+    use heartwood_kernel::config::{Role as Profile, app};
+    let forger = |entry: &app::PluginEntry| entry.package == crate::config::FORGER_PACKAGE;
+    app::load(&i.paths.config, Profile::Core).map_or(true, |app| app.plugins.iter().any(forger))
 }
 
 /// Print the process table's row of `instance`, as JSON when asked.
@@ -567,7 +604,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
             on_instance(role, &flags.instance, |i| -> Result<(), RoleError> {
                 refuse_held(role, i, "restart")?;
                 if role == Role::Indexer {
-                    update::refuse_unread_index(i)?;
+                    update::refuse_unread_index(i, None, "restarted")?;
                 }
                 if let Some(unit) = systemctl::unit_of(i)? {
                     check_record(i)?;
@@ -585,6 +622,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                 })?;
                 // Checked before anything is stopped, as the role's own start checks.
                 start_checks(i, &argv, None)?;
+                let _held = heartwood_cli::supervisor::signals::Held::new();
                 process::stop(i)?;
                 process::start(i, &argv, &Vec::new(), true)?;
                 process::settled(i)?;

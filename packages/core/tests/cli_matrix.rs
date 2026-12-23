@@ -1311,6 +1311,18 @@ impl Home {
         }
     }
 
+    /// This home's `app.json`, as `config publish` writes it, with the forger in the core
+    /// profile when `forger`.
+    fn profile(&self, forger: bool) {
+        let template = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cli/src/templates/app.json");
+        let mut app: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(template).unwrap()).unwrap();
+        let plugins = app["core"]["plugins"].as_array_mut().unwrap();
+        plugins.retain(|plugin| forger || plugin["package"] != "heartwood-forger");
+        let config = self.dir.join("config").join(self.token).join("devnet");
+        fs::write(config.join("app.json"), app.to_string()).unwrap();
+    }
+
     /// The calls of the fake systemd that change a unit: all but the reads of its properties.
     fn changes(&self) -> Vec<String> {
         let calls = self.calls().into_iter();
@@ -1355,6 +1367,15 @@ fn a_unit_forger_or_core_whose_signing_record_does_not_read_is_refused_before_sy
         format!("systemctl --user stop {forger}"),
     ];
     assert_eq!(home.changes(), changed);
+    // Nor by `forger start`, which goes through its unit: the record is read before systemctl acts.
+    let start = home.run(&["forger", "start"]);
+    refused(&start, 1, wide);
+    assert!(
+        !text(&start.stdout).contains("started"),
+        "{}",
+        text(&start.stdout)
+    );
+    assert_eq!(home.changes(), changed);
     // The core role's forger reads the same record.
     fs::write(fake.join("stop.pid"), home.pid("relay").to_string()).unwrap();
     ok(&home.run(&["relay", "stop", "-q"]));
@@ -1370,4 +1391,47 @@ fn a_unit_forger_or_core_whose_signing_record_does_not_read_is_refused_before_sy
         &out,
         &format!("ran: systemctl --user restart {}", home.unit("core")),
     );
+    // A stopped core unit is not started by `core start` either; with a record that reads, it is.
+    fs::write(fake.join("stop.pid"), home.pid("core").to_string()).unwrap();
+    ok(&home.run(&["core", "stop", "-q"]));
+    home.wide_record(true);
+    let before = home.changes();
+    refused(&home.run(&["core", "start"]), 1, wide);
+    assert_eq!(home.changes(), before);
+    home.wide_record(false);
+    let out = home.run(&["core", "start"]);
+    said(
+        &out,
+        &format!("ran: systemctl --user start {}", home.unit("core")),
+    );
+}
+
+/// A core whose profile of `app.json` lists no forger runs none (`core run` reads none of its
+/// files): its start and its restart ask neither for the forger's key file nor for its signing
+/// record. With the forger listed, they are asked for again.
+#[test]
+fn a_core_whose_profile_lists_no_forger_starts_without_the_forgers_files() {
+    let home = Home::new("core-without-forger", "m23");
+    home.crypto();
+    home.wide_record(true);
+    home.profile(false);
+    let out = home.run(&["core", "start", "-q"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    home.online("core");
+    let before = home.pid("core");
+    let out = home.run(&["core", "restart"]);
+    let restarted = format!("restarted {} (pid ", home.name("core"));
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stdout).starts_with(&restarted),
+        "{}",
+        text(&out.stdout)
+    );
+    home.online("core");
+    assert_ne!(home.pid("core"), before, "the core was started again");
+    home.profile(true);
+    refused(&home.run(&["core", "restart"]), 1, "validators.json");
+    home.online("core");
+    home.forger_keys();
+    refused(&home.run(&["core", "restart"]), 1, "its mode is 644");
 }
