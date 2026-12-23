@@ -2406,6 +2406,13 @@ that update where the terminal stays open (tmux, screen or the machine's console
 passphrase file is where the role's recorded command names it. Start what is stopped with
 `heartwood start all --forger`, only if no other machine forges with these keys.
 
+**The update from `v0.2.1-testnet.1`.** That update is done by the updater of `v0.2.1-testnet.1`. It
+holds no signal: a terminal that closes, Ctrl-C, or a reader that ends (`| head`) during the update
+leaves stopped the roles it had stopped. So run it where the terminal stays open (tmux, screen or
+the machine's console), without a pipe, and check with `heartwood status` that every role runs
+before the update and again after it. If it was broken off, run `heartwood update --yes --restart`
+again, only if no other machine forges with these keys.
+
 **Which roles it restarts.** For the selected tokens, `--restart` includes stopped roles known
 from a supervisor record or service unit. It uses the same relay and core selection as
 `start all --forger`, and prints that plan's notes: each stopped role it leaves so, and why (such as
@@ -2452,14 +2459,14 @@ that another hand stopped meanwhile is not started. A relay that is not in sync 
 started and that its supervisor gives up on during that wait is a failed start: the update is
 undone (the earlier binary is put back and the roles are started on it), as for a relay that does
 not come up on the new binary. Under `left stopped:` the updater prints the command to start each
-affected forger once its relay is synced. From the first stop
-to the last start the updater holds SIGHUP, SIGINT and SIGTERM, and a closed terminal or reader does
-not stop its output from going on: a terminal that closes does not end it, and Ctrl-C or SIGTERM
-end only the wait for a relay's sync, as a timeout does (`... the wait was ended by SIGINT ...`,
-`left stopped:` and the start commands); one that the updater ignores (a script's
-`trap '' INT TERM`) ends nothing. After a run that was killed all the same, or a power
-cut, the next `heartwood update` names each known role that does not run
-(`<name> is not running: update leaves it stopped`), also when it says `up to date`.
+affected forger once its relay is synced. From the first stop to the last start the updater of this
+release holds SIGHUP, SIGINT and SIGTERM, and a closed terminal or reader does not stop its output
+from going on: a terminal that closes does not end it, and Ctrl-C or SIGTERM end only the wait for a
+relay's sync, as a timeout does (`... the wait was ended by SIGINT ...`, `left stopped:` and the
+start commands); one that the updater ignores (a script's `trap '' INT TERM`) ends nothing. After a
+run that was killed all the same, or a power cut, the next `heartwood update` names each known role
+that does not run (`<name> is not running: update leaves it stopped`), also when it says
+`up to date`.
 
 **The replacement** is atomic: the new file is written beside the old one (`.heartwood.new.<pid>`,
 mode 0755) and synced; the old file is kept as `heartwood.prev` in the same directory (a hard link,
