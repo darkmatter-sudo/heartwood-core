@@ -1263,14 +1263,19 @@ same machine that connects over loopback:
 }
 ```
 
-The indexer reads the header only from a listed proxy, so a client that reaches the indexer
-directly cannot choose its own address. Make the proxy set or append the header (most reverse
-proxies do by default); a request through a listed proxy without the header counts against the
-proxy. The IPv4-mapped form of a listed address (`::ffff:127.0.0.1`) is the same proxy. Without a
-listed proxy, users behind one proxy share one client's 64 connections, 8 event streams and 3
-requests in flight and one heavy read. Give an explorer or portal backend a separate indexer.
-`options.clients.trustLoopback` instead exempts `127.0.0.1` and `::1` from every per-client bound.
-Set it to `true` only where outside clients cannot reach the indexer through an exempt proxy.
+The indexer reads the header only from a listed proxy, so a client that reaches the indexer directly
+cannot choose its own address. Make the proxy set or append the header; a request through a listed
+proxy without the header counts against the proxy, so if the header is missing all users still share
+one client's places. nginx, for one, adds the client's address only when told to, with
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` in the block that passes requests to
+the indexer; without that line it passes on only what the client itself sent, if anything. The
+IPv4-mapped form of a listed address (`::ffff:127.0.0.1`) is the same proxy. Without a listed proxy,
+users behind one proxy share one client's 64 connections, 8 event streams and 3 requests in flight
+and one heavy read. Give an explorer or portal backend a separate indexer.
+`options.clients.trustLoopback` instead exempts the clients `127.0.0.1` and `::1` from every
+per-client bound: a proxy on loopback that is not listed then has no per-client bound. It does not
+exempt the clients that a listed proxy reports: those are counted whether `trustLoopback` is on or
+off. Set it to `true` only where outside clients cannot reach the indexer through an exempt proxy.
 IPv4-mapped addresses are treated as their IPv4 addresses.
 
 At most two heavy reads (unnarrowed searches, measurements, deep pages, asset holders) run at once,
@@ -1285,10 +1290,11 @@ in `options.clients.trustedProxies`, the indexer holds each user the proxy repor
 share, and the edge's per-address limits add to it. With the proxy not listed and
 `options.clients.trustLoopback` off, all users of a same-machine proxy are one client to the
 indexer (3 requests in flight and one heavy read between them), so the edge's per-address limits
-are what keeps one user from using that share. With `trustLoopback` on, the indexer applies no per-client bound
-to the proxy, and the edge's limits are the only fairness; the indexer then protects only itself
-(32 requests, 2 heavy reads and 4 read connections in all). Serve routes that many users ask for
-the same way (lists, holders) from an edge cache when the edge has one.
+are what keeps one user from using that share. With the proxy not listed and `trustLoopback` on,
+the indexer applies no per-client bound to the proxy, and the edge's limits are the only fairness;
+the indexer then protects only itself (32 requests, 2 heavy reads and 4 read connections in all).
+Serve routes that many users ask for the same way (lists, holders) from an edge cache when the edge
+has one.
 
 The shipped profile asks the relay once at boot (`skipDiscovery`) and keeps the follower's retry on: it
 sets `minimumNetworkReach` to 1, the number of relays in `peers.json`, and does not set
