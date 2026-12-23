@@ -2942,7 +2942,7 @@ fn a_sigterm_during_the_sync_wait_ends_it_naming_the_forger_and_a_hang_up_ends_n
     kill("HUP");
     std::thread::sleep(Duration::from_secs(3));
     assert!(child.try_wait().unwrap().is_none(), "{stdout}");
-    let at = std::time::Instant::now();
+    let at = SystemClock.now_ms();
     kill("TERM");
     lines.for_each(|line| stdout.push_str(&format!("{}\n", line.unwrap())));
     let mut stderr = String::new();
@@ -2953,7 +2953,7 @@ fn a_sigterm_during_the_sync_wait_ends_it_naming_the_forger_and_a_hang_up_ends_n
         .read_to_string(&mut stderr)
         .unwrap();
     let status = child.wait().unwrap();
-    assert!(at.elapsed() < Duration::from_secs(20), "{stderr}");
+    assert!(SystemClock.now_ms() - at < 20_000, "{stderr}");
     assert_eq!(status.code(), Some(1), "{stdout}\n{stderr}");
     let ended = "heartwood-testnet-relay not synced: the wait was ended by SIGTERM";
     assert!(stderr.contains(ended), "{stderr}");
