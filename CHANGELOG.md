@@ -4,6 +4,7 @@
 
 - `genesis assemble` builds from `heartwood-genesis-distribution/2`: six pools, each with its own account. Security and bug bounties 30,000,000 ROOT, Developer ecosystem 20,000,000, Testnet and launch participation 20,000,000, Ecosystem campaigns 10,000,000, Long-term reserve 10,000,000, Community and ambassadors 10,000,000. There is no pool and no account for founders or a team. What is not credited to participants stays in the participation pool's account. The figures are planned and provisional. `genesis verify` still reads version 1, so a genesis built with it can be verified. Version 1 is refused for a new genesis and for a network with the chain id 7668 or the address prefix `ice` (`distribution_profile`).
 - The commands `genesis team-lock build`, `genesis team-lock verify` and `genesis team-lock draft` are removed, because the distribution has no team allocation. Time locks (`TIME_LOCK_TRANSFER`, `TIME_LOCK_CLAIM`) are unchanged.
+- A relay in sync no longer tells its forger not to forge when a block reaches it while it asks its peers for the forger's network state read. The peers named their heights before they had that block, and counted as at another height. When the relay's tip moved during a read of less than a second, the relay now asks its peers once more, once only. A peer still counts only at the relay's tip (#257).
 
 ## v0.2.1-testnet.1
 
