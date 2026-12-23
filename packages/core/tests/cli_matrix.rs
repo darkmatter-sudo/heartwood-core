@@ -1355,6 +1355,15 @@ fn a_unit_forger_or_core_whose_signing_record_does_not_read_is_refused_before_sy
         format!("systemctl --user stop {forger}"),
     ];
     assert_eq!(home.changes(), changed);
+    // Nor by `forger start`, which goes through its unit: the record is read before systemctl acts.
+    let start = home.run(&["forger", "start"]);
+    refused(&start, 1, wide);
+    assert!(
+        !text(&start.stdout).contains("started"),
+        "{}",
+        text(&start.stdout)
+    );
+    assert_eq!(home.changes(), changed);
     // The core role's forger reads the same record.
     fs::write(fake.join("stop.pid"), home.pid("relay").to_string()).unwrap();
     ok(&home.run(&["relay", "stop", "-q"]));
@@ -1369,5 +1378,18 @@ fn a_unit_forger_or_core_whose_signing_record_does_not_read_is_refused_before_sy
     said(
         &out,
         &format!("ran: systemctl --user restart {}", home.unit("core")),
+    );
+    // A stopped core unit is not started by `core start` either; with a record that reads, it is.
+    fs::write(fake.join("stop.pid"), home.pid("core").to_string()).unwrap();
+    ok(&home.run(&["core", "stop", "-q"]));
+    home.wide_record(true);
+    let before = home.changes();
+    refused(&home.run(&["core", "start"]), 1, wide);
+    assert_eq!(home.changes(), before);
+    home.wide_record(false);
+    let out = home.run(&["core", "start"]);
+    said(
+        &out,
+        &format!("ran: systemctl --user start {}", home.unit("core")),
     );
 }

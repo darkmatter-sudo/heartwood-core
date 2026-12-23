@@ -440,6 +440,19 @@ pub(crate) fn unit_start(
     heartwood_cli::systemctl::start_through_unit(instance, supervisor, node_flags, &mut out)
 }
 
+/// Before a start through the unit of the forger or core `instance` (one is installed and
+/// `supervisor` is not asked): the unit is checked, then the forger's signing record is read, as
+/// `start all` reads it, since the unit's own command line runs and its node would refuse it.
+pub(crate) fn unit_record(instance: &Instance, supervisor: bool) -> Result<(), RoleError> {
+    match systemctl::unit_of(instance)? {
+        Some(unit) if !supervisor => {
+            unit.check(instance, "start")?;
+            check_record(instance)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The checks the start of `instance` with the node command line `argv` makes, as its own `start`
 /// makes them: the forger's key file and its signing record (only read), the relay's node key, all
 /// three for the core role, each key opened with the passphrase file the command line names.
@@ -567,7 +580,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
             on_instance(role, &flags.instance, |i| -> Result<(), RoleError> {
                 refuse_held(role, i, "restart")?;
                 if role == Role::Indexer {
-                    update::refuse_unread_index(i)?;
+                    update::refuse_unread_index(i, None, "restarted")?;
                 }
                 if let Some(unit) = systemctl::unit_of(i)? {
                     check_record(i)?;

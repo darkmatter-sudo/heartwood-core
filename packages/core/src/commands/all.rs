@@ -293,7 +293,8 @@ pub fn run(command: AllCommand) -> ExitCode {
                     return Ok(vec![Step::Note(none)]);
                 }
                 let plan = lifecycle::plan_start(&known, start.forger, !start.no_wait);
-                plan.map_err(|e| e.to_string())
+                plan.map(|p| leave_unread_indexers(p, "started"))
+                    .map_err(|e| e.to_string())
             });
             let quiet = flags.quiet;
             execute(steps, start.passphrases, start.sync_timeout, quiet)
@@ -302,7 +303,7 @@ pub fn run(command: AllCommand) -> ExitCode {
             let flags = &restart.flags;
             let steps = known(&flags.tokens, &flags.network).map(|known| {
                 match known.iter().any(|k| k.running) {
-                    true => lifecycle::plan_restart(&known),
+                    true => leave_unread_indexers(lifecycle::plan_restart(&known), "restarted"),
                     false => vec![Step::Note("nothing to restart: no known role runs".into())],
                 }
             });
@@ -310,6 +311,37 @@ pub fn run(command: AllCommand) -> ExitCode {
             execute(steps, restart.passphrases, timeout, flags.quiet)
         }
     }
+}
+
+/// `steps` without the indexers whose index the binary their start runs does not read, or whose
+/// index cannot be read ([`super::update::unread_index_of`]): each is left as it is, running or
+/// stopped, and named in place of its start (`verb`: `started` or `restarted`), and the other roles
+/// go on. A role that `start all` leaves stopped because the indexer starts in its place stays so.
+fn leave_unread_indexers(steps: Vec<Step>, verb: &str) -> Vec<Step> {
+    let unread: Vec<(Instance, String)> = (steps.iter())
+        .filter_map(|step| match step {
+            Step::Start(i) if i.role == Role::Indexer => {
+                Some((i.clone(), super::update::unread_index_of(i, None)?))
+            }
+            _ => None,
+        })
+        .collect();
+    let line = |i: &Instance| unread.iter().find(|(u, _)| u == i).map(|(_, line)| line);
+    let in_place = |note: &str| {
+        let place =
+            |(i, _): &(Instance, String)| format!("beside {}, started in its place", i.name());
+        let found = unread.iter().map(place).find(|place| note.ends_with(place));
+        found.map(|place| note.replace(", started in its place", ", which ran last in its place"))
+    };
+    let leave = |step: Step| match &step {
+        Step::Stop(i) if line(i).is_some() => None,
+        Step::Start(i) => {
+            Some(line(i).map_or(step.clone(), |l| Step::Note(format!("not {verb}: {l}"))))
+        }
+        Step::Note(note) => Some(in_place(note).map_or(step.clone(), Step::Note)),
+        _ => Some(step),
+    };
+    steps.into_iter().filter_map(leave).collect()
 }
 
 /// Print one row per known role of `status`'s tokens, or the relay's stopped row when none is

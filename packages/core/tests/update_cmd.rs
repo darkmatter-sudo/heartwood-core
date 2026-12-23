@@ -1179,6 +1179,106 @@ fn indexer_restart_looks_at_the_index_before_it_stops() {
     assert_ne!(home.pid("indexer"), pid);
 }
 
+/// `indexer start`, `start all` and `restart all` look at the index as `indexer restart` does: the
+/// single start refuses an index that the binary it starts does not read, and the `all` group
+/// leaves that indexer as it is and names it, while the other roles go on.
+#[test]
+fn the_start_commands_and_restart_all_look_at_the_index_before_they_start_an_indexer() {
+    let home = Home::new("index-start-all");
+    let index = indexer_alone(&home, 6);
+    home.sealed_node_key_of("west");
+    let pass = home.dir.join("pass");
+    home.start_of("relay", "west", pass.to_str().unwrap());
+    let (pid, west) = (
+        home.pid("indexer"),
+        home.row("relay", "west")["pid"].clone(),
+    );
+    let named = format!(
+        "{}: the index has schema 6 and {} reads index schema 8",
+        index.display(),
+        home.bin().display()
+    );
+    let tokens = [
+        "--token",
+        "heartwood",
+        "--token",
+        "west",
+        "--network",
+        "testnet",
+    ];
+    let all = |verb: &str| home.run(&[&[verb, "all"][..], &tokens].concat());
+    // `restart all`: the indexer runs on, untouched and named; the relay of the other token is
+    // restarted.
+    let stdout = ok(&all("restart"));
+    assert!(
+        stdout.contains(&format!("not restarted: {named}")),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("stopped heartwood-testnet-indexer"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("started west-testnet-relay"), "{stdout}");
+    assert_eq!(
+        (home.status("indexer"), home.pid("indexer")),
+        ("online".into(), pid)
+    );
+    assert_ne!(home.row("relay", "west")["pid"], west);
+    // A stopped indexer: `indexer start` refuses, `start all` leaves it stopped and names it.
+    ok(&home.run(&["indexer", "stop", "--network", "testnet"]));
+    let start = [
+        "indexer",
+        "start",
+        "--network",
+        "testnet",
+        "--passphrase-file",
+    ];
+    let start = [&start[..], &[pass.to_str().unwrap()]].concat();
+    let out = home.run(&start);
+    refused(&out, 1, &format!("not started: {named}"));
+    assert!(
+        !text(&out.stdout).contains("started"),
+        "{}",
+        text(&out.stdout)
+    );
+    let stdout = ok(&all("start"));
+    assert!(
+        stdout.contains(&format!("not started: {named}")),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("started heartwood-testnet-indexer"),
+        "{stdout}"
+    );
+    assert_eq!(home.status("indexer"), "stopped");
+    // An index of the schema the binary reads: started.
+    fs::remove_file(&index).unwrap();
+    index_of(&home, "heartwood", 8);
+    ok(&home.run(&start));
+    assert_eq!(home.status("indexer"), "online");
+    // The indexer ran after the relay of its token: `start all` would start it in the relay's
+    // place. It is left, and the relay stays stopped, as the plan said.
+    ok(&home.run(&["indexer", "stop", "--network", "testnet"]));
+    home.start("relay", pass.to_str().unwrap());
+    ok(&home.run(&["relay", "stop", "--network", "testnet"]));
+    std::thread::sleep(Duration::from_millis(20));
+    ok(&home.run(&start));
+    ok(&home.run(&["indexer", "stop", "--network", "testnet"]));
+    fs::remove_file(&index).unwrap();
+    index_of(&home, "heartwood", 6);
+    let stdout = ok(&all("start"));
+    assert!(
+        stdout.contains(&format!("not started: {named}")),
+        "{stdout}"
+    );
+    let relay = "not started: heartwood-testnet-relay: it cannot run beside heartwood-testnet-indexer, which ran last in its place";
+    assert!(stdout.contains(relay), "{stdout}");
+    assert_eq!(
+        (home.status("indexer"), home.status("relay")),
+        ("stopped".into(), "stopped".into())
+    );
+}
+
 #[test]
 fn a_rollback_to_a_binary_that_states_no_index_schema_judges_it_as_reading_6() {
     // The binary put back states no index schema, as every release before the statement: it

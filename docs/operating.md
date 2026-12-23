@@ -1191,7 +1191,8 @@ when they start, once:
   does not read is refused by the command and not by a forger the supervisor would start again and
   again. For a role under the built-in supervisor, `forger restart`, `core restart`, `restart all`,
   `start all --forger` and `update` make the same checks before they stop anything; under a systemd
-  unit, whose own command line opens the keys, they read the record. The record is only read, never
+  unit, whose own command line opens the keys, they read the record, and so do `forger start` and
+  `core start` before they start the unit. The record is only read, never
   tidied, since the running forger may be writing it. The supervisor restarts the node with the same
   flag. A restart without a terminal and without the file fails with a message that names both.
 - The core role takes `--passphrase-file` too (`core run`, `core start`) and asks once for the relay's
@@ -1875,6 +1876,13 @@ start the forger.
   place) is left too, with `not started: <forger>: its relay <relay> stays stopped beside
   <indexer>`; a token with no relay keeps its forger, which links to a relay elsewhere. No start
   waits for an indexer's sync, which an indexer does not serve.
+- **An index the binary does not read.** `start all` and `restart all` look at an indexer's index
+  before they start it, as `heartwood indexer restart` does (section 19). An indexer whose index the
+  binary its start runs does not read, or whose index cannot be read, is left as it is, running or
+  stopped, and named (`not started: <index>: the index has schema <old> and <program> reads index
+  schema <new> ...`, or `not restarted: ...`), and the other roles go on. A role left stopped because
+  that indexer was taken in its place stays stopped (`not started: <relay>: it cannot run beside
+  <indexer>, which ran last in its place`). `heartwood indexer start` refuses such an index.
 - **Passphrases.** `start all` and `restart all` start a role with the command line its supervisor
   recorded, or its unit's. A forger or a core with sealed keys that recorded no `--passphrase-file`
   needs `--passphrase-file PATH`; a relay or an indexer with a sealed node key needs
@@ -2326,9 +2334,11 @@ indexer is the role that runs, stop every role of the token (`heartwood stop all
 the relay or core then syncs the chain again from the network when it next runs, and the forger's
 signing record and `<data>/finality-anchor.json` stay (section 12). A token with no indexer known,
 such as a validator that once tried one, is named all the same: if you run no indexer of that token,
-nothing is to be done. `heartwood indexer restart` looks at the index the same way before it stops
-anything, and refuses
-(`<name>: not restarted: <index>: the index has schema <old> and <program> reads index schema <new> ...`).
+nothing is to be done. `heartwood indexer restart` and `heartwood indexer start` look at the index
+the same way before they stop or start anything, and refuse
+(`<name>: not restarted: <index>: the index has schema <old> and <program> reads index schema <new> ...`,
+or `not started: ...`); `start all` and `restart all` leave such an indexer as it is and name it
+(section 17).
 
 The updater that installs a release is the one already installed: `v0.2.0-testnet.1` and earlier
 do not look at the index. Their update with `--restart` stops a running indexer and starts it on a

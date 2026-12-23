@@ -835,25 +835,38 @@ fn way_out(known: &[Known], instance: &Instance, reads: u32) -> String {
     }
 }
 
-/// Refuse the restart of the indexer `i` (`heartwood indexer restart`) before it stops, when the
-/// binary its restart runs (its unit's or its supervisor's program) does not read its index, or
-/// its index cannot be read: that binary would refuse the index at its start. A program that does
-/// not answer `version --verbose` is not judged here; its restart says why it fails.
-pub(crate) fn refuse_unread_index(i: &Instance) -> Result<(), heartwood_cli::ProcessError> {
-    let argv = update_run::restart_argv(i, None).unwrap_or_default();
-    let Some(program) = argv.first().map(PathBuf::from) else {
-        return Ok(());
+/// The line that names the index of the indexer `i` when the binary its start runs does not read
+/// it, or it cannot be read: `program`, by default the program its restart runs (its unit's or its
+/// supervisor's). `None` otherwise, and for a program that does not answer `version --verbose`:
+/// its start says why it fails.
+pub(crate) fn unread_index_of(i: &Instance, program: Option<PathBuf>) -> Option<String> {
+    let recorded = || {
+        update_run::restart_argv(i, None)
+            .ok()?
+            .first()
+            .map(PathBuf::from)
     };
-    let Ok(text) = output(&program, &["version", "--verbose"]) else {
-        return Ok(());
-    };
+    let program = program.or_else(recorded)?;
+    let text = output(&program, &["version", "--verbose"]).ok()?;
     let instances = lifecycle::instances(std::slice::from_ref(&i.token), Some(&i.network));
     let known = lifecycle::known_of(&instances.unwrap_or_default()).unwrap_or_default();
     let binary = program.display().to_string();
-    match unread_index(&known, i, index_schema(&text), &binary) {
-        Some((line, _)) => Err(heartwood_cli::ProcessError::Refused {
+    unread_index(&known, i, index_schema(&text), &binary).map(|(line, _)| line)
+}
+
+/// Refuse the start of the indexer `i` before anything stops (`verb`: `restarted` for `heartwood
+/// indexer restart`, `started` for `heartwood indexer start`), when the binary its start runs
+/// ([`unread_index_of`]) does not read its index, or its index cannot be read: that binary would
+/// refuse the index at its start.
+pub(crate) fn refuse_unread_index(
+    i: &Instance,
+    program: Option<PathBuf>,
+    verb: &str,
+) -> Result<(), heartwood_cli::ProcessError> {
+    match unread_index_of(i, program) {
+        Some(line) => Err(heartwood_cli::ProcessError::Refused {
             name: i.name(),
-            reason: format!("not restarted: {line}"),
+            reason: format!("not {verb}: {line}"),
         }),
         None => Ok(()),
     }
