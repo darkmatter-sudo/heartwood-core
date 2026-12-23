@@ -1867,7 +1867,9 @@ for an unattended restart, it also starts compatible stopped roles, forgers incl
 validator use `--restart-<role>`, which selects running roles only. A relay that is not in sync
 within `--sync-timeout` leaves its forgers stopped and the command exits with status 1
 (`<name> not synced after 10m (...): no forger was started`); a wait that no forger follows says the
-same without the last words. A relay that serves no API (a relay profile without `heartwood-api`) can
+same without the last words. A relay under the supervisor that its supervisor gives up on during the
+wait (the role is `errored`) ends the wait at its next look, with the reason of a failed start
+(`<name>: it exited at its start (exit status: N): <the last line of its error log>`). A relay that serves no API (a relay profile without `heartwood-api`) can
 never be read for its sync, nor can one whose API is bound to an address that is not loopback (a
 `host` set to a private address: these commands read the API on loopback only): the wait fails at
 once, with `--no-wait` named when no forger follows.
@@ -2440,8 +2442,11 @@ never reads the node's own `/proc/<pid>/exe`: a node that holds keys is not dump
 and the program its restart runs (its unit's `ExecStart`, or the command line its supervisor
 recorded) is the file replaced. A stop that fails ends the update before the binary is replaced. A role
 that another hand stopped meanwhile is not started. A relay that is not in sync within
-`--sync-timeout` leaves its forger stopped, and the exit status is 1. Under `left stopped:` the updater
-prints the command to start each affected forger once its relay is synced. From the first stop
+`--sync-timeout` leaves its forger stopped, and the exit status is 1. A relay that the update
+started and that its supervisor gives up on during that wait is a failed start: the update is
+undone (the earlier binary is put back and the roles are started on it), as for a relay that does
+not come up on the new binary. Under `left stopped:` the updater prints the command to start each
+affected forger once its relay is synced. From the first stop
 to the last start the updater holds SIGHUP, SIGINT and SIGTERM, and a closed terminal or reader does
 not stop its output from going on: a terminal that closes does not end it, and Ctrl-C or SIGTERM
 end only the wait for a relay's sync, as a timeout does (`... the wait was ended by SIGINT ...`,
