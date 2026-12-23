@@ -19,8 +19,8 @@
 //!   `journalctl`.
 //! - [`key`]: `key new|encrypt|change-passphrase|inspect`, the encrypted key file's commands, over
 //!   `heartwood-keystore` and a passphrase typed at the terminal or read from a private file.
-//! - [`genesis`]: `genesis ceremony|request|attach|assemble|verify|team-lock`, the commands of a
-//!   distribution genesis ceremony and the team's lock schedule (DRAFT profile).
+//! - [`genesis`]: `genesis ceremony|request|attach|assemble|verify`, the commands of a distribution
+//!   genesis ceremony (DRAFT profile).
 //! - [`network`]: the file-writing side of `network generate`, with the devnet profile built in.
 //! - [`doctor`]: `heartwood doctor`, read-only diagnostics of an instance, and its MCP server.
 //! - [`recovery`]: `pool clear` and `state clear`, the reference's markers, and the trust rule the
