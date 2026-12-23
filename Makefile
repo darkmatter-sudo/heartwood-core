@@ -673,6 +673,8 @@ SEAMS         += heartwood-forger:difftest heartwood-cli:test-child \
 SEAMS         += heartwood-core:devnet heartwood-core:difftest heartwood-cli:devnet heartwood-p2p:devnet
 # The binary's stub node for its command tests (tests/cli_matrix.rs).
 SEAMS         += heartwood-core:test-program
+# The supervisor's exit hold, which heartwood-core's test-program turns on (tests/cli_matrix.rs).
+SEAMS         += heartwood-cli:test-exit-hold
 SEAMS         += heartwood-crypto:migration-drill heartwood-state:migration-drill
 SEAMS         += heartwood-blockchain:recorder-switch
 SEAMS         += heartwood-crypto:list-override heartwood-blockchain:list-override

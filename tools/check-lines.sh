@@ -1117,7 +1117,9 @@ CHECKS=(
     # leave, the held signals and the printing of a restart that never ends it, and the update that names every role
     # left stopped (14,167, 14,089 before), and for the signing record folder that the start checks open and write in, the
     # core whose profile lists no forger, and the pool page read with its count; together it measures 14,193, nothing trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14200"
+    # heartwood-core goes from 14,200 to 14,250 for the start that asks the supervisor's record and the exit status of a
+    # start that is not confirmed yet; on public dev with it it measures 14,207, nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14250"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"

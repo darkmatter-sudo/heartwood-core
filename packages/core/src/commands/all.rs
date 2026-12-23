@@ -185,8 +185,7 @@ impl Lifecycle for Ops {
             return Ok(row);
         }
         process::start(instance, &self.argv(instance)?, &Vec::new(), true)?;
-        process::settled(instance)?;
-        process::started_row(instance)
+        process::confirm_start(instance)
     }
 
     fn synced(&self, instance: &Instance) -> Result<bool, String> {
