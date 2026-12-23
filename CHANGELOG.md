@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A node flushes each WebSocket message it sends to a peer, replies and requests alike, and the upgrade request and its answer. Over TLS, the end of a large message (a status reply with its attestations, a page of blocks) could stay in the sender when the socket was full, until the node wrote something else on that connection, at the latest its ping 15 s later; the peer that asked waited for the rest while its time limits ran, which could lose a status reply and slow a sync. Nothing on the wire changes. A flush that fails ends the connection as a failed write does.
+
 ## v0.2.1-testnet.1
 
 - No deadline and no activation: this release changes no rule for blocks or transactions and schedules no height. Install it on every testnet relay, sentry, forger and indexer when it suits you, one validator at a time. **An indexer rebuilds its index from genesis** (index schema 8, below). **Stop the indexer before the update:** the update is run by the updater of `v0.2.0-testnet.1`, which does not look at the index: with `--restart` it restarts a running indexer on the new binary, which refuses the index, and the indexer ends `errored`. Once the new binary is installed, delete `<data>/indexer` and `<data>/database` and start the indexer. An indexer that shares its token with a relay or core shares its `<data>/database` too: read section 19 of the operating guide before you delete anything.
