@@ -34,7 +34,7 @@ use crate::errors::{InstanceError, ProcessError};
 use crate::instance::InstanceFlags;
 use crate::process::{self, Stopped};
 use crate::seams::{Instance, Role, StatusRow};
-use crate::supervisor::signals::is_locked;
+use crate::supervisor::signals::{Held, is_locked};
 use crate::supervisor::state::SupervisorState;
 
 /// How long `start all` and `restart all` wait for a relay's sync by default.
@@ -195,6 +195,13 @@ pub trait Lifecycle {
     /// The relay that the unit of the forger `instance` wants and that does not run, when that is
     /// so: the manager starts it with the forger, which then does not wait for its sync.
     fn wants_stopped(&self, _instance: &Instance) -> Option<Instance> {
+        None
+    }
+
+    /// The signal that ends a sync wait, when one came since the last look: a Ctrl-C (SIGINT) or a
+    /// SIGTERM while a restart holds them ([`crate::supervisor::signals::interrupted`]). `None` by
+    /// default.
+    fn interrupted(&self) -> Option<&'static str> {
         None
     }
 
@@ -691,9 +698,38 @@ pub fn check_sync_readable(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), St
     Ok(())
 }
 
+/// The checks of `steps` made before any role is stopped, started or waited for: every start
+/// ([`Lifecycle::check_start`]), [`check_wants`] and [`check_sync_readable`].
+pub fn check_plan(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), RunError> {
+    let fail = |reason: String| RunError {
+        reason,
+        left_stopped: Vec::new(),
+        forger_recovery: Vec::new(),
+    };
+    for step in steps {
+        if let Step::Start(instance) = step {
+            ops.check_start(instance)
+                .map_err(|e| fail(format!("{e}: nothing was stopped or started")))?;
+        }
+    }
+    check_wants(steps, ops).map_err(|e| fail(format!("{e}: nothing was stopped or started")))?;
+    check_sync_readable(steps, ops).map_err(fail)
+}
+
 /// Run `steps` on `ops`, each line said through `say`, a sync wait taking at most `sync_timeout`.
-/// Every start is checked first ([`Lifecycle::check_start`]); a failed check or step ends the run.
+/// The plan is checked first ([`check_plan`]); a failed check or step ends the run.
 pub fn execute(
+    steps: &[Step],
+    ops: &dyn Lifecycle,
+    sync_timeout: Duration,
+    say: &mut dyn FnMut(String),
+) -> Result<(), RunError> {
+    check_plan(steps, ops)?;
+    execute_checked(steps, ops, sync_timeout, say)
+}
+
+/// [`execute`] of `steps` that [`check_plan`] has already passed (as part of a larger plan).
+pub fn execute_checked(
     steps: &[Step],
     ops: &dyn Lifecycle,
     sync_timeout: Duration,
@@ -704,15 +740,8 @@ pub fn execute(
         left_stopped: left.to_vec(),
         forger_recovery: Vec::new(),
     };
-    for step in steps {
-        if let Step::Start(instance) = step {
-            ops.check_start(instance)
-                .map_err(|e| fail(format!("{e}: nothing was stopped or started"), &[]))?;
-        }
-    }
-    check_wants(steps, ops)
-        .map_err(|e| fail(format!("{e}: nothing was stopped or started"), &[]))?;
-    check_sync_readable(steps, ops).map_err(|why| fail(why, &[]))?;
+    // Held from the first stop to the last start; a plan that stops nothing holds nothing.
+    let _held = (steps.iter().any(|s| matches!(s, Step::Stop(_)))).then(Held::new);
     let mut left: Vec<String> = Vec::new();
     let mut not_ours: Vec<String> = Vec::new();
     for step in steps {
@@ -805,6 +834,8 @@ pub fn wait_synced(
         };
         return Err(format!("{name} cannot be waited for ({why}){after}{skip}"));
     }
+    // A Ctrl-C or SIGTERM that came before the wait was meant for no wait: it is dropped.
+    let _ = ops.interrupted();
     // A timeout too long to add to the clock is waited for as long as the clock can count.
     let deadline = Instant::now().checked_add(timeout);
     // The height the relay last stood level at on an old tip, and the reads in a row it did.
@@ -830,6 +861,11 @@ pub fn wait_synced(
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             let waited = pretty_duration(timeout);
             return Err(format!("{name} not synced after {waited} ({last}){after}"));
+        }
+        if let Some(signal) = ops.interrupted() {
+            return Err(format!(
+                "{name} not synced: the wait was ended by {signal} ({last}){after}"
+            ));
         }
         ops.pause(SYNC_POLL.min(timeout));
     }

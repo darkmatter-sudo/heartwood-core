@@ -261,6 +261,8 @@ impl Run {
                 if u.restart || named || u.restart_indexer {
                     let index = index_schema(&output(&self.target, &["version", "--verbose"])?);
                     self.restart(&self.target, index, &|| Ok(()), &|| Ok(()), say)?;
+                } else {
+                    self.name_stopped(&[], &[], say);
                 }
                 self.print_json(&format!(r#"{{"installed":"{tag}","up_to_date":true}}"#));
                 say(behind.unwrap_or_else(|| format!("up to date: {tag}")));
@@ -276,6 +278,9 @@ impl Run {
         let mut source = self.source(tag.as_str())?;
         let staged = staging::stage_release(&self.data_root, &tag, source.as_mut(), &self.keys);
         let staged = staged.map_err(message)?;
+        // Its runtime's threads are gone before the first stop: a signal held there ([`Run::restart`])
+        // could otherwise still end the process through one of them.
+        drop(source);
         let done = self.install(&staged, from.as_ref(), say);
         let _ = staged.staging.remove();
         done
@@ -305,7 +310,7 @@ impl Run {
 
     fn print_json(&self, text: &str) {
         if self.update.json {
-            println!("{text}");
+            super::say(false, text.to_owned());
         }
     }
 
@@ -466,7 +471,7 @@ impl Run {
             unread.push(profile);
             match read && !current {
                 true => refused.push(line),
-                false => eprintln!("warning: {line}"),
+                false => super::tell(format!("warning: {line}")),
             }
         }
         if !refused.is_empty() {
@@ -507,7 +512,7 @@ impl Run {
         let names: Vec<String> = chosen.iter().map(|k| k.instance.name()).collect();
         let chain = |k: &Known| matches!(k.instance.role, Role::Relay | Role::Core);
         let unchanged = self.known.iter().filter(|k| !chosen.contains(k));
-        let running = unchanged.clone().filter(|k| k.running && !current);
+        let running = unchanged.filter(|k| k.running && !current);
         let kept: Vec<_> = running.map(|k| k.instance.name()).collect();
         let pids = chosen.iter().flat_map(|k| update_run::pids(&k.instance));
         let pids: Vec<_> = pids.collect();
@@ -522,15 +527,7 @@ impl Run {
         let list = names.join(", ");
         let shown = if list.is_empty() { "nothing" } else { &list };
         say(format!("restart: {shown}"));
-        for k in unchanged {
-            let line = format!(
-                "{} is not running: update leaves it stopped",
-                k.instance.name()
-            );
-            if k.instance.role == Role::Forger && !k.running && !notes.contains(&line) {
-                say(line);
-            }
-        }
+        self.name_stopped(&chosen, &notes, say);
         if !self.yes() {
             let asked = stdin().is_terminal().then(|| stdin().confirm("go on?"));
             match asked.flatten() {
@@ -581,12 +578,19 @@ impl Run {
         let timeout = self.update.sync_timeout;
         if current {
             prepare()?;
-            // On the release installed, a relay or core left running is waited for before its
-            // forger stops, so that no forger is stopped that cannot start again; a relay or core
-            // restarted itself keeps the order of the plan, its forger stopped first.
-            lifecycle::check_sync_readable(&plan, &ops)?;
-            let left = |s: &lifecycle::Step| matches!(s, lifecycle::Step::WaitSynced(i) if !chosen.iter().any(|k| k.instance == *i));
-            let (waits, plan): (Vec<_>, Vec<_>) = plan.into_iter().partition(left);
+            // On the release installed, the start checks come first, as they refuse at once. Then
+            // a relay or core left running whose own forger the plan stops is waited for before
+            // that forger stops, so that no forger is stopped that cannot start again. Every other
+            // wait keeps its place: a relay or core restarted itself stops its forger first, and
+            // one behind its peers does not hold up the start of the other stopped roles.
+            lifecycle::check_plan(&plan, &ops).map_err(message)?;
+            let stops = |i: &Instance| {
+                let forger = |s: &lifecycle::Step| matches!(s, lifecycle::Step::Stop(f) if f.role == Role::Forger && f.token == i.token && f.network == i.network);
+                !chosen.iter().any(|k| k.instance == *i) && plan.iter().any(forger)
+            };
+            let early =
+                |s: &lifecycle::Step| matches!(s, lifecycle::Step::WaitSynced(i) if stops(i));
+            let (waits, plan): (Vec<_>, Vec<_>) = plan.iter().cloned().partition(early);
             for i in waits.iter().filter_map(|s| match s {
                 lifecycle::Step::WaitSynced(i) => Some(i),
                 _ => None,
@@ -601,7 +605,7 @@ impl Run {
                 let unit = heartwood_cli::systemctl::unit_of(i).ok().flatten();
                 update_run::forger_start_command(i, unit.as_ref(), ops.file(i))
             };
-            return lifecycle::execute(&plan, &ops, timeout, say)
+            return lifecycle::execute_checked(&plan, &ops, timeout, say)
                 .map_err(|mut e| {
                     let left = |i: &&Instance| {
                         i.role == Role::Forger && e.left_stopped.contains(&i.name())
@@ -631,6 +635,27 @@ impl Run {
             ));
         }
         Ok(names)
+    }
+
+    /// Name each known role that does not run and that `taken` does not start, unless `notes` say
+    /// so already, and how to start them: after a run that was broken off (a kill, a power cut),
+    /// the next update says what is left stopped, also when it has nothing to install.
+    fn name_stopped(&self, taken: &[Known], notes: &[String], say: &mut dyn FnMut(String)) {
+        let stopped = self
+            .known
+            .iter()
+            .filter(|k| !k.running && !taken.contains(k));
+        let lines = stopped.map(|k| {
+            format!(
+                "{} is not running: update leaves it stopped",
+                k.instance.name()
+            )
+        });
+        let lines: Vec<String> = lines.filter(|line| !notes.contains(line)).collect();
+        if !lines.is_empty() {
+            lines.into_iter().for_each(&mut *say);
+            say("start what is stopped with `heartwood start all`, and a forger or a core with `heartwood start all --forger` only if no other machine forges with its keys".into());
+        }
     }
 
     /// The instances chosen by restart flags or individually at the terminal, and the notes of the
@@ -748,7 +773,7 @@ impl Run {
         if !self.yes() {
             return Err(format!("{why}: pass --yes to go on"));
         }
-        eprintln!("warning: {why}");
+        super::tell(format!("warning: {why}"));
         Ok(())
     }
 }
@@ -828,25 +853,38 @@ fn way_out(known: &[Known], instance: &Instance, reads: u32) -> String {
     }
 }
 
-/// Refuse the restart of the indexer `i` (`heartwood indexer restart`) before it stops, when the
-/// binary its restart runs (its unit's or its supervisor's program) does not read its index, or
-/// its index cannot be read: that binary would refuse the index at its start. A program that does
-/// not answer `version --verbose` is not judged here; its restart says why it fails.
-pub(crate) fn refuse_unread_index(i: &Instance) -> Result<(), heartwood_cli::ProcessError> {
-    let argv = update_run::restart_argv(i, None).unwrap_or_default();
-    let Some(program) = argv.first().map(PathBuf::from) else {
-        return Ok(());
+/// The line that names the index of the indexer `i` when the binary its start runs does not read
+/// it, or it cannot be read: `program`, by default the program its restart runs (its unit's or its
+/// supervisor's). `None` otherwise, and for a program that does not answer `version --verbose`:
+/// its start says why it fails.
+pub(crate) fn unread_index_of(i: &Instance, program: Option<PathBuf>) -> Option<String> {
+    let recorded = || {
+        update_run::restart_argv(i, None)
+            .ok()?
+            .first()
+            .map(PathBuf::from)
     };
-    let Ok(text) = output(&program, &["version", "--verbose"]) else {
-        return Ok(());
-    };
+    let program = program.or_else(recorded)?;
+    let text = output(&program, &["version", "--verbose"]).ok()?;
     let instances = lifecycle::instances(std::slice::from_ref(&i.token), Some(&i.network));
     let known = lifecycle::known_of(&instances.unwrap_or_default()).unwrap_or_default();
     let binary = program.display().to_string();
-    match unread_index(&known, i, index_schema(&text), &binary) {
-        Some((line, _)) => Err(heartwood_cli::ProcessError::Refused {
+    unread_index(&known, i, index_schema(&text), &binary).map(|(line, _)| line)
+}
+
+/// Refuse the start of the indexer `i` before anything stops (`verb`: `restarted` for `heartwood
+/// indexer restart`, `started` for `heartwood indexer start`), when the binary its start runs
+/// ([`unread_index_of`]) does not read its index, or its index cannot be read: that binary would
+/// refuse the index at its start.
+pub(crate) fn refuse_unread_index(
+    i: &Instance,
+    program: Option<PathBuf>,
+    verb: &str,
+) -> Result<(), heartwood_cli::ProcessError> {
+    match unread_index_of(i, program) {
+        Some(line) => Err(heartwood_cli::ProcessError::Refused {
             name: i.name(),
-            reason: format!("not restarted: {line}"),
+            reason: format!("not {verb}: {line}"),
         }),
         None => Ok(()),
     }
@@ -939,7 +977,7 @@ fn retire_copies(profile: &Instance) -> Result<(), String> {
         let dest = backup.display();
         let error = |e| format!("cannot move join bundle copies to {dest}: {e}");
         fs::create_dir(&backup).map_err(error)?;
-        eprintln!("keeping join bundle copies in {dest}");
+        super::tell(format!("keeping join bundle copies in {dest}"));
         for name in files {
             fs::rename(dir.join(name), backup.join(name)).map_err(error)?;
         }

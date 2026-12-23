@@ -12,7 +12,8 @@
 //! A process running from the old file keeps running: its inode lives on as `.prev`. A rollback
 //! renames `.prev` back over the path, after checking its SHA-256 against the record. An install
 //! keeps the `.prev` it replaces and the earlier record until its run ends ([`install_keeping`]),
-//! so that undoing it after a failed restart leaves the earlier rollback in place.
+//! so that undoing it after a failed restart leaves the earlier rollback in place. An install of
+//! the binary already in place (`--reinstall`) leaves `.prev` and the record's way back as they are.
 //!
 //! The temporary files are named after the process. An install or rollback, which runs under the
 //! update lock, first removes those that an earlier update stopped before its end left behind
@@ -259,6 +260,8 @@ pub struct Installed {
     before: Option<InstalledRecord>,
     /// The record the install wrote.
     pub after: InstalledRecord,
+    /// The binary installed is the one that was in place: there is nothing to rename back.
+    again: bool,
 }
 
 impl Installed {
@@ -269,6 +272,13 @@ impl Installed {
         let (target, prev) = (&self.target, prev_path(&self.target));
         if hex(&sha256_file(target)?) != self.after.sha256 {
             return Err(refuse("the binary in place is not the one installed"));
+        }
+        if self.again {
+            let record = crate::record::record_path(update_dir);
+            return match &self.before {
+                Some(before) => before.write(update_dir),
+                None => fs::remove_file(&record).at(&record),
+            };
         }
         if Some(hex(&sha256_file(&prev)?)) != self.after.prev_sha256 {
             return Err(refuse(
@@ -308,14 +318,18 @@ fn swap(
         return Err(UpdateError::unsafe_path(target, "owned by another user"));
     }
     let old_sha = sha256_file(target)?;
+    let sha256 = hex(&sha256_file(temp)?);
+    let before = InstalledRecord::read(request.update_dir)?;
+    if sha256 == hex(&old_sha) {
+        return again(request, temp, before, sha256);
+    }
     let record = InstalledRecord {
         tag: Some(request.tag.to_string()),
-        sha256: hex(&sha256_file(temp)?),
+        sha256,
         previous_tag: request.previous_tag.map(ToString::to_string),
         prev_sha256: Some(hex(&old_sha)),
         time: request.now,
     };
-    let before = InstalledRecord::read(request.update_dir)?;
     let prev = prev_path(target);
     let saved = sibling(target, "saved");
     let had_prev = prev.is_file();
@@ -340,10 +354,41 @@ fn swap(
         saved: had_prev.then_some(saved),
         before,
         after: record,
+        again: false,
     };
     // A failed sync after a successful rename must not rewind the backup.
     sync_parent(target)?;
     result.map(|()| installed)
+}
+
+/// The install of the binary that is in place already (`--reinstall`): `.prev` is left as it is,
+/// and the record keeps its way back when it is about this binary. One about another file (put in
+/// place by hand), or none, has no way back to keep, and none is recorded.
+fn again(
+    request: &InstallRequest<'_>,
+    temp: &Path,
+    before: Option<InstalledRecord>,
+    sha256: String,
+) -> Result<Installed, UpdateError> {
+    let kept = before.as_ref().filter(|before| before.sha256 == sha256);
+    let after = InstalledRecord {
+        tag: Some(request.tag.to_string()),
+        previous_tag: kept.and_then(|before| before.previous_tag.clone()),
+        prev_sha256: kept.and_then(|before| before.prev_sha256.clone()),
+        sha256,
+        time: request.now,
+    };
+    replace_with_record(request.update_dir, &after, temp, request.target)?;
+    sync_parent(request.target)?;
+    let target = request.target.to_path_buf();
+    let again = true;
+    Ok(Installed {
+        target,
+        saved: None,
+        before,
+        after,
+        again,
+    })
 }
 
 fn sync_parent(target: &Path) -> Result<(), UpdateError> {
