@@ -9,7 +9,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use heartwood_indexer::edge::Edge;
+use axum::serve::Listener;
+use heartwood_indexer::edge::{Edge, Limited};
 use heartwood_indexer::server::{Peer, ServerConfig, router, start};
 use serde_json::{Value, json};
 use support::*;
@@ -269,4 +270,72 @@ async fn an_open_event_stream_is_neither_idle_nor_past_its_life() {
     })
     .await;
     assert!(waiting.is_err(), "the event stream was closed");
+}
+
+/// An edge with the given idle time over a loopback listener whose connections have a small send
+/// buffer, and a client with a small receive buffer, so that a write waits soon for the client.
+async fn small_buffers(idle: Duration) -> (Limited, TcpStream) {
+    let socket = TcpSocket::new_v4().expect("a socket");
+    socket.set_send_buffer_size(4096).expect("a send buffer");
+    socket
+        .bind("127.0.0.1:0".parse().expect("an address"))
+        .expect("a bind");
+    let listener = socket.listen(8).expect("a listener");
+    let address = listener.local_addr().expect("an address");
+    let client = TcpSocket::new_v4().expect("a socket");
+    client.set_recv_buffer_size(4096).expect("a receive buffer");
+    let client = client.connect(address).await.expect("a connection");
+    let mut edge = Edge::new(listener, 4, idle);
+    let (io, _) = Listener::accept(&mut edge).await;
+    (io, client)
+}
+
+/// Write to `io` for `run` as an open event stream does (its busy mark held); the kind of the
+/// error of the first write that fails, none when every write went through.
+async fn stream_to(io: &mut Limited, run: Duration) -> Option<std::io::ErrorKind> {
+    let _open = io.busy().enter();
+    let chunk = [b'x'; 4096];
+    let failed = tokio::time::timeout(run, async {
+        loop {
+            if let Err(error) = io.write_all(&chunk).await {
+                return error.kind();
+            }
+        }
+    });
+    failed.await.ok()
+}
+
+#[tokio::test]
+async fn an_open_event_stream_that_the_client_does_not_read_is_cut_after_the_idle_time() {
+    let (mut io, _client) = small_buffers(Duration::from_millis(500)).await;
+    let started = Instant::now();
+    let failed = stream_to(&mut io, Duration::from_secs(4)).await;
+    assert_eq!(failed, Some(std::io::ErrorKind::TimedOut));
+    let took = started.elapsed();
+    assert!(took >= Duration::from_millis(450), "{took:?}");
+    assert!(took < Duration::from_secs(3), "{took:?}");
+}
+
+#[tokio::test]
+async fn an_open_event_stream_that_the_client_reads_slowly_stays_open() {
+    // The client reads 2 KiB every 50 ms, far slower than the stream writes; each read frees room
+    // well inside the idle time, so no write waits that long.
+    let (mut io, mut client) = small_buffers(Duration::from_millis(1_000)).await;
+    let run = Duration::from_secs(3);
+    let reader = async {
+        let mut buffer = [0_u8; 2048];
+        let mut read = 0;
+        let started = Instant::now();
+        while started.elapsed() < run {
+            match client.read(&mut buffer).await {
+                Ok(0) | Err(_) => break,
+                Ok(count) => read += count,
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        read
+    };
+    let (failed, read) = tokio::join!(stream_to(&mut io, run), reader);
+    assert_eq!(failed, None, "a client that reads was cut");
+    assert!(read > 40 * 1024, "{read}");
 }

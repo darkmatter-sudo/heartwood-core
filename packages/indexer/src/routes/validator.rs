@@ -6,7 +6,7 @@ use super::errors::ApiError;
 use super::render::block_identifier;
 use super::request::{Fields, ValidatorKey};
 use super::search::{
-    ROUND_MAX, Where, blob, count, find_validator, finish_list, height_of, id32, page_rows,
+    ROUND_MAX, Where, blob, counted, find_validator, finish_list, height_of, id32, page_rows,
     round_value, start, u128_of,
 };
 use super::{Answer, Context, text};
@@ -29,7 +29,7 @@ pub fn rounds(context: &Context, fields: &Fields) -> Answer {
         if let Some(round) = max_round {
             filter.and("s.round <= ?", [round_value(round)]);
         }
-        let total = count(connection, "round_snapshots s", &filter)?;
+        let total = counted(context, tip, connection, "round_snapshots s", &filter)?;
         let sql = format!(
             "SELECT s.round, s.height, b.id, b.timestamp, s.rank, s.seated, s.vote_weight, s.voters,
                 s.consensus_key

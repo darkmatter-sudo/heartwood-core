@@ -363,3 +363,9 @@ async fn a_node_syncing_from_genesis_and_a_peer_past_a_later_scheduled_step_dial
     dial_both_ways(11, &steps, 1, 103_000).await;
     dial_both_ways(13, &steps, 1, 200_001).await;
 }
+
+#[tokio::test]
+async fn an_in_sync_pair_dials_each_other_across_the_first_of_two_scheduled_steps() {
+    mldsa::selftest::run().expect("the ML-DSA-65 self-test passes");
+    dial_both_ways(15, &[(1, 1), (100, 2), (200, 3)], 99, 100).await;
+}

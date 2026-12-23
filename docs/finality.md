@@ -1231,10 +1231,14 @@ A milestone entry, compiled into a release:
   u32 anchor_height || [32] anchor_id || N x [32] validator)`.
 * **Installing** a not yet applied future record on a synced node requires: the shape; no
   conflicting finalized block; `set_id` above the current sequence, and at least the current
-  sequence plus 2 while a set change is pending (recorded, not yet in effect; see "Set id bound"
-  below); `round` no earlier than the release's or the local finalized round; the anchor block
-  present at the anchor height with the stated id; the anchor height no lower than the release's
-  or the local finalized height. These are installation checks only. On a node that is not synced
+  sequence plus 2 while a set change elected at or below the anchor height is pending (recorded,
+  not yet in effect; see "Set id bound" below); `round` no earlier than the release's or the local
+  finalized round; the anchor block present at the anchor height with the stated id; the anchor
+  height no lower than the release's finalized height, and no lower than the local finalized height
+  unless the chain's block at the anchor height is the anchor: such a record is void at its round
+  (see "A record overtaken by finality"; a node's finalized height is never lowered), so the node
+  installs it without its other checks and logs that it will change nothing. These are installation
+  checks only, asked at every start before the record's round. On a node that is not synced
   the anchor check is deferred and the node must not forge through an unvalidated transition.
 * **Applying.** A record becomes due at the first produced block whose round is at or past its
   `round`, so a missed first slot or an empty round does not discard it. Records have distinct
@@ -1306,12 +1310,14 @@ A milestone entry, compiled into a release:
   record: a change recorded after the release is cut has
   its election height above the chain's tip at the cut, so above the anchor, and its effect needs
   finality above the anchor, which makes the record void. A synced node checks the same at
-  installation: with a change pending in its state it refuses a record whose set id is not above the
-  current sequence plus 1 (`set_id_reached_by_pending_change`), so a release that misses the bound
-  fails at start, before the record's round. A change recorded after the release was cut and before
-  a node installs it is pending at that installation and is judged the same way; a release made by
-  the procedure already has a set id of at least the sequence at the cut plus 2, so it passes that
-  check and this case cannot refuse it. The bound is a release and installation rule only: which
+  installation: with a change pending in its state whose election height is at or below the anchor
+  height, it refuses a record whose set id is not above the current sequence plus 1
+  (`set_id_reached_by_pending_change`), so a release that misses the bound while such a change is
+  pending fails at start, before the record's round. A pending change elected above the anchor
+  height is not counted: it takes effect only once finality has passed the anchor, and the record
+  is void by then. Every change recorded after the release was cut is of that kind, also one recorded
+  after the change pending at the cut took effect, so it cannot make a start refuse a release made by
+  the procedure. The bound is a release and installation rule only: which
   blocks are valid does not change.
 * No record is cleared and no evidence across a recovery is exempted. There is no automatic forced
   change.

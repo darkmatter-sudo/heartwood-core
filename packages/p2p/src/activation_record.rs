@@ -6,10 +6,12 @@
 //! above this node's own protocol version, the node is running software that does not know the
 //! network's next rules. Peers' words alone prove nothing, so the record counts them in seats, not
 //! in peers: a seated validator counts toward `A` when one of the node keys it registered (role 3)
-//! is the key the transport authenticated for a peer that announces `A`, or that already states a
-//! protocol version of at least `v` (it has crossed). A relay that hosts several validators shares
-//! one node key, so it counts once for each of them; a peer whose key no seated validator
-//! registered counts for nothing.
+//! is the key the transport authenticated for a peer that announces `A`, or that announced `A`
+//! and has since crossed it (its hello states a protocol version of at least `v`). A peer counts
+//! only toward an activation it named itself: a relay that merely runs version `v` or later names
+//! no height and counts for nothing, so no seat can count toward a height it never announced. A
+//! relay that hosts several validators shares one node key, so it counts once for each of them; a
+//! peer whose key no seated validator registered counts for nothing.
 //!
 //! What a peer stated is kept after its session closes: a peer that has crossed the activation
 //! drops this node, and the count is needed exactly then. A later hello of the same key replaces
@@ -30,7 +32,7 @@
 //! offline. It never takes a block back. It lifts when the node runs software whose milestones
 //! know the activation, or when the seats stop announcing it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -40,13 +42,20 @@ use heartwood_primitives::Address;
 use crate::node_id::NodeId;
 use crate::view::{ChainView, OnlineSink};
 
+/// The most activations a peer is remembered to have announced and crossed.
+const MOST_CROSSED: usize = 4;
+
 /// What a peer's hello stated of the protocol: its version and the next activation it announces.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stated {
     /// The protocol version the peer runs at its tip.
     pub protocol: u16,
     /// The next activation it announces, by height and protocol version.
     pub next: Option<(u32, u16)>,
+    /// The activations this peer announced and has since crossed (its protocol version is at or
+    /// above theirs), which its hello no longer names: the record keeps them so the seat still
+    /// counts toward exactly those. At most four, the highest versions.
+    pub crossed: Vec<(u32, u16)>,
 }
 
 impl Stated {
@@ -55,13 +64,15 @@ impl Stated {
         Stated {
             protocol: hello.protocol_version,
             next: hello.next,
+            crossed: Vec::new(),
         }
     }
 
     /// Whether this statement counts toward the activation `(height, version)`: the peer announces
-    /// exactly it, or it already runs that version or a later one.
-    fn supports(&self, (height, version): (u32, u16)) -> bool {
-        self.next == Some((height, version)) || self.protocol >= version
+    /// exactly it, or announced exactly it before it crossed it. Running version `version` or a
+    /// later one names no height and so supports no activation.
+    fn supports(&self, activation: (u32, u16)) -> bool {
+        self.next == Some(activation) || self.crossed.contains(&activation)
     }
 }
 
@@ -81,7 +92,7 @@ pub struct Announced {
     pub height: u32,
     /// The protocol version from that height.
     pub protocol_version: u16,
-    /// The seated validators that announce it (or have crossed it).
+    /// The seated validators that announce it (or announced it and have crossed it).
     pub seats: u32,
     /// The seats of the network.
     pub of: u32,
@@ -144,7 +155,8 @@ pub struct ActivationRecord {
     /// The seats a hold needs, of the network's seats; none holds nothing.
     quorum: Option<fn(u32) -> u32>,
     hold: Mutex<Option<Hold>>,
-    keeper: Option<Keeper>,
+    /// One keeper at a time takes its snapshot and writes it, so the snapshots land in order.
+    keeper: Option<Mutex<Keeper>>,
     /// The tip height the hold was last logged at.
     told: AtomicU32,
 }
@@ -198,7 +210,7 @@ impl ActivationRecord {
     /// The record with `keeper` called after each change of its statements.
     #[must_use]
     pub fn kept(mut self, keeper: Keeper) -> ActivationRecord {
-        self.keeper = Some(keeper);
+        self.keeper = Some(Mutex::new(keeper));
         self
     }
 
@@ -219,7 +231,7 @@ impl ActivationRecord {
     /// Every statement, by node id.
     pub fn entries(&self) -> Vec<(NodeId, Stated)> {
         (self.lock().stated.iter())
-            .map(|(id, stated)| (*id, *stated))
+            .map(|(id, stated)| (*id, stated.clone()))
             .collect()
     }
 
@@ -229,7 +241,7 @@ impl ActivationRecord {
         let entries = self.lock();
         Kept {
             stated: (entries.stated.iter())
-                .map(|(id, stated)| (*id, *stated))
+                .map(|(id, stated)| (*id, stated.clone()))
                 .collect(),
             attested: (entries.attested.iter())
                 .filter(|(_, attested)| attested.activation.is_some())
@@ -282,9 +294,10 @@ impl ActivationRecord {
     /// Note what the peer whose transport authenticated `authenticated` stated in `remote`, a hello
     /// of this node's chain, against `own`. A hello that names another node id is ignored, and so
     /// is a peer whose key `seated` does not register. The statement replaces the peer's last, but
-    /// keeps the activation the last one announced once the peer has crossed it; a statement that
-    /// announces nothing `own` lacks (no unknown `next`, no higher protocol version) is not kept.
-    /// Whether the statements changed.
+    /// remembers the activations the last one announced once the peer has crossed them (its
+    /// protocol version is at least theirs); a statement that announces nothing `own` lacks (no
+    /// unknown `next`, no higher protocol version) is not kept. The statements of keys no seat
+    /// registers any more are let go. Whether the statements changed.
     pub fn note(
         &self,
         authenticated: NodeId,
@@ -295,19 +308,30 @@ impl ActivationRecord {
         if NodeId(remote.node_id) != authenticated {
             return false;
         }
-        let registered = seated.iter().any(|(_, ids)| ids.contains(&authenticated));
+        let registered_keys: BTreeSet<NodeId> = (seated.iter())
+            .flat_map(|(_, ids)| ids.iter().copied())
+            .collect();
+        let registered = registered_keys.contains(&authenticated);
         let mut entries = self.lock();
         let stated = &mut entries.stated;
-        let before = stated.get(&authenticated).copied();
+        let held = stated.len();
+        stated.retain(|id, _| registered_keys.contains(id));
+        let pruned = stated.len() != held;
+        let before = stated.get(&authenticated).cloned();
         let mut statement = Stated::of(remote);
-        // A peer that crossed the activation it announced names it no more: the record keeps it,
-        // so the node still knows where it holds once the seats have crossed.
-        if statement.next.is_none()
-            && let Some(crossed) = before.and_then(|before| before.next)
-            && statement.protocol >= crossed.1
-        {
-            statement.next = Some(crossed);
-        }
+        // An activation the peer announced and has now crossed is remembered: the hello of a peer
+        // that crossed names it no more (or names a later one), and the node still knows where it
+        // holds once the seats have crossed. Only what the peer itself announced is remembered, so
+        // a seat never counts toward a height it did not name.
+        let protocol = statement.protocol;
+        let mut crossed: Vec<(u32, u16)> = (before.iter())
+            .flat_map(|before| before.crossed.iter().copied().chain(before.next))
+            .chain(statement.next)
+            .filter(|&(_, version)| version <= protocol && version > own.protocol)
+            .collect();
+        crossed.sort_unstable_by_key(|&(height, version)| (version, height));
+        crossed.dedup();
+        statement.crossed = crossed.split_off(crossed.len().saturating_sub(MOST_CROSSED));
         let unknown = statement
             .next
             .is_some_and(|next| next.1 > own.protocol && Some(next) != own.next);
@@ -321,12 +345,12 @@ impl ActivationRecord {
                 stated.remove(&authenticated);
             }
         }
-        before != stated.get(&authenticated).copied()
+        pruned || before.as_ref() != stated.get(&authenticated)
     }
 
     /// What the peer `node` last stated, if the record holds it.
     pub fn stated(&self, node: NodeId) -> Option<Stated> {
-        self.lock().stated.get(&node).copied()
+        self.lock().stated.get(&node).cloned()
     }
 
     /// The activations the statements and the attestations announce that `own` does not know and
@@ -344,7 +368,7 @@ impl ActivationRecord {
         let Entries { stated, attested } = &*entries;
         let word = |validator: &Address| attested.get(validator).and_then(|held| held.activation);
         let mut candidates: Vec<(u32, u16)> = (stated.values())
-            .filter_map(|stated| stated.next)
+            .flat_map(|stated| stated.crossed.iter().copied().chain(stated.next))
             .chain(seated.iter().filter_map(|(validator, _)| word(validator)))
             .filter(|&(height, version)| {
                 version > own.protocol
@@ -360,9 +384,7 @@ impl ActivationRecord {
                 let counted = seated.iter().filter(|(validator, ids)| {
                     word(validator) == Some(activation)
                         || ids.iter().any(|id| {
-                            stated
-                                .get(id)
-                                .is_some_and(|stated| stated.supports(activation))
+                            (stated.get(id)).is_some_and(|stated| stated.supports(activation))
                         })
                 });
                 Announced {
@@ -419,6 +441,7 @@ impl ActivationRecord {
     /// Keep what the record holds and judge the hold again over `chain`.
     fn changed(&self, chain: &dyn ChainView) {
         if let Some(keeper) = &self.keeper {
+            let keeper = keeper.lock().unwrap_or_else(PoisonError::into_inner);
             keeper(&self.contents());
         }
         self.assess(chain);
@@ -546,7 +569,7 @@ fn held_line(hold: &Hold, tip: u32) -> String {
     );
     if tip >= height {
         line.push_str(&format!(
-            " The node already holds blocks up to height {tip}: if the new release refuses to start, run `heartwood snapshot rollback --height {height}`."
+            " The node already holds blocks up to height {tip}: if the new release refuses to start, run `heartwood snapshot rollback --network <network> --height {height}`."
         ));
     }
     line

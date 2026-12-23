@@ -61,6 +61,7 @@ pub fn text(chain_id: u64, genesis_hash: &[u8; 32], kept: &Kept) -> String {
                 "nodeId": to_hex(&node.0),
                 "protocol": stated.protocol,
                 "next": stated.next.map(pair),
+                "crossed": stated.crossed.iter().copied().map(pair).collect::<Vec<_>>(),
             })
         })
         .collect();
@@ -167,16 +168,34 @@ fn statement(entry: &Value) -> Option<(NodeId, Stated)> {
     let protocol = u16::try_from(entry.get("protocol")?.as_u64()?).ok()?;
     let next = match entry.get("next")? {
         Value::Null => None,
-        Value::Array(pair) => match pair.as_slice() {
-            [height, version] => Some((
-                u32::try_from(height.as_u64()?).ok()?,
-                u16::try_from(version.as_u64()?).ok()?,
-            )),
-            _ => return None,
-        },
-        _ => return None,
+        pair => Some(activation(pair)?),
     };
-    Some((NodeId(node), Stated { protocol, next }))
+    // A file written before the seats that crossed were kept by what they announced has no
+    // "crossed": it reads as none, and a `next` kept after the crossing still counts.
+    let crossed = match entry.get("crossed") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(list)) => (list.iter()).map(activation).collect::<Option<Vec<_>>>()?,
+        Some(_) => return None,
+    };
+    Some((
+        NodeId(node),
+        Stated {
+            protocol,
+            next,
+            crossed,
+        },
+    ))
+}
+
+/// An activation of the file, `[height, version]`, when it reads as one.
+fn activation(pair: &Value) -> Option<(u32, u16)> {
+    match pair.as_array()?.as_slice() {
+        [height, version] => Some((
+            u32::try_from(height.as_u64()?).ok()?,
+            u16::try_from(version.as_u64()?).ok()?,
+        )),
+        _ => None,
+    }
 }
 
 /// One attestation of the file, when it reads as one.
@@ -210,13 +229,15 @@ mod tests {
                 Stated {
                     protocol: 2,
                     next: Some((36_000, 3)),
+                    crossed: Vec::new(),
                 },
             ),
             (
                 NodeId([2; 32]),
                 Stated {
                     protocol: 3,
-                    next: None,
+                    next: Some((50_000, 4)),
+                    crossed: vec![(36_000, 3)],
                 },
             ),
         ];
@@ -237,6 +258,16 @@ mod tests {
         write(&path, 7, &GENESIS, &entries());
         assert_eq!(read(&path, 7, &GENESIS), entries());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_statement_without_the_crossed_list_reads_as_crossing_nothing() {
+        let entry = json!({"nodeId": to_hex(&[1; 32]), "protocol": 3, "next": [36_000, 3]});
+        let (_, stated) = statement(&entry).unwrap();
+        assert!(stated.crossed.is_empty());
+        let bad =
+            json!({"nodeId": to_hex(&[1; 32]), "protocol": 3, "next": null, "crossed": [[1]]});
+        assert!(statement(&bad).is_none());
     }
 
     #[test]
@@ -285,7 +316,18 @@ mod tests {
             ],
         });
         let read = parse(first.to_string().as_bytes(), 7, &GENESIS).unwrap();
-        assert_eq!(read.stated, kept.stated);
+        let statement = |protocol, next| Stated {
+            protocol,
+            next,
+            crossed: Vec::new(),
+        };
+        assert_eq!(
+            read.stated,
+            [
+                (NodeId([1; 32]), statement(2, Some((36_000, 3)))),
+                (NodeId([2; 32]), statement(3, None)),
+            ]
+        );
         assert!(read.attested.is_empty());
         // The first format with attestations is no file of either.
         let mixed = text(7, &GENESIS, &kept).replace("\"format\":2", "\"format\":1");

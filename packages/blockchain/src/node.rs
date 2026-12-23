@@ -22,7 +22,7 @@ use heartwood_crypto::Checkpoint;
 use heartwood_crypto::blocks::BlockId;
 use heartwood_database::{ChainRead, Settings};
 use heartwood_kernel::Clock;
-use heartwood_pool::{BatchResult, Entry, ValidatorVersions};
+use heartwood_pool::{BatchResult, Entry, Source, ValidatorVersions};
 use tokio::sync::{oneshot, watch};
 
 use crate::activation_hold::ActivationHold;
@@ -215,9 +215,19 @@ impl NodeHandle {
             .push_block(QueuedBlock::new(block, from_forger).received_at(now))
     }
 
-    /// Admit a batch of transactions to the pool on the node thread.
+    /// Admit a batch of transactions to the pool on the node thread, as this node's own.
     pub async fn post_transactions(&self, entries: Vec<Entry>) -> Result<BatchResult, NodeError> {
-        stopped(self.post(entries)?.await)?
+        self.post_transactions_from(Source::Local, entries).await
+    }
+
+    /// As [`NodeHandle::post_transactions`], for a batch that came from `source`: the pool bounds
+    /// the checks it runs to refuse a peer's entries for each peer.
+    pub async fn post_transactions_from(
+        &self,
+        source: Source,
+        entries: Vec<Entry>,
+    ) -> Result<BatchResult, NodeError> {
+        stopped(self.post(source, entries)?.await)?
     }
 
     /// As [`NodeHandle::post_transactions`], blocking the calling thread (not for use on an async
@@ -226,15 +236,20 @@ impl NodeHandle {
         &self,
         entries: Vec<Entry>,
     ) -> Result<BatchResult, NodeError> {
-        stopped(self.post(entries)?.blocking_recv())?
+        stopped(self.post(Source::Local, entries)?.blocking_recv())?
     }
 
     fn post(
         &self,
+        source: Source,
         entries: Vec<Entry>,
     ) -> Result<oneshot::Receiver<Result<BatchResult, NodeError>>, NodeError> {
         let (reply, receiver) = oneshot::channel();
-        self.shared.push_pool(PoolWork::Post { entries, reply })?;
+        self.shared.push_pool(PoolWork::Post {
+            source,
+            entries,
+            reply,
+        })?;
         Ok(receiver)
     }
 

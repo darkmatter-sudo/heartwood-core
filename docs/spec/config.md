@@ -325,7 +325,7 @@ not started. The base path is `/api` and is not an option (`indexer.md`, section
 | `options.clients.maxConnections` | whole number, 1 to 1,000,000 | `64` | The most connections one client (an IPv4 address, or the first 64 bits of an IPv6 one) may hold at once; one more is closed at once | none |
 | `options.clients.maxStreams` | whole number, 1 to 100,000 | `8` | The most event streams one client may have open at once; one more is answered `unavailable` (503) | none |
 | `options.clients.maxInFlight` | whole number, 1 to 100,000 | `3` | The most requests one client may have reading the index at once; one more is answered `unavailable` (503). Keep it below the index's four read connections | none |
-| `options.clients.trustLoopback` | boolean | `false` | Exempts `127.0.0.1` and `::1` from per-client limits. IPv4-mapped addresses count as their IPv4 addresses. With this off, users behind a same-machine proxy share its per-client limits. Enable it only where outside clients cannot reach the indexer through an exempt proxy | none |
+| `options.clients.trustLoopback` | boolean | `false` | Exempts `127.0.0.1` and `::1` from per-client limits. IPv4-mapped addresses count as their IPv4 addresses. With this off, users behind a same-machine proxy share its per-client limits (one client: 3 requests in flight, one heavy read). With it on, a loopback proxy has no per-client bound at all, so the proxy's own limits are the only fairness between its users. Enable it only where outside clients cannot reach the indexer through an exempt proxy | none |
 
 **What the indexer follows and where it stores.** These are not options of the entry.
 
@@ -336,7 +336,8 @@ not started. The base path is `/api` and is not an option (`indexer.md`, section
   (`HEARTWOOD_PATH_DATA`, or the directory the instance's token and network name give). The node
   part of the indexer keeps its own copy of the chain and state in the same data directory, as a
   relay does. An index file that belongs to another chain stops the start (the index's `ChainMismatch`
-  refusal); a relay of another chain is shown by `/indexer/status` (`indexer.md`, section 1).
+  refusal); a relay of another chain is refused at the handshake and the indexer stays `catching_up`
+  (`indexer.md`, section 1).
 - The command is `heartwood indexer run` (foreground) or `heartwood indexer start` (under a
   supervisor; `--daemon` is on by default and `--daemon=false` keeps it in the foreground), with the
   flags `--token`, `--network`, `--env` and `--passphrase-file` (the file that holds the passphrase
@@ -348,7 +349,7 @@ not started. The base path is `/api` and is not an option (`indexer.md`, section
 | Bound | Value | Meaning |
 |---|---:|---|
 | Read connections of the index | 4 | The most read-only connections to the index file that serve requests; a request waits up to 5 seconds for one |
-| Heavy read permits | 2 in all, 1 per counted client | Heavy reads use the shared pool of four read connections. After reading the body and before waiting for a reader, the server returns `unavailable` (503) immediately if it cannot get either required permit |
+| Heavy read permits | 2 in all, 1 per counted client | Heavy reads (validator measurements, the name list, asset holders, deep pages and searches not narrowed by a key) use the shared pool of four read connections. After reading the body and before waiting for a reader, the server returns `unavailable` (503) immediately if it cannot get either required permit |
 | Time budget of one read | 10 seconds | A read still running after it is stopped and answered `unavailable` (503) |
 | Request read window | 60 seconds | The clock starts on the first read that supplies bytes. A later read that supplies bytes at or after the deadline fails. Starting the response write clears the clock |
 | Connection life | 600 seconds | The connection closes when idle between requests after this age. A request being served or an open event stream keeps it busy |

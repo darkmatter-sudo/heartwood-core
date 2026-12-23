@@ -271,6 +271,8 @@ impl Peer {
 pub struct SharedPeer {
     ip: IpAddr,
     port: u16,
+    /// Set only on the handle used for a public request's acceptance ping.
+    pub(crate) callback: bool,
     peer: Arc<Mutex<Peer>>,
 }
 
@@ -280,6 +282,7 @@ impl SharedPeer {
         SharedPeer {
             ip: peer.ip,
             port: peer.port,
+            callback: false,
             peer: Arc::new(Mutex::new(peer)),
         }
     }
