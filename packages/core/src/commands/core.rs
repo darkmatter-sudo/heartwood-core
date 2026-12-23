@@ -113,6 +113,7 @@ pub fn run(command: CoreCommand) -> ExitCode {
             |i| -> Result<(), super::RoleError> {
                 refuse_running(i, &[Role::Core, Role::Forger, Role::Indexer, Role::Relay])?;
                 let args = start.run.relay.args();
+                super::unit_record(i, start.supervisor)?;
                 if super::unit_start(i, start.supervisor, &args, start.daemon, start.quiet)? {
                     return Ok(());
                 }
