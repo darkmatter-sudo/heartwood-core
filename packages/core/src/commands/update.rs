@@ -856,8 +856,16 @@ fn way_out(known: &[Known], instance: &Instance, reads: u32) -> String {
 /// The line that names the index of the indexer `i` when the binary its start runs does not read
 /// it, or it cannot be read: `program`, by default the program its restart runs (its unit's or its
 /// supervisor's). `None` otherwise, and for a program that does not answer `version --verbose`:
-/// its start says why it fails.
+/// its start says why it fails. An empty index is what a first start broken off while SQLite made
+/// the file leaves: with no store beside it, a store with no block after the genesis block, or one
+/// this binary cannot read (the start then says why), nothing was indexed yet and the start makes
+/// the index, so it is `None`; beside a store with blocks it is named, as that indexer would halt.
 pub(crate) fn unread_index_of(i: &Instance, program: Option<PathBuf>) -> Option<String> {
+    let index = crate::app::indexer::index_path(&i.paths.data);
+    let empty = fs::metadata(&index).is_ok_and(|m| m.is_file() && m.len() == 0);
+    if empty && store_tip(i).is_none_or(|tip| tip <= heartwood_crypto::blocks::GENESIS_HEIGHT) {
+        return None;
+    }
     let recorded = || {
         update_run::restart_argv(i, None)
             .ok()?
@@ -917,8 +925,9 @@ fn index_version(path: &Path) -> std::io::Result<Option<u32>> {
     }
 }
 
-/// The tip of the store of `relay`, opened read-only; `None` when there is no store, no block or
-/// the store cannot be read by this binary.
+/// The tip of the store of `relay` (or of an indexer, which keeps one in its data directory too),
+/// opened read-only; `None` when there is no store, no block or the store cannot be read by this
+/// binary.
 fn store_tip(relay: &Instance) -> Option<u32> {
     use heartwood_database::ChainRead;
     let settings = Settings::in_data_dir(&relay.paths.data);

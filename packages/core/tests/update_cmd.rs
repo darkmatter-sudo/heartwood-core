@@ -1287,6 +1287,56 @@ fn the_start_commands_and_restart_all_look_at_the_index_before_they_start_an_ind
     );
 }
 
+/// A first start broken off while SQLite made the index leaves it empty. With no store beside it,
+/// or a store with no block after the genesis block, nothing was indexed yet: `indexer start` and
+/// `start all` start it, and the indexer makes its index. An index emptied beside a store with
+/// blocks is still refused, since that indexer would halt.
+#[test]
+fn an_empty_index_left_by_a_broken_off_first_start_is_started_unless_its_store_has_blocks() {
+    let home = Home::new("index-empty-first-start");
+    let index = indexer_alone(&home, 8);
+    ok(&home.run(&["indexer", "stop", "--network", "testnet"]));
+    let pass = home.dir.join("pass");
+    let start = [
+        "indexer",
+        "start",
+        "--network",
+        "testnet",
+        "--passphrase-file",
+        pass.to_str().unwrap(),
+    ];
+    let all = ["start", "all", "--network", "testnet"];
+    let store = home.dir.join("data/heartwood/testnet/database");
+    for (case, tip) in [("no store", None), ("the genesis block only", Some(1))] {
+        if let Some(tip) = tip {
+            store_with_tip(&home, tip);
+        }
+        fs::write(&index, b"").unwrap();
+        ok(&home.run(&start));
+        assert_eq!(home.status("indexer"), "online", "{case}");
+        ok(&home.run(&["indexer", "stop", "--network", "testnet"]));
+        let stdout = ok(&home.run(&all));
+        assert!(
+            stdout.contains("started heartwood-testnet-indexer"),
+            "{case}: {stdout}"
+        );
+        ok(&home.run(&["indexer", "stop", "--network", "testnet"]));
+    }
+    fs::remove_dir_all(&store).unwrap();
+    store_with_tip(&home, 3);
+    let named = format!(
+        "{}: the index cannot be read (the file is empty)",
+        index.display()
+    );
+    refused(&home.run(&start), 1, &format!("not started: {named}"));
+    let stdout = ok(&home.run(&all));
+    assert!(
+        stdout.contains(&format!("not started: {named}")),
+        "{stdout}"
+    );
+    assert_eq!(home.status("indexer"), "stopped");
+}
+
 #[test]
 fn a_rollback_to_a_binary_that_states_no_index_schema_judges_it_as_reading_6() {
     // The binary put back states no index schema, as every release before the statement: it
