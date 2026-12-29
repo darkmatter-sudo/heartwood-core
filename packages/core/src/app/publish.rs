@@ -160,19 +160,27 @@ pub fn start(
     Ok(channel(first))
 }
 
+/// Whether the activation this node does not know is due to be logged again: once for each round,
+/// `told` being the round of the last time, and not while the node syncs, when rounds pass quickly.
+fn reminder_due(told: &mut u32, round: u32, synced: bool) -> bool {
+    synced && std::mem::replace(told, round) != round
+}
+
 /// Keep `snapshots` current until `stop` says so: a new snapshot at every commit, at every change
-/// of the queue and every second, and the queue's running state for the server's waits.
+/// of the queue and every second, and the queue's running state for the server's waits. Once a
+/// round, what `pending` says of an activation the node does not know is logged again.
 pub async fn run(
     parts: PublishParts,
     snapshots: watch::Sender<Arc<Published>>,
     queue_state: watch::Sender<QueueState>,
     mut stop: watch::Receiver<bool>,
     monitor: Arc<super::relay::Monitor>,
+    pending: impl Fn() -> Option<String>,
 ) {
     let mut committed = parts.node.subscribe();
     let mut queue = parts.node.queue_status();
     let mut tick = tokio::time::interval(REFRESH);
-    let mut upgrade = None;
+    let (mut upgrade, mut told) = (None, 0);
     loop {
         let status = *queue.borrow_and_update();
         queue_state.send_replace(QueueState {
@@ -193,7 +201,11 @@ pub async fn run(
         let before = snapshots.borrow().last_blocks.clone();
         match parts.snapshot(latest, &before, status) {
             Ok(next) => {
+                let due = reminder_due(&mut told, next.committed.round.number(), next.synced);
                 snapshots.send_replace(Arc::new(next));
+                if let Some(line) = due.then(&pending).flatten() {
+                    heartwood_kernel::error!("{line}");
+                }
             }
             Err(error) => {
                 heartwood_kernel::warning!("The node's view could not be published: {error}");
@@ -260,6 +272,18 @@ mod tests {
         // From the store's rows, the block is converted to the bytes it was made of.
         let made = assemble(committed, &[], QueueStatus::default(), facts()).unwrap();
         assert_eq!(made.tip().unwrap().bytes, genesis.block.bytes);
+    }
+
+    #[test]
+    fn a_pending_activation_is_logged_once_a_round_and_not_while_the_node_syncs() {
+        let mut told = 0;
+        assert!(reminder_due(&mut told, 7, true));
+        assert!(!reminder_due(&mut told, 7, true));
+        // Rounds a syncing node passes are not told, and the one it ends in is.
+        assert!(!reminder_due(&mut told, 8, false));
+        assert!(!reminder_due(&mut told, 9, false));
+        assert!(reminder_due(&mut told, 9, true));
+        assert!(!reminder_due(&mut told, 9, true));
     }
 
     fn driver(booted: bool, synced: bool, downloaded: u64) -> DriverStatus {

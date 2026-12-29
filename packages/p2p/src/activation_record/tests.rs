@@ -749,3 +749,28 @@ fn the_rollback_hint_of_a_hold_below_the_tip_names_the_network() {
         "{line}"
     );
 }
+
+#[test]
+fn the_pending_line_names_the_blocks_and_the_hours_left() {
+    let announced = Announced {
+        height: 36_000,
+        protocol_version: 3,
+        seats: 20,
+        of: 53,
+    };
+    // 9,000 blocks of 8 seconds are 20 hours.
+    let line = pending(&announced, 9_000, Some(8));
+    assert!(
+        line.contains("height 36000 to protocol version 3"),
+        "{line}"
+    );
+    assert!(
+        line.contains("is 9000 blocks away, about 20.0 hours (20 of 53 seated validators"),
+        "{line}"
+    );
+    // Part of an hour is given to a tenth, rounded down.
+    let line = pending(&announced, 700, Some(8));
+    assert!(line.contains("700 blocks away, about 1.5 hours"), "{line}");
+    let line = pending(&announced, 2, Some(8));
+    assert!(line.contains("2 blocks away, about 0.0 hours"), "{line}");
+}

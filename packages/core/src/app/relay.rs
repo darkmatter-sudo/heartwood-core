@@ -1328,12 +1328,14 @@ impl Serving {
                 activations: Some(Arc::clone(&activations)),
             })
             .await?;
+            let (record, seen) = (Arc::clone(&activations), Arc::clone(&view));
             let publisher = tokio::spawn(publish::run(
                 published,
                 snapshot_tx,
                 queue_tx,
                 stop_signal,
                 Arc::clone(&relay.monitor),
+                move || record.pending_line(seen.as_ref()),
             ));
             // The API reads the node through the committed view, the readers and the node
             // thread; it starts once the peer-to-peer parts exist and stops first.

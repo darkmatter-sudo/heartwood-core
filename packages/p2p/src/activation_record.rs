@@ -513,6 +513,18 @@ impl ActivationRecord {
         self.announced(chain).into_iter().next()
     }
 
+    /// The line that says again that an activation this node does not know is pending over `chain`,
+    /// with the blocks and the estimated hours left: that of the hold, else the one the most seats
+    /// announce, as the relay's status names it. None when no seat announces one, and once the next
+    /// block is at its height: there the hold's own line speaks.
+    pub fn pending_line(&self, chain: &dyn ChainView) -> Option<String> {
+        let (tip, params) = chain.network_tip();
+        let held = self.assess(chain).map(|hold| hold.announced);
+        let found = held.or_else(|| self.leading(chain))?;
+        let left = found.height.checked_sub(tip).filter(|left| *left > 1)?;
+        Some(pending(&found, left, params.block_time))
+    }
+
     /// The count of the activation `(height, version)` over `chain`, when seats announce it.
     pub fn of_activation(
         &self,
@@ -573,6 +585,18 @@ fn held_line(hold: &Hold, tip: u32) -> String {
         ));
     }
     line
+}
+
+/// What the node logs of `found`, `left` blocks before its height, with `block_time` seconds
+/// a block: the hours are those of a chain that misses no slot, to a tenth.
+fn pending(found: &Announced, left: u32, block_time: Option<u16>) -> String {
+    let (height, version) = (found.height, found.protocol_version);
+    let (seats, of) = (found.seats, found.of);
+    let tenths = u64::from(left).saturating_mul(block_time.map_or(1, u64::from)) / 360;
+    let (hours, tenth) = (tenths / 10, tenths % 10);
+    format!(
+        "An activation at height {height} to protocol version {version} that this node does not know is {left} blocks away, about {hours}.{tenth} hours ({seats} of {of} seated validators announce it). Run `heartwood update --check` now and upgrade before height {height} if confirmed by the release announcement."
+    )
 }
 
 /// What `chain`'s node states of the protocol at its tip.
