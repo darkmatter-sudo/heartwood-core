@@ -161,10 +161,21 @@ pub fn start(
     Ok(channel(first))
 }
 
-/// Whether the activation this node does not know is due to be logged again: once for each round,
-/// `told` being the round of the last time, and not while the node syncs, when rounds pass quickly.
-fn reminder_due(told: &mut u32, round: u32, synced: bool) -> bool {
-    synced && std::mem::replace(told, round) != round
+/// What `pending` says of an activation this node does not know, when it is due to be logged again:
+/// once for each round, `told` being the round of the last time, and not while the node syncs, when
+/// rounds pass quickly. A round in which `pending` says nothing yet is not told.
+fn reminder(
+    told: &mut u32,
+    round: u32,
+    synced: bool,
+    pending: impl Fn() -> Option<String>,
+) -> Option<String> {
+    if !synced || *told == round {
+        return None;
+    }
+    let line = pending()?;
+    *told = round;
+    Some(line)
 }
 
 /// The line that says again that an activation this node does not know is pending over `chain`:
@@ -227,9 +238,9 @@ pub async fn run(
         let before = snapshots.borrow().last_blocks.clone();
         match parts.snapshot(latest, &before, status) {
             Ok(next) => {
-                let due = reminder_due(&mut told, next.committed.round.number(), next.synced);
+                let (round, synced) = (next.committed.round.number(), next.synced);
                 snapshots.send_replace(Arc::new(next));
-                if let Some(line) = due.then(&pending).flatten() {
+                if let Some(line) = reminder(&mut told, round, synced, &pending) {
                     heartwood_kernel::error!("{line}");
                 }
             }
@@ -302,14 +313,32 @@ mod tests {
 
     #[test]
     fn a_pending_activation_is_logged_once_a_round_and_not_while_the_node_syncs() {
+        let line = || Some("pending".to_string());
         let mut told = 0;
-        assert!(reminder_due(&mut told, 7, true));
-        assert!(!reminder_due(&mut told, 7, true));
+        assert!(reminder(&mut told, 7, true, line).is_some());
+        assert!(reminder(&mut told, 7, true, line).is_none());
         // Rounds a syncing node passes are not told, and the one it ends in is.
-        assert!(!reminder_due(&mut told, 8, false));
-        assert!(!reminder_due(&mut told, 9, false));
-        assert!(reminder_due(&mut told, 9, true));
-        assert!(!reminder_due(&mut told, 9, true));
+        assert!(reminder(&mut told, 8, false, line).is_none());
+        assert!(reminder(&mut told, 9, false, line).is_none());
+        assert!(reminder(&mut told, 9, true, line).is_some());
+        assert!(reminder(&mut told, 9, true, line).is_none());
+    }
+
+    #[test]
+    fn an_activation_first_announced_within_a_round_is_logged_once_in_that_round() {
+        let announced = std::cell::Cell::new(false);
+        let pending = || announced.get().then(|| "pending".to_string());
+        let mut told = 0;
+        let mut logged = Vec::new();
+        for check in 0..6 {
+            // The first checks of the round find nothing; a seat announces it before the third.
+            announced.set(check >= 2);
+            if reminder(&mut told, 7, true, pending).is_some() {
+                logged.push(check);
+            }
+        }
+        assert_eq!(logged, [2]);
+        assert!(reminder(&mut told, 8, true, pending).is_some());
     }
 
     #[test]
