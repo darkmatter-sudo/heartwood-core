@@ -2256,11 +2256,12 @@ Upgrade one validator at a time and check sync and finality between upgrades.
    check `/network/status` for protocol 3 and software version 0.2.0 or later. The election
    rules start at the first produced round opener at or above H.
 3. On an older relay, a warning that a peer `announces an activation` unknown to this node
-   is a signal to check the announcement immediately. A relay in sync logs once a round, until its
-   next block is at H, that the activation `is N blocks away`, with the estimated hours at one block
-   a slot. Both lines name how many of the seated validators announce it, and so do `metadata.unknown_activation` in the relay's
+   is a signal to check the announcement immediately. The warning names how many of the seated
+   validators announce it, and so do `metadata.unknown_activation` in the relay's
    `/network/status` and the doctor's `sync.state`. A seat counts when its relay's hello
    announces the activation or when its own signed online attestation does, once either way.
+   A relay in sync also logs once a round, until its next block is at H, that the activation is
+   `N blocks away`, with the estimated hours at one block a slot.
    Upgraded forgers announce it on their own; operators change nothing for this, but must install
    the release that counts attestations before a release that schedules a new activation is
    published. While a forger announces an activation, its signed version text may leave out the
