@@ -2246,10 +2246,10 @@ and is served from the next slot.
 
 `heartwood update` replaces the `heartwood` binary with a signed release and restarts the roles that
 run it, in the order above. It never runs by itself: there is no timer and no check at a node's start.
-To hear of a new release, add a timer of your own that checks and never installs
-([below](#checking-for-new-releases-from-a-systemd-timer)).
 You run it, and `--yes --restart` makes it run without questions. The release that brings it,
 `v0.1.0-testnet.3`, is installed by hand (the steps above); later releases can be installed with it.
+To look for a new release regularly, add a timer of your own that checks and never installs
+([below](#checking-for-new-releases-from-a-systemd-timer)).
 
 ```text
 heartwood update --network testnet --check                 is a newer release published? changes nothing
@@ -2553,8 +2553,13 @@ heartwood update --check --network testnet --release-dir ~/no-release
 #### Checking for new releases from a systemd timer
 
 A node that misses an activation stops following the network until it runs a release that knows it. A
-timer can look for a newer release every hour, so that you hear of it in time. This timer never
-installs anything: read the release announcement, then run `heartwood update` by hand.
+timer can look for a newer release every hour. It sends no message: a waiting release shows only in the
+journal and in `systemctl --user --failed`, so look there regularly or connect an alert of your own.
+This timer never installs anything: read the release announcement, then run `heartwood update` by hand.
+
+The timer is for a signed release binary, whose tag `heartwood version --verbose` shows after
+`release:`. A binary built from source (section 3) has no release stamp: `--check` always reports an
+update for it, and the service fails at every run.
 
 Run this as the node's own user. It writes the two units to `~/units` and checks them:
 
@@ -2567,8 +2572,9 @@ Description=Look for a newer Heartwood release
 
 [Service]
 Type=oneshot
-ExecStart=$bin update --network testnet --check
-ExecStart=/bin/sh -c '$bin update --network testnet --check --json | grep -q update_available.:false'
+TimeoutStartSec=10min
+ExecStart="$bin" update --network testnet --check
+ExecStart=/bin/sh -c '"$bin" update --network testnet --check --json | grep -q update_available.:false'
 EOF
 cat > ~/units/heartwood-check.timer <<EOF
 [Unit]
@@ -2581,12 +2587,16 @@ RandomizedDelaySec=55min
 [Install]
 WantedBy=timers.target
 EOF
-out=$(systemd-analyze --user verify ~/units/heartwood-check.service ~/units/heartwood-check.timer 2>&1)
+out=$(systemd-analyze --user verify ~/units/heartwood-check.service ~/units/heartwood-check.timer 2>&1) || { printf '%s\n' "$out"; exit 1; }
 if printf '%s\n' "$out" | grep -F heartwood-check; then exit 1; fi
 ```
 
 The first `ExecStart` line writes the answer to the journal. The second ends with status 1 unless the
-check says that no newer release is waiting. If your roles' units name directories of your own in
+check says that no newer release is waiting. `TimeoutStartSec` ends a check that hangs, so that it is
+listed as failed too. The service keeps the path of the binary with every symbolic link resolved, as
+the roles' units do (section 14): if the binary moves, write and place the units again.
+
+If your roles' units name directories of your own in
 `HEARTWOOD_PATH_*` lines, copy those `Environment=` lines into `heartwood-check.service`, so that the
 check reads the same instance.
 
@@ -2605,8 +2615,8 @@ systemctl --user list-timers heartwood-check.timer
 ```
 
 With nothing newer, the journal shows `up to date: <installed>` and the service ends with status 0. A
-failed service, which `systemctl --user --failed` lists, means one of two things: a newer release is
-waiting, or the check did not work, for example because the release channel could not be reached. The
+failed service, which `systemctl --user --failed` lists, means for a release binary one of two things:
+a newer release is waiting, or the check did not work, for example because the release channel could not be reached. The
 journal tells which. The service stays listed until a later run finds nothing newer: after you
 installed the release, or once the check works again.
 
